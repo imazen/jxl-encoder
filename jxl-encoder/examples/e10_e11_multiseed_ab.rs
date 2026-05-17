@@ -63,10 +63,7 @@ fn short_sha(bytes: &[u8]) -> String {
     let mut h = sha2::Sha256::new();
     h.update(bytes);
     let d = h.finalize();
-    format!(
-        "{:02x}{:02x}{:02x}{:02x}",
-        d[0], d[1], d[2], d[3],
-    )
+    format!("{:02x}{:02x}{:02x}{:02x}", d[0], d[1], d[2], d[3],)
 }
 
 fn encode_at_effort(
@@ -76,7 +73,9 @@ fn encode_at_effort(
     effort: u8,
     threads: usize,
 ) -> (Vec<u8>, std::time::Duration) {
-    let cfg = LosslessConfig::new().with_effort(effort).with_threads(threads);
+    let cfg = LosslessConfig::new()
+        .with_effort(effort)
+        .with_threads(threads);
     let t0 = Instant::now();
     let bytes = cfg
         .encode(pixels, w, h, PixelLayout::Rgb8)
@@ -111,10 +110,7 @@ fn main() {
             .file_name()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| "unknown".to_string());
-        eprintln!(
-            "encoding {img_name} ({w}×{h}, {} bytes RGB)",
-            pixels.len(),
-        );
+        eprintln!("encoding {img_name} ({w}×{h}, {} bytes RGB)", pixels.len(),);
 
         // Sample-major interleave: (A,B,C) per sample
         for sample_idx in 0..samples {
