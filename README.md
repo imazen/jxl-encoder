@@ -1,19 +1,28 @@
-# jxl-encoder [![CI](https://img.shields.io/github/actions/workflow/status/imazen/jxl-encoder/ci.yml?style=flat-square&label=CI)](https://github.com/imazen/jxl-encoder/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/jxl-encoder?style=flat-square)](https://crates.io/crates/jxl-encoder) [![lib.rs](https://img.shields.io/crates/v/jxl-encoder?style=flat-square&label=lib.rs&color=blue)](https://lib.rs/crates/jxl-encoder) [![docs.rs](https://img.shields.io/docsrs/jxl-encoder?style=flat-square)](https://docs.rs/jxl-encoder) [![license](https://img.shields.io/crates/l/jxl-encoder?style=flat-square)](https://github.com/imazen/jxl-encoder#license)
+# jxl-encoder [![CI](https://img.shields.io/github/actions/workflow/status/imazen/jxl-encoder/ci.yml?style=flat-square&label=CI)](https://github.com/imazen/jxl-encoder/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/jxl-encoder?style=flat-square)](https://crates.io/crates/jxl-encoder) [![lib.rs](https://img.shields.io/crates/v/jxl-encoder?style=flat-square&label=lib.rs&color=blue)](https://lib.rs/crates/jxl-encoder) [![docs.rs](https://img.shields.io/docsrs/jxl-encoder?style=flat-square)](https://docs.rs/jxl-encoder) [![license](https://img.shields.io/badge/license-AGPL--3.0%20%2F%20Commercial-blue?style=flat-square)](#license) ![MSRV](https://img.shields.io/badge/MSRV-1.89-blue?style=flat-square)
 
 jxl-encoder is a pure-Rust [JPEG XL](https://jpeg.org/jpegxl/) encoder for both
 lossy (VarDCT) and lossless (Modular) images, built on the foundation of
 [libjxl](https://github.com/libjxl/libjxl) and targeting parity with it.
-`#![forbid(unsafe_code)]` by default.
+`#![forbid(unsafe_code)]` by default; `no_std + alloc` capable (disable default
+features for the `alloc`-only build — `std` adds the `encode_to()` / `finish_to()`
+`Write`-target sinks).
 
-The reference encoder, cjxl (libjxl), is a well-engineered, mature C++ codebase;
-this crate exists because we wanted a pure-Rust encoder we could embed in
+The reference encoder, cjxl (libjxl), is a well-engineered, mature C++ codebase.
+This crate exists because we wanted a pure-Rust encoder we could embed in
 [Imageflow](https://github.com/imazen/imageflow) with no C FFI, and a place to
 experiment with content-aware dispatch and alternative perceptual metrics. Our
 algorithms, quantization weights, cost models, and the bitstream format itself
-are derived from libjxl. Every encoded file in our test suite is verified
-against three independent decoders: [jxl-rs](https://github.com/libjxl/jxl-rs),
+are derived from libjxl. Every encoded file in our test suite is verified against
+three independent decoders: [jxl-rs](https://github.com/libjxl/jxl-rs),
 [jxl-oxide](https://github.com/tirr-c/jxl-oxide), and djxl (libjxl).
 
+On a strict per-cell Pareto scoreboard cjxl still wins more cells overall and is
+measurably faster; this crate leads on 8-bit lossless and a fair slice of SDR
+lossy, and is pure-Rust and embeddable. The honest, measured breakdown is in
+[the benchmark index](https://github.com/imazen/jxl-encoder/blob/main/benchmarks/README.md)
+(and the scoreboard tables below on GitHub).
+
+<!-- crates.io:skip-start -->
 ## Where it stands vs cjxl (the honest version)
 
 cjxl is the reference, and on a per-scenario basis it still wins more cells than
@@ -65,8 +74,7 @@ Single-thread lossy is roughly competitive; everything else is slower, and the
 — that's both a serial-speed gap and a parallel-coverage gap (our AC-tile search
 is parallel, but XYB / adaptive-quant / gaborish / transform / tokenize are
 still serial, and cjxl parallelizes per 256² group). Closing this is the active
-workstream (issue #74). See [Caveats](#caveats) before relying on any wall
-number.
+workstream.
 
 ### Lossless, in more detail
 
@@ -78,8 +86,8 @@ djxl-verified pixel-exact on all 56 cells):
   +36.9 % on a noaa-documents scan).
 - **e6**: vs cjxl mean −10.7 %, median −7.0 % bytes, 11/13 cells smaller.
 
-16-bit lossless at low effort (e2/e4) still loses to cjxl on bytes (open wedge
-#72), and the lossless wall gap is the widest of any mode (see the grid above).
+16-bit lossless at low effort (e2/e4) still loses to cjxl on bytes, and the
+lossless wall gap is the widest of any mode (see the grid above).
 
 ### HDR lossy, in more detail
 
@@ -89,8 +97,14 @@ On 12 PQ/HLG crops × e{5,7} × d{0.5,1,2,4}
 at-or-better than cjxl on 7 of 8 measured points. The QuantizeWP DC-shaping
 dispatch (keyed on the resolved transfer function) closed roughly half the
 median HDR byte gap; the smooth-sky residual remains.
+<!-- crates.io:skip-end -->
 
-## Library usage
+## Quick start
+
+```toml
+[dependencies]
+jxl-encoder = "0.3.1"
+```
 
 ```rust
 use jxl_encoder::{LossyConfig, LosslessConfig, PixelLayout};
@@ -99,39 +113,179 @@ use jxl_encoder::{LossyConfig, LosslessConfig, PixelLayout};
 let jxl = LossyConfig::new(1.0)
     .encode(&pixels, width, height, PixelLayout::Rgb8)?;
 
-// Lossless.
+// Lossless — exact reconstruction.
 let jxl = LosslessConfig::new()
     .encode(&pixels, width, height, PixelLayout::Rgb8)?;
 
-// Full control — limits, cancellation, per-knob overrides.
+// Full control — per-knob overrides, then a request with limits / cancellation.
+use jxl_encoder::Limits;
 let jxl = LossyConfig::new(1.0)
     .with_ans(true)
     .with_gaborish(true)
     .encode_request(width, height, PixelLayout::Rgba8)
-    .with_limits(&jxl_encoder::Limits::default())
+    .with_limits(&Limits::default())
     .encode(&pixels)?;
 ```
 
-Pixel layouts: `Rgb8`, `Rgba8`, `Bgr8`, `Bgra8`, `Gray8`, `GrayAlpha8`,
-`Rgb16`, `Rgba16`, `Gray16`, `GrayAlpha16`, `RgbLinearF32`, `RgbaLinearF32`,
-`GrayLinearF32`, `GrayAlphaLinearF32`, `RgbLinearF16`, `RgbaLinearF16`,
-`GrayLinearF16`, `GrayAlphaLinearF16`, plus the HDR transfer-function variants
-(`RgbPqF32`, `RgbHlgF32`, …) covered under [HDR / wide-gamut](#hdr--wide-gamut).
+`std` is on by default; `cargo add jxl-encoder` pulls the latest release. MSRV is
+Rust 1.89.
 
-## CLI
+## Quality (distance) and effort
 
-```bash
-cargo install jxl-encoder-cli
+**Distance** is the butteraugli target passed to `LossyConfig::new(distance)`.
+It is a *perceptual error budget*, so the scale runs opposite to a percent slider:
 
-# Lossy (distance 1.0 = visually lossless)
-cjxl-rs input.png output.jxl -d 1.0
+- **Lower distance = higher quality** (and larger files).
+- Valid lossy range is **`0.0 < distance <= 25.0`**.
+- **`1.0` is the visually-lossless anchor** — the libjxl default, indistinguishable
+  from the source for most images. Go below `1.0` (e.g. `0.5`) for near-transparent
+  quality; raise it (`2.0`, `4.0`, …) to trade quality for size.
+- **`0.0` (mathematically lossless) is *not* accepted by `LossyConfig`** — use
+  `LosslessConfig` for exact reconstruction instead.
 
-# Lossless
-cjxl-rs input.png output.jxl --lossless
+**Effort** trades encode time for compression. `LossyConfig` and `LosslessConfig`
+both **default to effort 7**; set it with `with_effort(level)`:
 
-# See all options
-cjxl-rs --help
+```rust
+use jxl_encoder::{LossyConfig, LosslessConfig, PixelLayout};
+
+// Slower, smaller (effort 9 = Viterbi LZ77, 4 butteraugli iterations).
+let jxl = LossyConfig::new(1.0)
+    .with_effort(9)
+    .encode(&pixels, width, height, PixelLayout::Rgb8)?;
+
+// Fast preview.
+let jxl = LosslessConfig::new()
+    .with_effort(3)
+    .encode(&pixels, width, height, PixelLayout::Rgb8)?;
 ```
+
+Valid effort is **`1..=12`**. `1..=9` mirrors libjxl's `kFalcon..=kTortoise` ladder;
+`10..=12` are this crate's extended search budgets (longer butteraugli / tree-learn
+seeds, still 100 %-spec-valid bitstreams). Higher effort = slower, better compression.
+
+## Cancellation
+
+Encodes are cooperatively cancellable. Pass a stop token via
+`EncodeRequest::with_stop(&dyn Stop)` — the encoder checks it periodically and
+returns `EncodeError::Cancelled` if it fires. The `Stop` trait and the no-op
+`Unstoppable` token are re-exported from `jxl_encoder` (originally from the
+[`enough`](https://crates.io/crates/enough) crate):
+
+```rust
+use jxl_encoder::{LossyConfig, PixelLayout, Unstoppable};
+
+// No-op token — zero cost, never cancels (same as not passing one):
+let jxl = LossyConfig::new(1.0)
+    .encode_request(width, height, PixelLayout::Rgb8)
+    .with_stop(&Unstoppable)
+    .encode(&pixels)?;
+```
+
+For a token you can actually trigger (e.g. from another thread, a timeout, or a
+user "cancel" button), add [`almost-enough`](https://crates.io/crates/almost-enough)
+and use its `Stopper` — clone it to share, then call `.cancel()`:
+
+```toml
+[dependencies]
+almost-enough = "0.4.4"
+```
+
+```rust
+use jxl_encoder::{LossyConfig, PixelLayout};
+use almost_enough::Stopper;
+
+let stop = Stopper::new();
+let watcher = stop.clone();           // hand a clone to a watchdog / signal handler
+// ... watcher.cancel() from elsewhere when the user aborts ...
+
+let result = LossyConfig::new(1.0)
+    .encode_request(width, height, PixelLayout::Rgb8)
+    .with_stop(&stop)
+    .encode(&pixels);
+// If `cancel()` fired before the encode finished, `result` is `Err(e)` where
+// `matches!(e.error(), EncodeError::Cancelled)` holds (see Errors below).
+```
+
+## Errors
+
+`encode` returns `jxl_encoder::Result<Vec<u8>>` = `Result<Vec<u8>, whereat::At<EncodeError>>`.
+The `At<…>` wrapper records a source location for logs (`format!("{e}")`); borrow the
+inner error with `e.error()` (or own it with `e.decompose().0`) to match. `EncodeError`
+is `#[non_exhaustive]`, so keep a wildcard arm:
+
+```rust
+use jxl_encoder::{LossyConfig, EncodeError, PixelLayout};
+
+match LossyConfig::new(1.0).encode(&pixels, width, height, PixelLayout::Rgb8) {
+    Ok(_jxl) => { /* encoded bytes */ }
+    Err(e) => match e.error() {
+        EncodeError::Cancelled => { /* a Stop token requested cancellation */ }
+        EncodeError::LimitExceeded { message } => eprintln!("limit: {message}"),
+        EncodeError::Oom(_) => eprintln!("out of memory"),
+        EncodeError::InvalidInput { message }
+        | EncodeError::InvalidConfig { message } => eprintln!("bad input/config: {message}"),
+        other => eprintln!("encode failed: {other:?}"),
+    },
+}
+```
+
+## Pixel layouts
+
+Integer and HDR/float layouts are accepted directly; the encoder converts to XYB
+(lossy) or the modular integer space (lossless) internally:
+
+`Rgb8`, `Rgba8`, `Bgr8`, `Bgra8`, `Gray8`, `GrayAlpha8`, `Rgb16`, `Rgba16`,
+`Gray16`, `GrayAlpha16`, `RgbLinearF32`, `RgbaLinearF32`, `GrayLinearF32`,
+`GrayAlphaLinearF32`, `RgbLinearF16`, `RgbaLinearF16`, `GrayLinearF16`,
+`GrayAlphaLinearF16`, `RgbPqF32`, `RgbaPqF32`, `RgbHlgF32`, `RgbaHlgF32`,
+`RgbBt709F32`, `RgbaBt709F32`, `Cmyk8`, `Cmyk16`.
+
+Lossy encoding supports all layouts including alpha (VarDCT for RGB + modular for
+the alpha channel). Lossless supports RGB, RGBA, grayscale, and gray+alpha. See
+[HDR / wide-gamut](#hdr--wide-gamut) for the PQ / HLG / BT.709 transfer-function
+variants.
+
+## Resource limits
+
+`EncodeRequest::with_limits(&Limits)` bounds an encode against untrusted input.
+`Limits` primarily caps **encoder working-set memory** (it also exposes optional
+`max_width` / `max_height` / `max_pixels` / `max_quant_loop_iters` setters, all
+`None` by default):
+
+```rust
+use jxl_encoder::{LossyConfig, Limits, PixelLayout};
+
+let limits = Limits::default()              // no explicit caps set …
+    .with_max_memory_bytes(512 * 1024 * 1024); // … 512 MB hard ceiling
+
+let jxl = LossyConfig::new(1.0)
+    .encode_request(width, height, PixelLayout::Rgb8)
+    .with_limits(&limits)
+    .encode(&pixels)?;
+```
+
+`Limits::default()` sets **no explicit** memory bound, but the encoder still
+applies a *soft default cap* so an unconfigured image proxy can't be OOM'd:
+**4 GiB for lossy**, **8 GiB for lossless** (lossless tree-learning is a heavier
+memory regime). These defaults are fixed ceilings — they are deliberately **not**
+scaled with image dimensions, so an oversized untrusted upload is still bounded.
+For trusted batch work, raise the cap with `with_max_memory_bytes(n)` (or pass
+`u64::MAX` to opt out of the soft cap entirely). If an encode exceeds the cap it
+returns `EncodeError::LimitExceeded`. `LossyConfig::estimate_peak_memory_bytes`
+(and the `LosslessConfig` equivalent) let callers plan a budget up front.
+
+## HDR / wide-gamut
+
+| Capability | Entry point |
+|---|---|
+| PQ / HLG / BT.709 f32 input | Pass the matching `PixelLayout` variant (e.g. `RgbPqF32`, `RgbHlgF32`); the encoder inverts the transfer function before XYB. |
+| BT.2100 PQ / HLG colour encoding | `ColorEncoding::bt2100_pq()` / `bt2100_hlg()`, via `EncodeRequest::with_color_encoding(...)`. |
+| `intensity_target` / `min_nits` | `EncodeRequest::with_intensity_target(nits)` / `with_min_nits(nits)`. |
+| HDR-aware perceptual loss in the quant loop | `LossyConfig::with_hdr_loss(HdrLoss::Auto)` — auto-dispatches to a VDP2 path on PQ/HLG content, butteraugli elsewhere. SDR encodes stay byte-identical. Requires the `butteraugli-loop` feature. |
+
+Measured HDR bytes/quality vs cjxl are in
+[the benchmark index](https://github.com/imazen/jxl-encoder/blob/main/benchmarks/README.md).
 
 ## Feature coverage vs libjxl
 
@@ -159,7 +313,7 @@ fine-grained strategy search (step=1 for 32×32+ blocks).
 | Lossy + alpha (VarDCT RGB + modular alpha) | Yes | Yes | Yes |
 | JPEG transcode (byte-exact re-encode) | Yes | Yes | Yes (opt-in feature) |
 | Animation (lossy + lossless) | Yes | Yes | Yes |
-| 16-bit / float input | Yes | Yes | Yes (18 pixel layouts) |
+| 16-bit / float input | Yes | Yes | Yes (26 pixel layouts) |
 | Patches / dictionary (default-on for screenshots) | No | Yes | Yes |
 | Fine-grained AC strategy search | Yes | Yes | Yes (effort 9+) |
 | Splines | No | Yes | Yes (opt-in API) |
@@ -202,11 +356,12 @@ fine-grained strategy search (step=1 for 32×32+ blocks).
 
 | Feature | libjxl | Notes |
 |---------|--------|-------|
-| Streaming frame encoding | Yes | Tracking issue #11; current impl buffers the full image. `LossyConfig::estimate_peak_memory_bytes` lets callers plan around this. |
+| Streaming frame encoding | Yes | Current impl buffers the full image; `estimate_peak_memory_bytes` lets callers plan around this. |
 | `ec_distance` (per-extra-channel quality) | Yes | Lossy alpha is currently encoded as a lossless modular extra channel. |
 | `decoding_speed_tier` | Yes | We expose individual gating knobs that approximate the major effects. |
-| Wall-time parity | — | cjxl is faster on 39/40 measured cells; see the wall grid above. |
+| Wall-time parity | — | cjxl is faster on 39/40 measured cells; see the scoreboard on GitHub. |
 
+<!-- crates.io:skip-start -->
 ### AC strategy coverage
 
 | Strategy | Block | Min distance | libjxl effort |
@@ -223,19 +378,27 @@ fine-grained strategy search (step=1 for 32×32+ blocks).
 | DCT32x32 | 32×32 | d ≥ 2.0 | e7+ |
 | DCT64x32, DCT32x64 | 64×32 | d ≥ 3.0 | e7+ |
 | DCT64x64 | 64×64 | d ≥ 3.0 | e7+ |
+<!-- crates.io:skip-end -->
 
-## HDR / wide-gamut
+## CLI
 
-| Capability | Entry point |
-|---|---|
-| PQ / HLG / BT.709 f32 input | Pass the matching `PixelLayout` variant (e.g. `RgbPqF32`, `RgbHlgF32`); the encoder inverts the transfer function before XYB. |
-| BT.2100 PQ / HLG colour encoding | `ColorEncoding::bt2100_pq()` / `bt2100_hlg()`, via `EncodeRequest::with_color_encoding(...)`. |
-| `intensity_target` / `min_nits` | `EncodeRequest::with_intensity_target(nits)` / `with_min_nits(nits)`. |
-| HDR-aware perceptual loss in the quant loop | `LossyConfig::with_hdr_loss(HdrLoss::Auto)` — auto-dispatches to a VDP2 path on PQ/HLG content, butteraugli elsewhere. SDR encodes stay byte-identical. Requires the `butteraugli-loop` feature. |
+A command-line wrapper, `cjxl-rs`, ships in the
+[`jxl-encoder-cli`](https://crates.io/crates/jxl-encoder-cli) crate:
 
-See the [HDR lossy table](#hdr-lossy-in-more-detail) above for measured
-bytes/quality vs cjxl.
+```bash
+cargo install jxl-encoder-cli
 
+# Lossy (distance 1.0 = visually lossless)
+cjxl-rs input.png output.jxl -d 1.0
+
+# Lossless
+cjxl-rs input.png output.jxl --lossless
+
+# See all options
+cjxl-rs --help
+```
+
+<!-- crates.io:skip-start -->
 ## Experimental: CVVDP-driven quantization loop (opt-in)
 
 The quant loop at effort ≥ 8 normally calls butteraugli once per iteration. An
@@ -254,28 +417,8 @@ the same `distance` it converges to a tighter perceptual target than the
 `distance` knob currently implies, producing larger files. The full 1,134-cell
 tracking sweep is at `benchmarks/cvvdp_vs_buttloop_tracking_2026-05-24.tsv`;
 methodology and the ship-rule are in
-[`docs/CVVDP_FORK_DECISION.md`](docs/CVVDP_FORK_DECISION.md).
-
-## When to reach for cjxl instead
-
-- **When encode speed matters more than the last few percent of bytes.** cjxl is
-  faster on nearly every measured cell, especially multi-threaded.
-- **When you need streaming / bounded-memory encode of very large images** —
-  not yet implemented here (issue #11); cjxl streams.
-- **For HDR/smooth-gradient lossy at the byte minimum** — cjxl wins most of
-  those cells today.
-- This crate is pure-Rust, `forbid(unsafe_code)`, embeddable with no C FFI, and
-  ahead on 8-bit lossless and a fair slice of SDR lossy — reach for it when
-  those matter.
-
-## Building
-
-```bash
-cargo build                                # debug
-cargo build --release -p jxl-encoder-cli   # release CLI
-cargo test --workspace --lib --tests       # all tests
-cargo clippy --workspace -- -D warnings    # lint
-```
+[`docs/CVVDP_FORK_DECISION.md`](docs/CVVDP_FORK_DECISION.md). zensim is also
+available as a third quant-loop metric (`zensim-loop` / `zensim-loop-gpu`).
 
 ## Reproducible benchmarks
 
@@ -289,17 +432,40 @@ harness refuses to run under load for that reason.
 ## Project structure
 
 ```
-jxl-encoder/
-├── jxl_encoder/             # Main encoder library
+jxl-encoder/                    # workspace root (this repo)
+├── jxl-encoder/               # the jxl-encoder library crate
 │   └── src/
-│       ├── api.rs               # Public API (LossyConfig, LosslessConfig, EncodeRequest)
-│       ├── vardct/              # VarDCT (lossy) encoder
-│       ├── modular/             # Modular (lossless) encoder
-│       ├── entropy_coding/      # ANS, Huffman, HybridUint, LZ77
-│       └── headers/             # File/frame headers
-├── jxl_simd/                # SIMD primitives (jxl-encoder-simd on crates.io)
-└── jxl_encoder_cli/         # CLI tool: cjxl-rs (jxl-encoder-cli on crates.io)
+│       ├── api.rs                 # public API (LossyConfig, LosslessConfig, EncodeRequest)
+│       ├── vardct/                # VarDCT (lossy) encoder
+│       ├── modular/               # Modular (lossless) encoder
+│       ├── entropy_coding/        # ANS, Huffman, HybridUint, LZ77
+│       └── headers/               # file / frame headers
+├── jxl-encoder-simd/          # SIMD primitives (jxl-encoder-simd on crates.io)
+├── jxl-encoder-macros/        # internal proc-macros (jxl-encoder-macros on crates.io)
+└── jxl-encoder-cli/           # CLI tool: cjxl-rs (jxl-encoder-cli on crates.io)
 ```
+
+## Building
+
+```bash
+cargo build                                # debug
+cargo build --release -p jxl-encoder-cli   # release CLI
+cargo test --workspace --lib --tests       # all tests
+cargo clippy --workspace -- -D warnings    # lint
+```
+<!-- crates.io:skip-end -->
+
+## When to reach for cjxl instead
+
+- **When encode speed matters more than the last few percent of bytes.** cjxl is
+  faster on nearly every measured cell, especially multi-threaded.
+- **When you need streaming / bounded-memory encode of very large images** — not
+  yet implemented here; cjxl streams.
+- **For HDR / smooth-gradient lossy at the byte minimum** — cjxl wins most of
+  those cells today.
+- This crate is pure-Rust, `forbid(unsafe_code)`, embeddable with no C FFI, and
+  ahead on 8-bit lossless and a fair slice of SDR lossy — reach for it when those
+  matter.
 
 ## Credits
 
@@ -322,8 +488,10 @@ jxl-encoder/
 
 ## License
 
-Dual-licensed: [AGPL-3.0-or-later](LICENSE-AGPL3) or
-[commercial](LICENSE-COMMERCIAL).
+Dual-licensed:
+[AGPL-3.0-or-later](https://github.com/imazen/jxl-encoder/blob/main/LICENSE-AGPL3)
+or
+[commercial](https://github.com/imazen/jxl-encoder/blob/main/LICENSE-COMMERCIAL).
 
 I've maintained open-source image software — and the 40+ library ecosystem it
 depends on — full-time since 2011. Fifteen years of continual maintenance,
@@ -340,7 +508,9 @@ work without venture capital or rug-pulls.
   [Pricing & 60-day free trial →](https://www.imazen.io/pricing)
 - **AGPL v3** — free and open. Share your source if you distribute.
 
-See [LICENSE-COMMERCIAL](LICENSE-COMMERCIAL) for details. Upstream code from
+See
+[LICENSE-COMMERCIAL](https://github.com/imazen/jxl-encoder/blob/main/LICENSE-COMMERCIAL)
+for details. Upstream code from
 [libjxl/libjxl](https://github.com/libjxl/libjxl) is licensed under BSD-3-Clause;
 our additions are dual-licensed (AGPL-3.0-or-later or commercial) as above.
 
@@ -348,23 +518,23 @@ our additions are dual-licensed (AGPL-3.0-or-later or commercial) as above.
 
 | | |
 |:--|:--|
-| State of the art codecs* | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] ([rav1d-safe] · [zenrav1e] · [zenavif-parse] · [zenavif-serialize]) · [zenjxl] (**jxl-encoder** · [zenjxl-decoder]) · [zentiff] · [zenbitmaps] · [heic] · [zenraw] · [zenpdf] · [ultrahdr] · [mozjpeg-rs] · [webpx] |
-| Compression | [zenflate] · [zenzop] |
-| Processing | [zenresize] · [zenfilters] · [zenquant] · [zenblend] |
-| Metrics | [zensim] · [fast-ssim2] · [butteraugli] · [resamplescope-rs] · [codec-eval] · [codec-corpus] |
-| Pixel types & color | [zenpixels] · [zenpixels-convert] · [linear-srgb] · [garb] |
-| Pipeline | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] |
-| ImageResizer | [ImageResizer] (C#) — 24M+ NuGet downloads across all packages |
-| [Imageflow][] | Image optimization engine (Rust) — [.NET][imageflow-dotnet] · [node][imageflow-node] · [go][imageflow-go] — 9M+ NuGet downloads across all packages |
-| [Imageflow Server][] | [The fast, safe image server](https://www.imazen.io/) (Rust+C#) — 552K+ NuGet downloads, deployed by Fortune 500s and major brands |
+| **Codecs** ¹ | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] · [zenjxl] · [zenbitmaps] · [heic] · [zentiff] · [zenpdf] · [zensvg] · [zenjp2] · [zenraw] · [ultrahdr] |
+| Codec internals | [zenjxl-decoder] · **jxl-encoder** · [zenrav1e] · [rav1d-safe] · [zenavif-parse] · [zenavif-serialize] |
+| Compression | [zenflate] · [zenzop] · [zenzstd] |
+| Processing | [zenresize] · [zenquant] · [zenblend] · [zenfilters] · [zensally] · [zentone] |
+| Pixels & color | [zenpixels] · [zenpixels-convert] · [linear-srgb] · [garb] |
+| Pipeline & framework | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] · [zenwasm] · [zentract] |
+| Metrics | [zensim] · [fast-ssim2] · [butteraugli] · [zenmetrics] · [resamplescope-rs] |
+| Pickers & ML | [zenanalyze] · [zenpredict] · [zenpicker] |
+| Products | [Imageflow] image engine ([.NET][imageflow-dotnet] · [Node][imageflow-node] · [Go][imageflow-go]) · [Imageflow Server] · [ImageResizer] (C#) |
 
-<sub>* as of 2026</sub>
+<sub>¹ pure-Rust, `#![forbid(unsafe_code)]` codecs, as of 2026</sub>
 
 ### General Rust awesomeness
 
-[archmage] · [magetypes] · [enough] · [whereat] · [zenbench] · [cargo-copter]
+[zenbench] · [archmage] · [magetypes] · [enough] · [whereat] · [cargo-copter]
 
-[And other projects](https://www.imazen.io/open-source) · [GitHub @imazen](https://github.com/imazen) · [GitHub @lilith](https://github.com/lilith) · [lib.rs/~lilith](https://lib.rs/~lilith) · [NuGet](https://www.nuget.org/profiles/imazen) (over 30 million downloads / 87 packages)
+[Open source](https://www.imazen.io/open-source) · [@imazen](https://github.com/imazen) · [@lilith](https://github.com/lilith) · [lib.rs/~lilith](https://lib.rs/~lilith)
 
 [zenjpeg]: https://github.com/imazen/zenjpeg
 [zenpng]: https://github.com/imazen/zenpng
@@ -372,28 +542,28 @@ our additions are dual-licensed (AGPL-3.0-or-later or commercial) as above.
 [zengif]: https://github.com/imazen/zengif
 [zenavif]: https://github.com/imazen/zenavif
 [zenjxl]: https://github.com/imazen/zenjxl
-[zentiff]: https://github.com/imazen/zentiff
 [zenbitmaps]: https://github.com/imazen/zenbitmaps
-[heic]: https://github.com/imazen/heic-decoder-rs
-[zenraw]: https://github.com/imazen/zenraw
+[heic]: https://github.com/imazen/heic
+[zentiff]: https://github.com/imazen/zentiff
 [zenpdf]: https://github.com/imazen/zenpdf
+[zensvg]: https://github.com/imazen/zenextras
+[zenjp2]: https://github.com/imazen/zenextras
+[zenraw]: https://github.com/imazen/zenraw
 [ultrahdr]: https://github.com/imazen/ultrahdr
 [zenjxl-decoder]: https://github.com/imazen/zenjxl-decoder
-[rav1d-safe]: https://github.com/imazen/rav1d-safe
 [zenrav1e]: https://github.com/imazen/zenrav1e
-[mozjpeg-rs]: https://github.com/imazen/mozjpeg-rs
+[rav1d-safe]: https://github.com/imazen/rav1d-safe
 [zenavif-parse]: https://github.com/imazen/zenavif-parse
 [zenavif-serialize]: https://github.com/imazen/zenavif-serialize
-[webpx]: https://github.com/imazen/webpx
 [zenflate]: https://github.com/imazen/zenflate
 [zenzop]: https://github.com/imazen/zenzop
+[zenzstd]: https://github.com/imazen/zenzstd
 [zenresize]: https://github.com/imazen/zenresize
-[zenfilters]: https://github.com/imazen/zenfilters
 [zenquant]: https://github.com/imazen/zenquant
 [zenblend]: https://github.com/imazen/zenblend
-[zensim]: https://github.com/imazen/zensim
-[fast-ssim2]: https://github.com/imazen/fast-ssim2
-[butteraugli]: https://github.com/imazen/butteraugli
+[zenfilters]: https://github.com/imazen/zenfilters
+[zensally]: https://github.com/imazen/zensally
+[zentone]: https://github.com/imazen/zentone
 [zenpixels]: https://github.com/imazen/zenpixels
 [zenpixels-convert]: https://github.com/imazen/zenpixels
 [linear-srgb]: https://github.com/imazen/linear-srgb
@@ -403,18 +573,25 @@ our additions are dual-licensed (AGPL-3.0-or-later or commercial) as above.
 [zencodecs]: https://github.com/imazen/zencodecs
 [zenlayout]: https://github.com/imazen/zenlayout
 [zennode]: https://github.com/imazen/zennode
-[Imageflow]: https://github.com/imazen/imageflow
-[Imageflow Server]: https://github.com/imazen/imageflow-server
-[imageflow-dotnet]: https://github.com/imazen/imageflow-dotnet
-[imageflow-node]: https://github.com/imazen/imageflow-node
-[imageflow-go]: https://github.com/imazen/imageflow-go
-[ImageResizer]: https://github.com/imazen/resizer
+[zenwasm]: https://github.com/imazen/zenwasm
+[zentract]: https://github.com/imazen/zentract
+[zensim]: https://github.com/imazen/zensim
+[fast-ssim2]: https://github.com/imazen/fast-ssim2
+[butteraugli]: https://github.com/imazen/butteraugli
+[zenmetrics]: https://github.com/imazen/zenmetrics
+[resamplescope-rs]: https://github.com/imazen/resamplescope-rs
+[zenanalyze]: https://github.com/imazen/zenanalyze
+[zenpredict]: https://github.com/imazen/zenanalyze
+[zenpicker]: https://github.com/imazen/zenanalyze
+[zenbench]: https://github.com/imazen/zenbench
 [archmage]: https://github.com/imazen/archmage
 [magetypes]: https://github.com/imazen/archmage
 [enough]: https://github.com/imazen/enough
 [whereat]: https://github.com/lilith/whereat
-[zenbench]: https://github.com/imazen/zenbench
 [cargo-copter]: https://github.com/imazen/cargo-copter
-[resamplescope-rs]: https://github.com/imazen/resamplescope-rs
-[codec-eval]: https://github.com/imazen/codec-eval
-[codec-corpus]: https://github.com/imazen/codec-corpus
+[Imageflow]: https://github.com/imazen/imageflow
+[Imageflow Server]: https://github.com/imazen/imageflow-dotnet-server
+[ImageResizer]: https://github.com/imazen/resizer
+[imageflow-dotnet]: https://github.com/imazen/imageflow-dotnet
+[imageflow-node]: https://github.com/imazen/imageflow-node
+[imageflow-go]: https://github.com/imazen/imageflow-go
