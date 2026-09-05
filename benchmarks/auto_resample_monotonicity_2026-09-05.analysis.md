@@ -1,8 +1,8 @@
 # auto-resample monotonicity analysis — benchmarks/auto_resample_monotonicity_2026-09-05.tsv
 
-## 1. self-check: 360 auto/res2 twins compared, 0 mismatches
+## 1. self-check: 360 auto rows — 360 ≡ res2 twin (libjxl rule ON), 0 ≡ full-res row (one regime), 0 match neither
 
-## 2. default ladder (full below d=10, auto at d>=10): byte/quality monotonicity
+## 2. default ladder (full below d=10, whatever `auto` encodes at d>=10): byte/quality monotonicity
 
 | image | class | e | bytes(9.9) | bytes(10) | Δbytes@switch | byte↑ steps | bfly(9.9) | bfly(10) | ssim2(9.9) | ssim2(10) | quality↑ steps (bfly/ssim2) |
 |---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
