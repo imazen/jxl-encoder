@@ -3,9 +3,8 @@
 use super::*;
 use alloc::sync::Arc;
 use zenpixels_convert::{
-    AlphaMode, ChannelOrder, ColorOrigin, ColorSpace, PixelBuf, PixelFormat, PixelView,
-    SampleLayout, SampleType, Transfer, icc::IccIdentification, icc_profiles::SynthesizedIcc,
-    scan_facts,
+    ChannelOrder, ColorOrigin, PixelBuf, PixelFormat, PixelView, SampleLayout, SampleType,
+    icc::IccIdentification, icc_profiles::SynthesizedIcc, scan_facts,
 };
 
 type Prepared = (PixelBuf, PixelLayout, crate::budget::BudgetGuard);
@@ -27,22 +26,7 @@ const LAYOUTS: &[(PixelLayout, SampleLayout)] = &[
 ];
 
 fn sample_format(layout: SampleLayout) -> PixelFormat {
-    let color = if layout.order.is_gray_family() {
-        ColorSpace::GRAY_SRGB
-    } else {
-        ColorSpace::SRGB
-    };
-    let transfer = if layout.sample == SampleType::F32 {
-        Transfer::Linear
-    } else {
-        Transfer::Srgb
-    };
-    let alpha = if layout.order.has_alpha_slot() {
-        AlphaMode::Straight
-    } else {
-        AlphaMode::None
-    };
-    PixelFormat::new(layout, color.with_transfer(transfer).with_alpha(alpha))
+    PixelFormat::from_layout_assuming_color(layout).expect("packed JPEG XL format")
 }
 
 fn output_icc(icc: Option<&[u8]>) -> Option<SynthesizedIcc> {
@@ -111,33 +95,33 @@ pub(super) fn prepare(
     };
     let facts = scan_facts(&view);
     let gray_icc = output_icc(icc);
-    let collapse = source.order.is_rgb_family()
+    let collapse = source.order().is_rgb_family()
         && facts.all_grayscale
         && (icc.is_none()
             || matches!(
                 gray_icc,
                 Some(SynthesizedIcc::Profile(_) | SynthesizedIcc::NotNeeded)
             ));
-    let remove_alpha = source.order.has_alpha_slot() && facts.all_opaque;
-    let narrow = source.sample == SampleType::U16
+    let remove_alpha = source.order().has_alpha_slot() && facts.all_opaque;
+    let narrow = source.sample() == SampleType::U16
         && facts
             .depth
             .is_some_and(|depth| depth.color_exact_at(8) && depth.alpha_exact_at(8));
     if !collapse && !remove_alpha && !narrow {
         return Ok(None);
     }
-    let order = match (collapse, remove_alpha, source.order) {
+    let order = match (collapse, remove_alpha, source.order()) {
         (true, _, ChannelOrder::Rgb) | (true, true, _) => ChannelOrder::Gray,
         (true, false, _) => ChannelOrder::GrayAlpha,
         (false, true, ChannelOrder::GrayAlpha) => ChannelOrder::Gray,
         (false, true, _) => ChannelOrder::Rgb,
-        _ => source.order,
+        _ => source.order(),
     };
     let target = SampleLayout::new(
         if narrow {
             SampleType::U8
         } else {
-            source.sample
+            source.sample()
         },
         order,
     );
@@ -157,8 +141,8 @@ pub(super) fn prepare(
     if let Some(icc) = retained_icc {
         buffer = buffer.with_origin(ColorOrigin::from_icc(icc));
     }
-    let sample_bytes = source.sample.byte_size();
-    let dst_bytes = target.sample.byte_size();
+    let sample_bytes = source.sample().byte_size();
+    let dst_bytes = target.sample().byte_size();
     let mut out = buffer.as_view_mut();
     for y in 0..request.height {
         for (src, dst) in view
@@ -169,7 +153,7 @@ pub(super) fn prepare(
             for (c, word) in dst.chunks_exact_mut(dst_bytes).enumerate() {
                 let src_c = if collapse && c == 1 {
                     source.channels() - 1
-                } else if source.order == ChannelOrder::Bgra && order == ChannelOrder::Rgb {
+                } else if source.order() == ChannelOrder::Bgra && order == ChannelOrder::Rgb {
                     2 - c
                 } else {
                     c
@@ -285,7 +269,10 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(layout, PixelLayout::Rgb8);
-        assert_eq!(buffer.origin().icc.as_deref(), Some(profile.as_slice()));
+        assert_eq!(
+            buffer.origin().icc().map(AsRef::as_ref),
+            Some(profile.as_slice())
+        );
     }
 
     #[test]

@@ -6941,7 +6941,7 @@ impl<'a> EncodeRequest<'a> {
             if let Some((buffer, layout, _guard)) = canonical {
                 let view = buffer.as_view();
                 let mut metadata = self.metadata.cloned().unwrap_or_default();
-                metadata.icc_profile = buffer.origin().icc.as_deref();
+                metadata.icc_profile = buffer.origin().icc().map(AsRef::as_ref);
                 let bits_per_sample = if self.layout.is_16bit() && !layout.is_16bit() {
                     None
                 } else {
