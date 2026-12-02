@@ -2,8 +2,8 @@
 
 ## [Unreleased]
 
-- Track libjxl v0.13.0 in the reference tools and CI (`86289164`).
-- Charge singleton merges in forced-prefix ICC clustering (`8fe03b13`).
+- Track libjxl v0.13.0 in the reference tools and CI (`3f0110db`).
+- Charge singleton merges in forced-prefix ICC clustering (`3430d666`).
 - Write the default VarDCT block context map with its one-bit code.
 
 - Upgrade `archmage` and `magetypes` to `0.9.33` (`jxl-encoder`, `jxl-encoder-simd`, `Cargo.lock`), advance `.github/sibling-revisions.tsv` `imazen/zensimx` pin to `abec986d` for `archmage-macros` compatibility, and migrate deprecated `magetypes` `mul_add` calls in `jxl-encoder-simd` WASM128 kernels to `mul_add_relaxed`.
@@ -17,11 +17,11 @@
 - Route optional CLI rate control through pixel requests, preserving input
   precision, source/ICC interpretation, alpha, LF data and container metadata;
   reject unsupported animation, JPEG-domain and lossless combinations before
-  replacing an existing destination (`f2c0ebe6`).
+  replacing an existing destination (`a671296b`).
 
 - Add the default-off `EncodeRequest::with_rate_control` adapter using the
   existing configuration type, preserving the ordinary request pipeline
-  (`efebdb40`).
+  (`49bbf7c8`).
 
 - Honor configured Always/Never container policies in pixel requests,
   streaming and animation; reject unframed Level 10 output and retain
@@ -52,29 +52,29 @@
 
 - Qualify progressive CMYK and separate Black/alpha callers against current
   production, including prepared/prequantized emission and the std-feature-disabled
-  engine. Preserve exact final samples relative to Single (`f273358e`).
+  engine. Preserve exact final samples relative to Single (`652a6559`).
 
 - Document TC17 as a relative DCI descriptor; retain source/physical-white
-  controls for separately supplied absolute intensity normalization (`be0a0150`).
+  controls for separately supplied absolute intensity normalization (`3ba68fc7`).
 
 - Validate manual spline wire geometry and checked coefficient quantization;
   return errors for unsupported animation, prepared coefficient and optional
   subsampling payload routes. Empty outer lists remain a legal disable
-  (`787d9f3c`).
+  (`ebaa46a2`).
 
 - Reflect decoder support in the internal 2× reconstruction model while
   retaining clamped v0.12 encoder search, frozen arithmetic and encoded bytes.
-  Support strided sample planes in the shared private kernel (`3c9fb262`); historical floor
+  Support strided sample planes in the shared private kernel (`a3eb591e`); historical floor
   studies require new measurements before comparison with the corrected model.
 
 - Correct selected modular reference-residual absolute properties at all three
   gather/emission sites; preserve complete finite binary32 source words in
-  learned single/multi-group streams (`3de75ce5`). See
+  learned single/multi-group streams (`cb2e2d22`). See
   docs/CONDITIONAL_MODULAR_CONTRACT.md.
 
 - Declare the actual Gradient predictor for selected near-lossless palette
   deltas; preserve quantized color and exact alpha through affected callers
-  (`1cc800cb`). Qualification `ca9250d1` adds selected F16/F32 native/primary controls,
+  (`e44ee4b9`). Qualification `bd0fa87e` adds selected F16/F32 native/primary controls,
   including exact alpha, caller depth and associated-alpha metadata.
 
 - Align the Zencodec, ZenPNG, UltraHDR and ZenAnalyze review pins for the
@@ -83,15 +83,15 @@
 
 - Preserve distinct empty JPEG DHT segments and real zero-symbol Huffman
   table definitions, including exact original-byte reconstruction and cloned
-  parsed-data consistency checks (`cc0e53a3`).
+  parsed-data consistency checks (`f201b769`).
 
 - Preserve prefix-only JPEG EXIF/XMP as opaque records; check parsed APP
   classifications before color access and reject duplicate external metadata
-  references instead of emitting unreconstructible JPEG data (`39977bf1`).
+  references instead of emitting unreconstructible JPEG data (`e1407748`).
 
 - Preserve grayscale JPEG SOF sampling factors during transcoding, including
   bare codestreams, recompression and embedded gain maps; restore exact JPEG
-  reconstruction through API and CLI entry points (`9efaa904`).
+  reconstruction through API and CLI entry points (`81f7832e`).
 
 - Require matching CMYK ICC and Black-channel metadata. Convert integer CMY/K
   source samples through the profile for lossy encoding; preserve independent
@@ -103,7 +103,7 @@
   RGB8 subsampling. Preserve raw ICC storage and reject unavailable or
   non-finite conversions before changing a caller's destination.
   Enable Rust Little CMS for SDR with `cms-lcms` alongside the MoxCMS 0.9.2
-  backend, through ZenPixels 0.4 (`22cd59b2ed36`).
+  backend, through ZenPixels 0.4 (`c434fef75d73`).
 
 - Derive still VarDCT container levels from the complete serialized modular-buffer
   promise, including floating source samples and deep extra channels. Preserve
@@ -132,7 +132,7 @@
 
 - Reject out-of-range extra-channel shifts, CFA indices, names and spot-color
   fields before writing header bits; validate request and prepared extras
-  before image/coefficient work (`bec4eaa7`).
+  before image/coefficient work (`ec1498dd`).
 
 - Validate parametric color numbers before encoding, preserve valid zero-y
   primaries, and decode explicit gamma input over its full exponent range.
@@ -179,7 +179,7 @@
 - Validate explicit squeeze descriptor fields, use matching implicit defaults
   for larger channel sets, and preserve positive remaining-group tile extents
   on tall/transposed inputs. Keep LF color transforms separate from zero
-  extra-channel placeholders above the explicit count limit (`78cb89eb`).
+  extra-channel placeholders above the explicit count limit (`673169dd`).
 
 - Pin the native decoder repair for valid deeply squeezed global grayscale
   bands; preserve existing encoder byte expectations and scientific gates.
@@ -203,7 +203,7 @@
 - Enforce ICC presence/model consistency at shared emission and source
   admission, preserve destination bytes on streaming model refusal, update
   canonicalized ICC selectors, and retain grayscale headers in lossy animation
-  (`64bac12c`).
+  (`e2c52978`).
 
 - Encode ICC tag lists opaquely when their declared count exceeds the
   predictor's output bound; preserve arbitrary payload acceptance and every
@@ -211,15 +211,15 @@
 
 - Correct shared XYB/Unknown color-space enum and conditional field encoding;
   keep RGB/Gray byte expectations unchanged and preserve explicit decoder
-  support gaps for the uncommon descriptions (`c1565d7b`).
+  support gaps for the uncommon descriptions (`72c6937b`).
 
 - Reject an explicit ICC selector without its required profile payload across
   still, streaming and animation requests; preserve automatic ICC selection
-  when metadata supplies a profile (`6e14f07d`).
+  when metadata supplies a profile (`024deb4f`).
 
 - Correct shared frame-header blending conditions for ReferenceOnly frames and
   crops covering the canvas; retain alpha metadata in lossless GrayAlpha
-  animation. Applies to every strategy without a new policy gate (`fb963c89`).
+  animation. Applies to every strategy without a new policy gate (`7ac643b1`).
 
 - Keep strict CI checks working with Rust 1.100: iterate bounded entropy, modular and VarDCT data directly, remove duplicate attributes, and update the matching tests/examples without changing assertions, arithmetic or quality gates.
 
@@ -231,7 +231,7 @@
 
 - Fresh zeroed budget buffers request allocator-zeroed storage. Fallible refusal retries through Vec to preserve a real TryReserveError payload; size checks and budget accounting remain intact.
 
-- Preserve PQ DC precision with nearest rounding across still, streaming and animation pixel encodes to prevent large near-black chroma errors; retain strict Libjxl precision and the existing HDR loop defaults (`dfec8f05`).
+- Preserve PQ DC precision with nearest rounding across still, streaming and animation pixel encodes to prevent large near-black chroma errors; retain strict Libjxl precision and the existing HDR loop defaults (`ea6f4e2d`).
 
 - Apply request color encoding and the shared HDR loop-budget policy to animation frames; forward requested loop traces in encoded frame order.
 
@@ -255,11 +255,11 @@
 
 - Fix optional RGB8 chroma subsampling on partial MCU dimensions; reject malformed public JPEG coefficient grids before indexing them.
 
-- Expand ICC repetition regressions through 4 MB and validate named RGB/CMYK profiles. Advance the native decoder pin with the ICC read-ahead repair while retaining its paired API review changes; upstream decoder failures remain explicit (`7197f8b5`).
+- Expand ICC repetition regressions through 4 MB and validate named RGB/CMYK profiles. Advance the native decoder pin with the ICC read-ahead repair while retaining its paired API review changes; upstream decoder failures remain explicit (`8fd5360e`).
 
-- Correct float exponent-field parsing in the independent bitstream diagnostic, preserving alignment of later metadata and frame fields (`fa1b084a`).
+- Correct float exponent-field parsing in the independent bitstream diagnostic, preserving alignment of later metadata and frame fields (`14798922`).
 
-- Fix perceptual-loop comparisons with non-default intensity targets or non-sRGB primaries: normalize inverse-XYB reconstruction and convert source references into the same linear-sRGB domain. Default PQ/HLG loop policy is unchanged (`f3559269`).
+- Fix perceptual-loop comparisons with non-default intensity targets or non-sRGB primaries: normalize inverse-XYB reconstruction and convert source references into the same linear-sRGB domain. Default PQ/HLG loop policy is unchanged (`b3e514d4`).
 
 - Reuse the full-range-safe modular gradient predictor for float-packed lossless encoding, avoiding intermediate signed overflow during squeeze.
 
@@ -282,7 +282,7 @@
 - Fixed (#128): ICC profiles with `curv` curves inside `mAB `/`mBA ` (lutAtoB/lutBtoA) tags were written so that decoders rebuilt them 12 bytes short per curve: djxl v0.12 failed with "Invalid result size" and jxl-rs with `InvalidIccStream`. The ICC predictor dropped each curve's 12-byte header instead of inserting it, as libjxl's `PredictICC` does. 15 of 138 profiles from Ubuntu's `icc-profiles` and `icc-profiles-free` packages and W3C's png-hdr-pq repository were affected, among them `ITUR_2100_PQ_FULL.ICC`, `Probev1_ICCv4.icc`, `sRGB_ICC_v4_Appearance.icc`, the RIMM-RGB v4 profiles and the CGATS21/CRPC press profiles. All 138 now produce streams byte-identical to libjxl v0.12's `PredictICC` and decode in djxl with the profile returned byte for byte. Pinned by `tests/it/icc_mab_curves.rs`.
 - Fixed (#128): ICC profiles that LZ77 compresses past 256:1 (zero or repeated tag payloads, from about 300 KB up) produced files djxl v0.12 rejects as a "Corrupted stream": libjxl's ICC reader checks the ratio every 65536 decoded symbols. The writer now checks every such prefix against the coded bits and falls back to coding without LZ77, and if that still fails, to a prefix code in which every symbol costs at least one bit (at most 8:1). Profiles of 64 KB and smaller cannot reach a checkpoint and are byte-identical. Proven in `tests/it/icc_ratio.rs` through jxl-rs and djxl, with the ICC returned byte for byte.
 - Fixed: lossless `with_source_gamma` was ignored in the codestream header, which kept saying sRGB, so decoders applied the wrong transfer function. One-shot and streaming lossless encodes now write the gamma, as lossy encodes do. Also on 0.3.2.
-- Fixed: `with_lf_frame(true)` produced undecodable files for every image up to 128x64 (all efforts). Below ~320 AC-metadata samples the LF-frame VarDCT tree is a single leaf, so its entropy code has one context, and the ANS and prefix-code writers emitted a 3-bit context map that decoders never read for a single context. Both writers now omit it. Regression from the libjxl-exact merge (`0784632b`, single-leaf AC-metadata tree); bisected.
+- Fixed: `with_lf_frame(true)` produced undecodable files for every image up to 128x64 (all efforts). Below ~320 AC-metadata samples the LF-frame VarDCT tree is a single leaf, so its entropy code has one context, and the ANS and prefix-code writers emitted a 3-bit context map that decoders never read for a single context. Both writers now omit it. Regression from the libjxl-exact merge (`77034d4e`, single-leaf AC-metadata tree); bisected.
 - Fixed: `with_lf_frame(true)` and patches (lossy and lossless) on images with extra channels wrote LF / patch-reference frames without those channels and patch positions without per-extra-channel blend modes; jxl-rs and djxl v0.12 rejected every such file. The frames now carry zero-filled placeholder extra channels (each at its own `dim_shift`) and kNone blend modes, as libjxl does. Also on 0.3.2.
 - Fixed: lossless property quantisation could keep 256 thresholds while bucket indices are `u8`, so at e9 a sample above every threshold wrapped from bucket 256 to bucket 0 and landed on the wrong side of evaluated splits. Thresholds are now capped at 255 in both producers (`thresholds_from_sorted_unique`, `lloyd_max_thresholds`); all 76 hash/byte-lock and drift checks stay byte-identical. Found while backporting to 0.3.2, where it made a 259x133 RGBA e9 encode take 36 s.
 
@@ -298,15 +298,15 @@
 
 - Preserve VarDCT's selected long-form color-header policy when using Relative constructors; the normal lossless color writer keeps its compact sRGB header. Existing VarDCT byte-lock expectations are unchanged.
 
-- Standard color constructors and their default use Relative rendering intent, matching the JPEG XL spec and the unchanged compact sRGB header. P3/PQ and gray now explicitly signal Relative; caller-selected intents remain supported (`21cd3e47`).
+- Standard color constructors and their default use Relative rendering intent, matching the JPEG XL spec and the unchanged compact sRGB header. P3/PQ and gray now explicitly signal Relative; caller-selected intents remain supported (`b4c7775f`).
 
-- Compile private loop-trace mutation helpers only with `butteraugli-loop`, matching their callers (`81fd1d39`); the minimal `std,convenience` build passes strict lint.
+- Compile private loop-trace mutation helpers only with `butteraugli-loop`, matching their callers (`dafaeab5`); the minimal `std,convenience` build passes strict lint.
 
-- Constrain the perceptual-loop fixed-point shortcut to repeatable backends (currently CPU Butteraugli); external callbacks keep every scheduled comparison. Compare quant fields bitwise and check cancellation at an early exit. Document that saturation can leave blocks above target ([details](docs/PERCEPTUAL_LOOP_FIXED_POINT.md), PR131 follow-up, `89918522`).
+- Constrain the perceptual-loop fixed-point shortcut to repeatable backends (currently CPU Butteraugli); external callbacks keep every scheduled comparison. Compare quant fields bitwise and check cancellation at an early exit. Document that saturation can leave blocks above target ([details](docs/PERCEPTUAL_LOOP_FIXED_POINT.md), PR131 follow-up, `0d9b1992`).
 
-- Metadata boxes go where libjxl writes them: between the codestream header (its own first `jxlp` box) and the frames, with no box after the last codestream box. That covers Exif, XMP, JUMBF, `colr` and `hCdR` on every encode, the JPEG transcode's `jbrd`, Exif, XMP and UltraHDR `jhgm`, and `append_gain_map_box` and the other `append_*` helpers. Ubuntu 24.04's ffmpeg 6.1 loops on a box after the codestream, and files in this order decode there. The header split matches cjxl v0.12's on 20 files (`examples/libjxl_header_split.rs`) (`11ffbf9c`).
-- `wrap_in_container` (doc-hidden, for zenjxl's animation adapter) wraps the codestream of a container this crate wrote without metadata, a level-10 `jxll` + `jxlc`, instead of nesting the whole container in a `jxlc` box (`d48504b2`).
-- Fixed: `ImageMetadata::with_intrinsic_size` wrote a header that libjxl and jxl-oxide could not decode; the intrinsic size is now a SizeHeader (`5923e603`).
+- Metadata boxes go where libjxl writes them: between the codestream header (its own first `jxlp` box) and the frames, with no box after the last codestream box. That covers Exif, XMP, JUMBF, `colr` and `hCdR` on every encode, the JPEG transcode's `jbrd`, Exif, XMP and UltraHDR `jhgm`, and `append_gain_map_box` and the other `append_*` helpers. Ubuntu 24.04's ffmpeg 6.1 loops on a box after the codestream, and files in this order decode there. The header split matches cjxl v0.12's on 20 files (`examples/libjxl_header_split.rs`) (`2bef1566`).
+- `wrap_in_container` (doc-hidden, for zenjxl's animation adapter) wraps the codestream of a container this crate wrote without metadata, a level-10 `jxll` + `jxlc`, instead of nesting the whole container in a `jxlc` box (`c7ff1498`).
+- Fixed: `ImageMetadata::with_intrinsic_size` wrote a header that libjxl and jxl-oxide could not decode; the intrinsic size is now a SizeHeader (`dabe35de`).
 - Extend the private native quantizer intervention probe to frozen Rev5 D12 refinement gains and butteraugli pixel-map providers, with explicit first-party linear input transfer and unchanged neutral controls.
 
 ### Animation request contract
@@ -325,22 +325,22 @@
 - Fix malformed lossless animation headers when identical frames repeat on a 1×1 canvas. Omit the redundant full-canvas crop so Replace blending does not emit a partial-frame source field.
 
 ### QUEUED BREAKING CHANGES
-- `append_gain_map_box` returns `Result<Vec<u8>, EncodeError>` and rejects an existing direct/compressed gain map or malformed container boundaries; callers must handle or propagate the result (`ce7d835b`).
-- `EncoderImprovementsCustom` gains `lossless_lz77_keep_best`; exhaustive struct literals must supply it or use `..Default::default()` (`4e1d70a6`).
+- `append_gain_map_box` returns `Result<Vec<u8>, EncodeError>` and rejects an existing direct/compressed gain map or malformed container boundaries; callers must handle or propagate the result (`feeb0007`).
+- `EncoderImprovementsCustom` gains `lossless_lz77_keep_best`; exhaustive struct literals must supply it or use `..Default::default()` (`45a6531f`).
 
 
 (the [0.4.0] section below is release-prepped; not yet tagged or
 published. See docs/RELEASE_0.4.0.md for the publish gates.)
 
 ### Added
-- Native RD experiments admit explicit Rev5 candidates and retain requested bitstreams/maps by content hash; the distance ladder can use canonical PNG IO (`b73ca3a1`). Internal SIMD token constructors use the magetypes 0.9.30 names.
-- `EncodeRequest::with_external_metric(&ExternalMetric)` with the `ExternalLoopMetric` trait (unstable `__external_metric` feature; #130, `a8c11520`): a caller-supplied metric scores the VarDCT perceptual quantization loop in butteraugli's place, on butteraugli's scale, keeping the seeds, iterations, block reduction and quant-field update. Butteraugli itself plugged in through the trait reproduces the built-in loop byte for byte and frame for frame; refused with a CVVDP or Zensim loop metric or on the VDP2 HDR path (`tests/it/external_metric.rs`).
-- `EncodeRequest::with_loop_trace(&LoopTrace)` with `LoopTrace` / `LoopFrame` (additive; #129, `63eec756`): records every scored iteration of the VarDCT perceptual quantization loop (per seed: the quant field encoded with and the one adjusted to, the metric's diffmap and per-block tile distances, score and target, the linear-RGB reconstruction) for viewers that step through how the map drives quantization. Encoded bytes are unchanged with a trace; each frame's adjusted field equals the next iteration's input (`tests/it/loop_trace.rs`).
-- `cjxl-rs --fast-decode` (with `--lossless`) selects `LosslessConfig::with_fast_decode()`; output is byte-identical to the API preset (`b11d78da`).
-- `LosslessConfig::with_fast_decode()`: lossless preset for decode speed (single Gradient leaf, prefix codes, no LZ77/patches/squeeze). Exact in jxl-rs, jxl-oxide, libjxl v0.12 and zenjxl-decoder across gray/RGB(A) at 8/16 bits; `just fast-decode-check`, `just fast-decode-conformance` (`02850e60`).
+- Native RD experiments admit explicit Rev5 candidates and retain requested bitstreams/maps by content hash; the distance ladder can use canonical PNG IO (`d7602dfa`). Internal SIMD token constructors use the magetypes 0.9.30 names.
+- `EncodeRequest::with_external_metric(&ExternalMetric)` with the `ExternalLoopMetric` trait (unstable `__external_metric` feature; #130, `916afda7`): a caller-supplied metric scores the VarDCT perceptual quantization loop in butteraugli's place, on butteraugli's scale, keeping the seeds, iterations, block reduction and quant-field update. Butteraugli itself plugged in through the trait reproduces the built-in loop byte for byte and frame for frame; refused with a CVVDP or Zensim loop metric or on the VDP2 HDR path (`tests/it/external_metric.rs`).
+- `EncodeRequest::with_loop_trace(&LoopTrace)` with `LoopTrace` / `LoopFrame` (additive; #129, `87e1b980`): records every scored iteration of the VarDCT perceptual quantization loop (per seed: the quant field encoded with and the one adjusted to, the metric's diffmap and per-block tile distances, score and target, the linear-RGB reconstruction) for viewers that step through how the map drives quantization. Encoded bytes are unchanged with a trace; each frame's adjusted field equals the next iteration's input (`tests/it/loop_trace.rs`).
+- `cjxl-rs --fast-decode` (with `--lossless`) selects `LosslessConfig::with_fast_decode()`; output is byte-identical to the API preset (`9c10c1de`).
+- `LosslessConfig::with_fast_decode()`: lossless preset for decode speed (single Gradient leaf, prefix codes, no LZ77/patches/squeeze). Exact in jxl-rs, jxl-oxide, libjxl v0.12 and zenjxl-decoder across gray/RGB(A) at 8/16 bits; `just fast-decode-check`, `just fast-decode-conformance` (`6310ee39`).
 - **Cooperative `enough::Stop` cancellation threaded through the encoder internals** — previously `with_stop` tokens were honored only at request boundaries (admission and phase entry/exit), so a 2048² RGB8 encode polled the token **3 times in 1.16 s** (lossy) and **5 times in 10.06 s** (lossless); the worst measured inter-poll gaps were **1.10 s** and **9.86 s** respectively. Internal `*_stop` variants of the heavy passes now take `Option<&dyn enough::Stop>` and check it on strided boundaries: pixel-ingestion color conversion (sRGB/PQ/HLG/BT.709/gamma, 8/16/f16/f32, gray+CMYK), channel/palette analysis and RCT selection trials, squeeze transforms, tree learning (pre-quantization, Lloyd-Max thresholds, bucketization, tensor build, split search, partition/gather), dedup (packed-sort walk, compaction waves), LZ77 (backref/optimal/RLE parses, `SymbolCostEstimator` build, keep-best selection), ANS histogram accumulation + token emission, and the VarDCT pipeline (AC-strategy tile search, transform+quantize, CfL refinement, two-pass group/DC writes). Fired-stop semantics are uniform: inner helpers early-exit with a partial/discardable result and `check_stop` at the enclosing Result boundary propagates `Error::Cancelled` — no partial token stream is ever emitted. Cancellation is opt-in: `stop: None` skips every check, and all prior public signatures are unchanged (stop-aware forms are `pub(crate)`). Output is byte-identical with and without an unstoppable token: `cancel-latency` harness reports **max gap 46 ms** (lossy, 2,212 polls, 170,479 B) and **44 ms** (lossless, 881 K polls, 5,193,739 B), both previously single-digit-poll multi-second blind spots.
 
-- JPEG transcodes expose ISO 21496-1 secondary gain maps in `jhgm`, retaining exact metadata and original JPEG reconstruction (`d3f8fd3f`).
+- JPEG transcodes expose ISO 21496-1 secondary gain maps in `jhgm`, retaining exact metadata and original JPEG reconstruction (`20e7fa32`).
 - **`LosslessConfig::with_strategy` / `with_limits`** (owner-approved public API addition; additive, so a trailing-component bump). `EncoderStrategy` was a `LossyConfig`-only field, which meant **no lossless divergence could be expressed at all** — `EncoderStrategy::Libjxl` makes no distinct lossless bitstream today, and every row of `docs/LIBJXL_PARITY_TRACKING.md` stayed un-A/B-able for want of the axis. It is **byte-inert on the lossless path today and pinned as such** (`lossless_strategy_axis_is_byte_inert_for_now` asserts all four strategies produce identical output), so the first gate that consumes it must move that test deliberately rather than silently changing every lossless encode. Its intended first consumer is the LZ77 acceptance threshold `total_symbols * 0.2 + 16`, a measured rate/time dial (halving it: 2.9 % smaller for 37 % more wall; doubling: ~5 % less wall for +0.29 % bytes; past 2× nothing changes) that is libjxl parity (`enc_lz77.cc:165`) and so can only become effort-dependent for zen mode once `Libjxl` can be pinned to the parity value. `with_limits` closes the third gap of #95 chunk 4: lossless limits previously arrived **only** through `EncodeRequest::with_limits`, and `LosslessConfig::encoder` hardcoded `limits: None`, so `encode_planar_int` — the entry point accepting the widest inputs in the API, up to 31-bit samples — could only ever run on defaults. The encoder now inherits the config's limits. This also made the #95 chunk 4 **call-order** fix pinnable for the first time: an input that is both over-budget and out-of-range discriminates the two orders (admission first → budget refusal; `from_planar_int` first → sample-range error), and the regression is mutation-verified — removing `enc.admit_input()?` yields `sample 4294967295 exceeds the 31-bit maximum` and fails. 68/68 hash locks, 5/5 Libjxl byte locks, 7/7 drift, 507/507 `it`, 1584/1584 lib unchanged
 - **`docs/STREAMING_CONTAINER_CONSTRAINTS.md`** — decoder-side constraints on the container shape that streaming refactor #11 chunk 8 has to pick for `Buffering::FullStreaming`, measured 2026-09-08 from the `zenjxl-decoder` side. Three findings. (1) **Do not emit out-of-order `jxlp` boxes.** libjxl `cjxl --output_mode=2` writes them, but `jxl-oxide 0.12.6` rejects every such file ("invalid container", lossy and lossless, all sizes, no out-of-order support in its source or changelog) while reading `--output_mode=1` and `--buffering=2` files fine; `jxl-rs` main failed on lossless ≥ 4 DC groups until libjxl/jxl-rs#956; `zenjxl-decoder` failed on all of them until four fixes on 2026-09-08. Chunk 8's existing plan (permuted TOC + seek-back for `FullStreaming`, `permuted_toc=0` explicit-write for `BufferedOutput`) needs none of it and is the right choice. (2) **Empty `jxlp` boxes are correct and mandatory if out-of-order is ever used** — a modular frame's LF-group TOC sections are genuinely zero-length, so one 12-byte box per DC group is emitted (measured: 31 empty for 30 DC groups at 108 MP, 5 for 4 at 12 MP, 0 for the lossy 108 MP file; 372 B of a 63 MB file, total `jxlp` header overhead 0.03-0.17 %), and indices must stay contiguous or a decoder can never tell the stream is complete. (3) **A permuted TOC must keep `HfGlobal` ahead of the AC groups** — this encoder already does (`vardct/encoder.rs:6577`, `:6603`, `:6617`, `:6644`, and the center-first identity prefix of `2 + num_dc_groups` at `:6678-6686`), and the property is worth preserving deliberately: with `HfGlobal` last, a decoder cannot start any HF group until EOF, so a 25 MP photo fed 4 KiB at a time takes 1376 `process()` calls of which the largest is still 58 ms of the 73 ms decode (487 of 538 ms single-threaded), and callers lose mid-frame cancellation and progressive rendering entirely. Add a section-order assertion when the streaming path lands. Pointer added to `docs/JXL_ENCODER_LEARNINGS.md`.
 
@@ -348,14 +348,14 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
 
 - Accept the archmage and magetypes 0.9.31 stable release.
 - The VarDCT perceptual loop stops at a quant-field fixed point: from iteration 2, once an iteration leaves the field bit-identical, the remaining iterations would repeat it, so they are skipped. Output is byte-identical on all 1224 measured cells (51 images × 8 distances × e9/e11/e12); encode wall −13.6 % at e9, −44.0 % at e11, −71.6 % at e12; e8 unaffected. A `LoopTrace` seed can now end before its schedule, its last frame's `next_quant_field` equal to its `quant_field` (`tests/loop_fixpoint.rs`; [data](benchmarks/loop_fixpoint_stop_2026-10-15.meta)).
-- Dependencies: `hashbrown` 0.17, `brotli` 9, `ultrahdr-core` 0.6 (`hdr-gainmap`), `syn` 3 in `jxl-encoder-macros`; none appears in the public API (4bf2b5e). Floors raised to the tested versions elsewhere, lock regenerated against the pinned siblings (6292647). Held back: `fast-ssim2` 0.8 and `jxl` 0.7 need test/example migrations; `yuvxyb` 0.6 needs Rust 1.95.
-- Lossless `faster_decoding` tiers follow libjxl v0.12: no weighted predictor at tiers 1-2, gradient-only tree at tier 3, static-only splits at tier 4; LZ77 now stays on at tiers 1-3. Two e7 photos (M4 Pro, zenjxl-decoder 1T): tier 1 8.6 -> 13.1 MP/s for 2.5% more bytes, tier 3 10.9 -> 39.7 MP/s for 9.1% more, tier 4 12.4% smaller at the same speed; tier 0 unchanged (`c6120054`).
-- Lossy `faster_decoding` tiers follow libjxl v0.12: EPF by tier (off from tier 3), `kGradientFixedDC` DC tree from tier 1, no 64x32/64x64 transforms from tier 2. Tier-4 files decode as fast as libjxl's (M4 Pro, 4 CLIC photos: 74.8 -> 100.3 MP/s single-threaded, 275 -> 439 MP/s on 12 threads) for 1.3% more bytes; tier 0 output unchanged (`32caff3d`).
-- Zenjxl/Aggressive use production LZ77 keep-best at lossless effort 8+; typed Custom control replaces `JXL_LZ77_KEEP_BEST`, while LeanFaster/Libjxl avoid the extra search (`4e1d70a6`).
-- Lossless LZ77 keep-best selection reuses work it already pays for: the Optimal incumbent's cost-model greedy parse is replayed as the Greedy candidate verbatim instead of reparsing, and candidates whose serialized candidate is provably identical (untransformed parse, or equal ranges plus per-token equality) reuse the measured incumbent/plain size rather than re-serializing. The candidate set, the real serialized comparison, and the strict `<` tie that retains the incumbent are unchanged; the measured ladder is still observed for every candidate. Paired wall on the aarch64 host: armed encodes at −5.2 % aggregate, u8 cells −5.6 % median; all 57 measured cells byte-identical and the 70-pair production gate unchanged (`618b52d4`). [Data](benchmarks/lz77_keep_best_runtime_2026-09-27.md).
+- Dependencies: `hashbrown` 0.17, `brotli` 9, `ultrahdr-core` 0.6 (`hdr-gainmap`), `syn` 3 in `jxl-encoder-macros`; none appears in the public API (49d404c). Floors raised to the tested versions elsewhere, lock regenerated against the pinned siblings (50be2ab). Held back: `fast-ssim2` 0.8 and `jxl` 0.7 need test/example migrations; `yuvxyb` 0.6 needs Rust 1.95.
+- Lossless `faster_decoding` tiers follow libjxl v0.12: no weighted predictor at tiers 1-2, gradient-only tree at tier 3, static-only splits at tier 4; LZ77 now stays on at tiers 1-3. Two e7 photos (M4 Pro, zenjxl-decoder 1T): tier 1 8.6 -> 13.1 MP/s for 2.5% more bytes, tier 3 10.9 -> 39.7 MP/s for 9.1% more, tier 4 12.4% smaller at the same speed; tier 0 unchanged (`b220188f`).
+- Lossy `faster_decoding` tiers follow libjxl v0.12: EPF by tier (off from tier 3), `kGradientFixedDC` DC tree from tier 1, no 64x32/64x64 transforms from tier 2. Tier-4 files decode as fast as libjxl's (M4 Pro, 4 CLIC photos: 74.8 -> 100.3 MP/s single-threaded, 275 -> 439 MP/s on 12 threads) for 1.3% more bytes; tier 0 output unchanged (`e2e57420`).
+- Zenjxl/Aggressive use production LZ77 keep-best at lossless effort 8+; typed Custom control replaces `JXL_LZ77_KEEP_BEST`, while LeanFaster/Libjxl avoid the extra search (`45a6531f`).
+- Lossless LZ77 keep-best selection reuses work it already pays for: the Optimal incumbent's cost-model greedy parse is replayed as the Greedy candidate verbatim instead of reparsing, and candidates whose serialized candidate is provably identical (untransformed parse, or equal ranges plus per-token equality) reuse the measured incumbent/plain size rather than re-serializing. The candidate set, the real serialized comparison, and the strict `<` tie that retains the incumbent are unchanged; the measured ladder is still observed for every candidate. Paired wall on the aarch64 host: armed encodes at −5.2 % aggregate, u8 cells −5.6 % median; all 57 measured cells byte-identical and the 70-pair production gate unchanged (`0ba138f9`). [Data](benchmarks/lz77_keep_best_runtime_2026-09-27.md).
 - The zensim RD/targeting harness now uses canonical zenjxl-decoder U8 delivered pixels, including dithering, and refuses old decoder-era target calibration. Independent decoding agrees on all 756 regenerated training outputs. The previous f32 decoder remains a diagnostic control. [Measured decoder contract](benchmarks/zensim_decode_contract_2026-09-08.md).
 - Custom zensim bakes now use complete per-encode `BakeScorer` inference and current-reconstruction attribution. Unsupported spatial terms fail explicitly. The RD harness uses the same candidate surface and jxl-rs decoding, and records candidate distance ladders without truncating low-distance filenames. [Validation and current RD limitations](benchmarks/zensim_candidate_binding_2026-09-08.md).
-- Pin the workspace lockfile and enforce locked dependency resolution in CI (`05a3976f`).
+- Pin the workspace lockfile and enforce locked dependency resolution in CI (`01944fa6`).
 - **Auto-resampling is no longer on by default** (imazen/jxl-encoder#101 follow-up; the never-resample default was confirmed as a user directive on 2026-09-06 after the imazen-26 sweep put the perfect-oracle upside at 0.08 %): libjxl's `d ≥ 10 → 2× + d×0.25+0.25` rule (`enc_frame.cc:108-114`) now sits behind the strategy gate `auto_resample_libjxl_rule` — ON under `EncoderStrategy::Libjxl` (parity), OFF for Zenjxl/Aggressive/LeanFaster; `with_auto_resampling(true|false)` pins it either way and explicit `with_resampling(N)` is unchanged. Measured on 20 real images × e5/e8 (`benchmarks/auto_resample_monotonicity_2026-09-05.*`, harness `examples/auto_resample_monotonicity`, report `scripts/auto_resample_monotonicity_analyze.py`): the switch is never the cheaper regime at matched butteraugli at d = 10 (40/40 cells) — photos +12 %/+30 % bytes for slightly worse butteraugli, graphics −11..−27 % bytes for butteraugli +9..+26 / SSIM2 −30..−85 — and wins only at d ≥ 17 on 6/40 cells by ≤ 14 %; cjxl v0.11.1's own d ≥ 20 switch shows the same pattern. A distance ladder is now one regime end to end: no byte increase or quality cliff at d = 10 (the remaining non-monotonicity is quantiser noise, bytes up on 6/260 steps by ≤ 2.5 %). Hash-locks and the Libjxl byte-lock are unchanged (no lock cell used the auto rule)
 - The CPU zensim backend no longer copies the reconstruction planes to tight stride before scoring. `CpuZensimBackend::compare_with_reference` copied all three distorted planes strided→tight into a per-instance scratch and then called `compute_with_ref_and_diffmap_linear_planar` with `stride == width`. **The callee has taken a `stride` parameter all along** (zensim `src/diffmap.rs`), threads it into `convert_linear_planar_to_xyb`'s row addressing (`row_off = y * stride`), and validates `stride >= width` + `len >= stride * height` — so the copy fed it the same values in the same order, having first moved 3 × width × height × 4 bytes through memory. The scratch is deleted and the planes are passed with their real `padded_width`; output shape is unaffected because the diffmap is built at zensim's own `simd_padded_width(width)`, independent of input stride. The in-source comment stated the premise that refutes it ("the linear-planar API expects `stride >= width`. We normalise to `stride == width` to keep the code path uniform") — `padded_width >= width` already satisfies that — and at `padded_width == width` the "fast path" still did a full `copy_from_slice` instead of short-circuiting. Byte-identical over 104 backend-route cells (2 corpora × 2 `JXL_ZENSIM_DIFFMAP_SIGNALS` arms), of which **48 are genuinely strided**; the harness is mutation-proven sensitive — a deliberate wrong-stride mutant moves exactly those 48 and leaves all 56 `padded_width == width` cells untouched. **Not applied to the other two copy sites, deliberately**: `GpuZensimBackend` keeps its scratch because `score_from_linear_planes_with_warm_ref_diffmap` takes no stride parameter (a comment now says so, to stop a symmetry-driven "cleanup"), and `vardct/rate_control.rs` does not have this pattern at all — it is the butteraugli/tile_distmap path behind the `rate-control` feature. `examples/zensim_config_byte_identity.rs` gains `--route loop|backend` (the two zensim entry points are disjoint) and two always-present non-multiple-of-8 fixtures, because a corpus of 512×512 images has `padded_width == width` on every cell and would have made this check vacuous
 - **Config over flags, Phase 1** (`vardct/zensim_loop.rs`, the densest file — design: `~/work/zen-workspace/CONFIG_OVER_FLAGS_2026-08-31.md`): the loop's 27 `std::env::var` call sites — **two of them inside the iteration body** — collapse to **one** (`grep -c 'std::env::var' vardct/zensim_loop.rs` is now `1`, reached only from two `from_env` constructors that run once per encode). `env::var` allocates a `String` and takes a process-global lock per call, so a knob read per iteration costs something every iteration. 33 env names become typed fields on `ZensimLoopConfig` whose `Default` **is** the shipped behaviour, three closed sets become enums (`MapArm` 8 arms replacing 8 string literals `matches!`-ed at 6 sites; `H3GainMode`; `Controller`, which collapses `JXL_ZENSIM_SECANT` + `_CTRL_EXP` + `_CTRL_CLAMP` + `_SECANT_MIN_EPS` + `_SECANT_MIN_DLNL` into one value with the step rule as `Controller::step`), and the four instrumentation sinks move behind a `ZensimLoopObserver` trait with an `EnvTraceObserver` shim. **Behaviour-preserving and proven so, not asserted**: `from_env` keeps every name's shipped meaning, default and validation (including the un-filtered `JXL_ZENSIM_TARGET_SCORE`, deliberately left accepting `nan`), and `JXL_ZENSIM_TRACE`'s 7 columns / `JXL_ZENSIM_SECANT_TRACE`'s 10 / `JXL_ZENSIM_ATTR_PROBE`'s 4 keep their exact widths AND format specs — the substrate probe in `analyze_23shot.py verify` reads that trace **positionally** and string-compares columns 2 and 3. Evidence: a BITWISE differential unit test (`config_tests::controller_step_is_bit_identical_to_the_pre_refactor_block`) pinning `Controller::step` against the frozen pre-refactor block over ~300k cases on `to_bits()` with all seven branches asserted reached, hash locks byte-identical with none relocked, plus `examples/zensim_config_byte_identity.rs` + `scripts/zensim-loop-eff/byte_identity_matrix.sh` (per-cell SHA256 over CID22-512 × 3 distances × 2 efforts × a 27-arm env matrix, `diff -r` empty across the change). Not collapsed, and the input to Phase 2: `JXL_ZENSIM_CTRL_EXP`/`_S4_EPS` (the S4 per-image elasticity prior reads the IMAGE, so the exponent resolves late) and `JXL_ZENSIM_RD_PROFILE`/`_MAP_BAKE` (process-wide `OnceLock` mounts; the map-bake mount stays lazy because it `eprintln!`s and can `panic!`)
@@ -371,11 +371,11 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
 - Libjxl byte-lock cell `gradient_rgb_64x64_e7_d12_resampled` (imazen/jxl-encoder#102): `EncoderStrategy::Libjxl` keeps libjxl's auto-resample rule, so d ≥ 10 engages the 2× sharper downsampler — but every existing byte-lock cell sat at d ≤ 4, so the strict-parity claim covered the resampling path while no test reached it. Found while making that kernel bit-exact
 - `examples/resample_admissibility` + `scripts/resample_admissibility_analyze.py` + `benchmarks/resample_admissibility_2026-09-06.*` (imazen/jxl-encoder#101): the 43-image imazen-26 stratified sweep (23 strata × sizes {512,1024} × e5/e8 × 27 distances = 4644 encodes) that settles whether 2× resampling is ever worth choosing. A perfect oracle picking the cheaper regime per cell at matched butteraugli saves **0.08 % of corpus bytes**; 3 % of cells are admissible and 72 % are unreachable at any bitrate. `floor/d` ranks admissibility at AUC 0.927, beating both a fitted logistic (0.913) and one with all 101 zenanalyze features added (0.897). Against ground truth the floor gate selected 0 unreachable cells where libjxl's `d >= 10` rule selected 468 of its 1032
 - `examples/distance_targeting_probe`: reports DELIVERED vs requested butteraugli for any image and grid, which separates "off the RD curve" (waste) from "on the curve but mis-targeted" for any distance-keyed gate (#101)
-- `tests/it/resampling_odd_dims_streaming.rs` (imazen/jxl-encoder#101): the odd-dimension SizeHeader contract fixed in `71e0f6af` / `11828823` now also covers the streaming `LossyEncoder` entry point, Rgba8 (alpha downsampled alongside colour, `ec_upsampling` following), multi-group coded cells (513×769 → 257×385), the issue's exact cell at d = 10 and d = 25, streaming == one-shot byte identity (also under `with_already_downsampled`), an `#[ignore]` djxl leg, and a decoder-independent LSB-first parse of the codestream's own SizeHeader. #101 was filed from a zenjxl sweep build that path-patched a checkout of this repo predating both fixes: 130 of its 585 persisted odd-dimension bitstreams — exactly 13 images × 10 distances at d ≥ 10 — declare +1/+1; current `main` encodes the same shapes at the source size
-- **libjxl byte-parity differential harness** (`7486d732`, `fefb52eb`): `scripts/jxl_bitstream_diff.py` parses a bare codestream's envelope field by field and reports the first field whose VALUE differs plus the per-TOC-section byte table, so a residual lands on `LfGlobal` / `LfGroup k` / `HfGlobal` / `HfGroup p g` instead of "byte 4711 onward". It also splits both global sections' field-coded prefixes (`dequant_dc`, `quantizer`, `block_ctx_map` thresholds; `dequant_matrices`, `num_histograms`, `used_orders`) without needing an ANS decoder. A deliberate standalone re-implementation of the libjxl `d089091a` bit layout — not a call into our own reader or jxl-rs — because a differential that shares code with the encoder under test cannot see a bug the two share; dependency-free, so it needs no build. Self-checks that `header + TOC + Σ sections == file size` and prints `PARSE INCONSISTENT` rather than reporting a confident wrong attribution. Drivers: `scripts/libjxl_parity_sweep.sh`, `scripts/make_parity_fixtures.py`, and `examples/libjxl_gate_ab.rs` (A/B one named gate with a cjxl reference arm on bytes + butteraugli + ssim2). Standing recorded in `docs/LIBJXL_DIVERGENCES.md` §D
+- `tests/it/resampling_odd_dims_streaming.rs` (imazen/jxl-encoder#101): the odd-dimension SizeHeader contract fixed in `a4b9eb8c` / `250e10e7` now also covers the streaming `LossyEncoder` entry point, Rgba8 (alpha downsampled alongside colour, `ec_upsampling` following), multi-group coded cells (513×769 → 257×385), the issue's exact cell at d = 10 and d = 25, streaming == one-shot byte identity (also under `with_already_downsampled`), an `#[ignore]` djxl leg, and a decoder-independent LSB-first parse of the codestream's own SizeHeader. #101 was filed from a zenjxl sweep build that path-patched a checkout of this repo predating both fixes: 130 of its 585 persisted odd-dimension bitstreams — exactly 13 images × 10 distances at d ≥ 10 — declare +1/+1; current `main` encodes the same shapes at the source size
+- **libjxl byte-parity differential harness** (`e52645fb`, `95728b63`): `scripts/jxl_bitstream_diff.py` parses a bare codestream's envelope field by field and reports the first field whose VALUE differs plus the per-TOC-section byte table, so a residual lands on `LfGlobal` / `LfGroup k` / `HfGlobal` / `HfGroup p g` instead of "byte 4711 onward". It also splits both global sections' field-coded prefixes (`dequant_dc`, `quantizer`, `block_ctx_map` thresholds; `dequant_matrices`, `num_histograms`, `used_orders`) without needing an ANS decoder. A deliberate standalone re-implementation of the libjxl `d089091a` bit layout — not a call into our own reader or jxl-rs — because a differential that shares code with the encoder under test cannot see a bug the two share; dependency-free, so it needs no build. Self-checks that `header + TOC + Σ sections == file size` and prints `PARSE INCONSISTENT` rather than reporting a confident wrong attribution. Drivers: `scripts/libjxl_parity_sweep.sh`, `scripts/make_parity_fixtures.py`, and `examples/libjxl_gate_ab.rs` (A/B one named gate with a cjxl reference arm on bytes + butteraugli + ssim2). Standing recorded in `docs/LIBJXL_DIVERGENCES.md` §D
 
 ### Changed
-- **`EncoderStrategy::Libjxl` now emits a codestream envelope that is field-identical to `cjxl v0.12.0`** (`e2d98cce`, `5ac78c32`, `fefb52eb`). Signature, `SizeHeader`, `ImageMetadata`, `CustomTransformData`, `FrameHeader` and the TOC match on every cell of a 196-cell grid (7 fixtures × e{3,5,7,9} × d{0.5,1,2,4,7,10,15}); `header_and_toc` vs cjxl went **+24.4 % → +0.3 %**. Four `all_default` fast paths existed in the header writers and **none could ever fire**: `ImageMetadata`'s predicate was a hardcoded `false`; `ColorEncoding`'s demanded `rendering_intent == Perceptual` where the spec default is `kRelative` (which the lossy builder sets *to match libjxl*); `FrameHeader`'s demanded `x_qm_scale == 2` where the spec default is **3** (only *b*`_qm_scale` is 2) **and** `do_ycbcr`, a field only serialized when `!xyb_encoded`; and the same predicate demanded the extra-channel vectors be *empty* where libjxl only needs them at their *defaults*, excluding every RGBA frame. The `x_qm_scale == 2` case was also a latent correctness hazard — a frame emitted `all_default` at 2 would be dequantized by the decoder at 3. Two further parity fixes: `kSkipAdaptiveDCSmoothing` was set on every lossy frame where libjxl sets it only for JPEG transcode, and `x_qm_scale` was scored against the auto-resample-reduced distance where libjxl captures `original_butteraugli_distance` first (73 of 196 cells affected). **All six are gated on `EncoderStrategy::Libjxl`; zen-mode output is byte-identical throughout** — flipping any of them in zen mode is an owner call, and the two RD-affecting ones are measured rather than assumed (`benchmarks/jxl_dc_smoothing_ab_2026-08-31.{tsv,meta}`, `benchmarks/jxl_x_qm_scale_ab_2026-08-31.{tsv,meta}`). Adaptive DC smoothing turns out to be strongly content-dependent — butteraugli −9…−34 % on smooth gradients at d ≥ 1 but **+0.5…+13.4 % on textured photo** — so zen's skip flag is a defensible trade, not an oversight
+- **`EncoderStrategy::Libjxl` now emits a codestream envelope that is field-identical to `cjxl v0.12.0`** (`c2c0caef`, `988b9010`, `95728b63`). Signature, `SizeHeader`, `ImageMetadata`, `CustomTransformData`, `FrameHeader` and the TOC match on every cell of a 196-cell grid (7 fixtures × e{3,5,7,9} × d{0.5,1,2,4,7,10,15}); `header_and_toc` vs cjxl went **+24.4 % → +0.3 %**. Four `all_default` fast paths existed in the header writers and **none could ever fire**: `ImageMetadata`'s predicate was a hardcoded `false`; `ColorEncoding`'s demanded `rendering_intent == Perceptual` where the spec default is `kRelative` (which the lossy builder sets *to match libjxl*); `FrameHeader`'s demanded `x_qm_scale == 2` where the spec default is **3** (only *b*`_qm_scale` is 2) **and** `do_ycbcr`, a field only serialized when `!xyb_encoded`; and the same predicate demanded the extra-channel vectors be *empty* where libjxl only needs them at their *defaults*, excluding every RGBA frame. The `x_qm_scale == 2` case was also a latent correctness hazard — a frame emitted `all_default` at 2 would be dequantized by the decoder at 3. Two further parity fixes: `kSkipAdaptiveDCSmoothing` was set on every lossy frame where libjxl sets it only for JPEG transcode, and `x_qm_scale` was scored against the auto-resample-reduced distance where libjxl captures `original_butteraugli_distance` first (73 of 196 cells affected). **All six are gated on `EncoderStrategy::Libjxl`; zen-mode output is byte-identical throughout** — flipping any of them in zen mode is an owner call, and the two RD-affecting ones are measured rather than assumed (`benchmarks/jxl_dc_smoothing_ab_2026-08-31.{tsv,meta}`, `benchmarks/jxl_x_qm_scale_ab_2026-08-31.{tsv,meta}`). Adaptive DC smoothing turns out to be strongly content-dependent — butteraugli −9…−34 % on smooth gradients at d ≥ 1 but **+0.5…+13.4 % on textured photo** — so zen's skip flag is a defensible trade, not an oversight
 - **Sectioned per-group tree learns choose their predictor set from CONTENT, not from a fixed K** (issue #99 item 1). The sectioned writer gathered all 14 candidate predictors per group and then pruned to `SECTIONED_PRUNE_PREDICTORS_K = 8` by ROOT COST. Both halves were wrong: root-cost ranking is leaf-blind (already refuted for the global tree in `benchmarks/jxl_probe_prune_2026-08-15.md`) and pruning *after* the gather only shrinks the split search. Now ONE whole-image probe tree is learned per encode (`sectioned_probe_predictors`, node-capped at 2047, every group sampled at 16x the gather stride, gather fanned out across groups) and every group's learn is restricted, BEFORE its gather, to `Weighted` plus the shortest leaf-share prefix of the statics reaching 80 % of static leaf mass, hard-capped at the old K so the set can never be larger than what shipped. Probes with fewer than 768 leaves are not trusted and keep the previous fixed-K path. **The count is chosen by content** — 4 on a concentrated photo tree, up to 8 on a spread document/palette tree — which is exactly the asymmetry a fixed K cannot express and why fixed K=4 cost palette content +1.35 %. Wall vs cjxl v0.12 on the bar cell (photo 3840x2160, min of 5 INTERLEAVED repeats): e7 t=1 **1.60x -> 1.23x** (11.52 -> 8.90 s, the <= 1.3x bar MET), e7 t=8 1.78x -> 1.64x, e9 t=1 **1.07x -> 0.79x** (44.79 -> 33.14 s), e9 t=8 **1.12x -> 0.96x** — e9 does not regress, it now beats cjxl on both thread counts. Bytes on that cell +0.32 % (e7) / +0.26 % (e9). Fitted on a NEW 310-rendition / 52-origin corpus, k-means-clustered over 2238 imazen-26 + gb82-sc sources with an ORIGIN-level train/validate split, log-spaced sizes, crops AND resizes, no upscaling (`benchmarks/jxl_sectioned_adaptive_k_2026-08-31.{tsv,meta}` + the `_corpus`/`_picks`/`_t1`/`_bar`/`_leaves*` siblings; `scripts/select_sectioned_k_corpus.py`, `scripts/fit_sectioned_k_gate.py`, `scripts/sectioned_k_bar_cell.sh`, harness `examples/sectioned_k_corpus.rs`). The gate fires on 49 of 310 renditions and NEVER on documents, web screenshots, plots/line-art, clipart or the gb82-sc screens — those stay byte-identical to the previous default. Held-out fired-cell wall **-16.7 %** at e7 t=1 with bytes +0.31 % mean / **+2.99 % max** (one colour patent rescan, which buys -20.3 % wall on the same cell). Two things the corpus also settled: the shipping K=8 default was ITSELF costing **+0.38 % bytes mean / +6.54 % max** vs no pruning at all (invisible before because the 2026-08-28 sweep used K=8 as its own baseline), and **e7 t=8 is not predictor-count-bound** — fixed K=4, the maximum possible reduction, still lands at 1.38x on the bar cell, so the residual there needs the cheaper-split-search lever, not a smaller set. Env dials: `JXL_SECTIONED_TREE_PREDICTORS=auto|off|K`, `JXL_SECTIONED_PROBE_{MAX_NODES,MIN_LEAVES,COVERAGE,GROUP_STRIDE,PIXEL_MULT}`. The GLOBAL probe selector is untouched
 
 ### Fixed
@@ -390,31 +390,31 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
   and equal-factor YCbCr inputs at partial MCU dimensions. Pin baseline scan
   metadata and reconstruction fixes without upgrading the frozen pixel family.
 
-- Use Gradient-relative nonlinear DC quantization for faster decoding under the existing Libjxl/DC-parity opt-in; normal policies retain their bytes (`9a0f6931`).
+- Use Gradient-relative nonlinear DC quantization for faster decoding under the existing Libjxl/DC-parity opt-in; normal policies retain their bytes (`bd09e9a1`).
 
-- Preserve absolute PQ brightness when request or metadata selects a non-default display intensity, across still, streaming and integer animation encoding (`403263d5`).
+- Preserve absolute PQ brightness when request or metadata selects a non-default display intensity, across still, streaming and integer animation encoding (`9bae1f0f`).
 - An UltraHDR JPEG transcode gives its `jhgm` gain-map codestream the primary JPEG's Exif orientation. The gain map is stored like the primary's pixels, but its codestream was written with orientation 1, so a decoder that orients each codestream (the JPEG XL default; zenjxl's `ReconstructHdr`) laid a landscape map over a portrait base: on 25 rotated Samsung UltraHDR photos in imazen-26, zenjxl's HDR reconstruction was off by up to 1.5 stops. The primary codestream, `jbrd` and the rebuilt JPEG are unchanged; a primary without an orientation leaves the gain map's own (`tests/it/jpeg_gainmap.rs`, `iso_gain_map_follows_primary_orientation`).
 - JPEG transcodes no longer write a `jbrd` box that cannot rebuild the JPEG. A progressive JPEG whose scan had more than 65,555 EOB-run reset points (or any other jbrd value past its U32 field's last selector) had the value truncated into the field's 16 bits; zenjxl-decoder then returned no JPEG for 12 progressive Unsplash JPEGs of the imazen-26 corpus (imazen/zenjxl-decoder#59). The transcode now fails with `InvalidInput`, as libjxl's encoder does for the same files ("JPEG bitstream reconstruction data cannot be encoded"); other JPEGs encode byte-identically.
-- Builds without the default features no longer warn about dead code: `learned_admission`, `resolve_target_display`, `vec_f32_zeroed_fallible` and the W44-169 narrow helpers allow `dead_code` only when their callers' features are off, so they and their tests still compile everywhere (jxl-gpu builds this crate with `-D warnings` and no defaults) (df7b1c8).
-- Lossless keep-best retains the incumbent and compares production headers, shared histograms, sections and TOC before selecting a parse; originally environment opt-in, now controlled by the strategy policy above (`d422bede`, `4e1d70a6`).
-- JPEG regression setup now provisions all subsampling/corpus fixtures, rejects decoder process failures, and re-enables the roof-photo check (`be819e91`).
-- JPEG CfL ties match libjxl v0.12's endpoint midpoint, restoring reference pixel equality across color tiles (`d6bbdda2`).
+- Builds without the default features no longer warn about dead code: `learned_admission`, `resolve_target_display`, `vec_f32_zeroed_fallible` and the W44-169 narrow helpers allow `dead_code` only when their callers' features are off, so they and their tests still compile everywhere (jxl-gpu builds this crate with `-D warnings` and no defaults) (dc73003).
+- Lossless keep-best retains the incumbent and compares production headers, shared histograms, sections and TOC before selecting a parse; originally environment opt-in, now controlled by the strategy policy above (`fe696d9c`, `45a6531f`).
+- JPEG regression setup now provisions all subsampling/corpus fixtures, rejects decoder process failures, and re-enables the roof-photo check (`a8cebf79`).
+- JPEG CfL ties match libjxl v0.12's endpoint midpoint, restoring reference pixel equality across color tiles (`5cd98b7a`).
 - **A quadratic blow-up in lossless property pre-quantisation: up to ~1550x on affected content, byte-identical fix** (imazen/jxl-encoder#115). `DistinctPropertyValues` — the streaming collector that derives property thresholds for tree learning — compacted (full `sort_unstable` + `dedup`) whenever its buffer reached a **fixed** `COMPACT_AT = 65_536`. Once a property's distinct set approaches that number, each compaction reclaims almost nothing, so the next fires a handful of pushes later: a full 65k-element sort *per push*, quadratic in the sample count. Fixed by doubling the threshold past whatever survives compaction, which is the standard amortisation and restores O(n log n). It changes only **when** compaction happens, never what the collector yields — both exit paths sort and dedup again — so thresholds, the tree and the bytes are independent of the schedule; 72/72 hash-lock, byte-lock and drift cells byte-identical. Measured on a 512×512 smooth ramp: declared 17/24/31-bit went **30339 / 29304 / 28727 ms → 22.3 / 22.4 / 22.3 ms**, end-to-end 31-bit **42813 → 27.6 ms**, end-to-end f32 **42758 → 55.1 ms**, all with unchanged output sizes; the range sweep from 70000 to 131000 is now flat at 22–24 ms instead of cliffing. Found by bisecting the value range and then `--features profile-phases`, which named `tree/pre_quantize` at 8435 of 8457 ms. **Two wrong hypotheses are recorded in `benchmarks/bit_depth_perf_2026-09-08.md` so they are not re-tried**: it is not the 2^16 boundary (65535 and 65537 are both fast) and not a distinct-count cliff (the shape is a threshold then linear growth). A trap worth knowing: the struct carried `#[derive(Default)]`, which would have initialised the new field to 0 and compacted on *every* push — worse than the bug — so it now has an explicit `Default` with a test asserting it. This also retires the apparent "float is catastrophically slow" reading of the earlier measurements: that was this collector, and f16 now measures indistinguishable from `Gray16`
 - **Lossless grayscale-plus-alpha produced UNDECODABLE files, on every layout, for as long as it has existed** (found 2026-09-08). Both the one-shot and streaming lossless paths selected `FileHeader::new_gray` whenever the image was grayscale — including when it carried alpha. `new_gray` supplies the gray colour encoding but **no alpha extra-channel entry**, so the header claimed one channel and zero extras while the modular stream carried two. djxl v0.12 rejects the result outright ("Failed to decode image"); `Gray8`/`Gray16` are unaffected, and so is `Rgba*`, which correctly uses `new_rgba`. Fixed with `FileHeader::new_gray_alpha` at both sites. **Nothing caught this because nothing tested it**: there is no `GrayAlpha` hash-lock cell and there was no `GrayAlpha8`/`GrayAlpha16` lossless test anywhere in the suite. It surfaced only because lossless float's `GrayAlphaLinearF32`/`F16` layouts hit the same path, and the control test written to decide whether the float failure was float-specific showed the integer layouts failing identically. Pinned by `lossless_float::integer_gray_alpha_control_for_djxl` (all four grayscale layouts through djxl) and `every_linear_float_layout_is_accepted_by_djxl` (all eight float layouts). No hash lock moved — none covered the broken shape
 - **Every 16-bit encode we produced violated the codestream level it declared; both halves are fixed and now match cjxl v0.12** (imazen/jxl-encoder#95 / #109 F2). `modular_16_bit_buffer_sufficient` is the header field that tells a decoder whether 32-bit modular buffers are required, and libjxl `VerifyLevelSettings` (`encode.cc:585`) makes `!field` its **first** level-5 check, returning level 10. We got the field wrong on the lossy path and the level wrong on the lossless path. **(a) Lossy:** the field ignored libjxl's `!uses_original_profile ||` clause (`encode.cc:1330`), so a 16-bit lossy encode wrote `false` where cjxl writes `true` — on the XYB path the modular sub-bitstreams carry DC and AC metadata, not the caller's samples, so 16-bit buffers suffice no matter how deep the input is; the stream then claimed level 5 while carrying a field level 5 forbids. **(b) Lossless:** `compute_codestream_level` did not take bit depth at all (its doc asserted the cap was "left to the encoder"), so a 16-bit lossless encode wrote the field `false` — correctly, its modular streams really do carry 16-bit samples — and then signalled level 5 by omitting the `jxll` box. Measured against cjxl v0.12 on the same 16-bit source with the repo's own independent parser (`scripts/jxl_bitstream_diff.py trace`): cjxl lossless emits `jxll = 10` where we emitted a bare codestream, and cjxl lossy writes `metadata.modular_16bit_buffers = 1` where we wrote `0`. Both now match, and djxl v0.12 decodes both. The rule lives in one place (`ImageMetadata::modular_16bit_buffer_sufficient`) and the level function takes it as a parameter, so the field and the level it gates cannot drift apart. **Blast radius is exactly the three 16-bit hash-lock cells**: the two lossy cells keep their byte size *and* frame hash (a single header bit — only the header hash moves), and the lossless cell grows by exactly 49 bytes, which is the ISOBMFF container overhead (12 signature + 20 `ftyp` + 9 `jxll` + 8 `jxlc`). All 57 other lock cells, all 5 Libjxl byte-lock cells and the divergence-drift suite are byte-identical. Three assertions in `tests/it/sixteenbit_metadata.rs` pinned the old non-conformant shape and were corrected to a **stricter** helper that checks the level value, not just the container shape
 - **`container::wrap_in_container` is reachable again, and the whole #76 compat block is now pinned by a test** (imazen/jxl-encoder#100). The 0.4.0 restructure kept a `#[doc(hidden)]` compat block for in-flight downstream consumers — the container probes, `append_gain_map_box`, the heuristics estimators — but zenjxl's zencodec **animation** adapter consumed one more item that the block did not cover: `wrap_in_container(codestream, exif, xmp)`. The still and streaming paths thread EXIF/XMP through `EncodeRequest` / `LossyEncoder::with_exif` and wrap internally, but `encode_animation` has no metadata surface at all, so a post-encode wrap is the only route — and zenjxl had to carry a local port of the ISO/IEC 18181-2 box layout to keep working. Restored on the same unsupported terms as the probes. **The real defect was that nothing pinned the block**, so its shrinking was invisible: `tests/it/compat_surface_76.rs` now touches every item from *outside* the crate (an integration test links `jxl_encoder` as an external consumer, so a `pub(crate)` or a dropped re-export fails to compile there) and, for `wrap_in_container` specifically, wraps a real 3-frame animation codestream and checks the `Exif` box carries the spec's 4-byte zero TIFF offset ahead of its payload, the `xml ` box carries the XMP verbatim, and the wrapped stream still decodes — **pixel-identical to the bare one in jxl-oxide and jxl-rs, and accepted by djxl v0.12**. Mutation-verified: deleting the re-export fails the build with `cannot find function wrap_in_container`. Animation metadata support on the supported surface (`AnimationParams` carrying `exif`/`xmp`) is the other half of #100 and is NOT done here — it changes a public struct with public fields that in-repo tests construct by full literal, so it needs an owner API call
-- Reserve CPU Butteraugli comparison scratch before memory admission, including fallback and shadow backends; tight limits reject before allocating the reference (`e2d2a49f`).
+- Reserve CPU Butteraugli comparison scratch before memory admission, including fallback and shadow backends; tight limits reject before allocating the reference (`ec6be812`).
 - **libjxl reference binaries are now version-enforced: v0.12 only** (imazen/jxl-encoder#102, user directive). `test_helpers::{cjxl_path, djxl_path}` previously returned "the first candidate that runs", and because the in-tree libjxl build cannot load `libIlmImf-2_5.so.25` they fell through to the packaged `/usr/bin/cjxl`, which is **v0.11.1**. That is how a differential made our correct resampling look ~35 % worse than libjxl: v0.11.x switches to the iterative 2× downsampler between effort 5 and 7, while v0.12 restricts it to `speed_tier <= kGlacier` and our gate matches v0.12. Re-measured against v0.12 the same comparison is at parity (e7 ours 8.4365 vs 8.4619; e10 ours 6.3907 vs 6.3278). The resolvers now accept only `REQUIRED_LIBJXL_VERSION`, drop `/usr/bin` from their candidate lists, and panic naming every candidate and its version; `scripts/generate_cjxl_reference.sh` refuses to regenerate the committed reference CSV with anything else; test and example call sites that used a bare `Command::new("cjxl"/"djxl")` now resolve through the helpers. Pinned by `test_helpers::libjxl_version_guard_tests`
 - `scripts/generate_cjxl_reference.sh` scratch moved from `/tmp` to `$HOME/tmp` (the workspace bans `/tmp`, which is wiped unpredictably)
 - **`sharper_downsample_2x_plane` is now bit-exact with libjxl's `DownsampleImage2_Sharper`** (imazen/jxl-encoder#102). The ringing clamp's upper bound was seeded with Rust's `f32::MIN` (the most negative float) where libjxl uses C++ `std::numeric_limits<float>::min()` (the smallest POSITIVE normal, ~1.18e-38). On opsin planes that are wholly negative — routine for the X channel — that silently tightened the clamp. Pinned by `sharper_downsample_2x_is_bit_exact_with_libjxl`, which replays procedural inputs against golden vectors generated by LINKING the real `jxl::DownsampleImage2_Sharper` (generator committed as `jxl-encoder/testdata/sharper_downsample2x_golden_gen.cc`): five shapes compared value-by-value plus 129×97 and 256×256 pinned by digest. Only the five `_r2_` hash-lock cells move (resampling factor 2, including e10 whose iterative kernel starts from sharper); every other lock, the Libjxl byte-lock and the drift test are unchanged
 - Two further invariants pinned while localising that defect, both of which pass and rule out alternative explanations for the resampling floor gap: our opsin round-trip is lossless over the resampling path (`opsin_round_trip_is_lossless_over_the_resampling_path`), and our opsin transform agrees with libjxl's `LinearRGBRowToXYB` to <1e-5 (`opsin_transform_agrees_with_libjxl`, golden-vector paired)
 - Auto-resampled encodes adapt the effort profile at the REMAPPED distance (imazen/jxl-encoder#101 follow-up): when libjxl's rule fires (`EncoderStrategy::Libjxl`, or `with_auto_resampling(true)`) the content-aware profile adaptation and the zenanalyze-proxy gates were fed the requested distance (10) while the encoder ran at `d×0.25+0.25` (2.75); libjxl rewrites `cparams.butteraugli_distance` in `ParamsPostInit` so everything downstream except `original_butteraugli_distance` (the `x_qm_scale` ladder) sees the remapped value. Both now use `effective_distance()`. Zen defaults are unaffected (the rule is off there); pinned by `issue_101_libjxl_strategy_keeps_the_switch` (Libjxl auto at d = 10 ≡ explicit `with_resampling(2)` at 2.75 with original distance 10, byte for byte)
 - Streaming `LossyEncoder` now honours `with_already_downsampled` like the one-shot `EncodeRequest` path (imazen/jxl-encoder#101): it downsampled pre-downsampled input a second time and advertised the coded size in the SizeHeader (a 300×200 `already_downsampled` input at factor 2 declared 300×200 where one-shot declares 600×400), so the two entry points produced different streams for the same config; pinned by `issue_101_already_downsampled_streaming_matches_one_shot` (byte-identical). `with_already_downsampled`'s rustdoc now states the odd-original caveat (`dims × N` is the only size the encoder can advertise there)
-- The 19 `__expert`-gated examples compile again (`39d56dda`). They imported `jxl_encoder::effort::{EntropyMulTable, LossyInternalParams}`, but `effort` became `pub(crate)` in #76 — E0603 on every one. **Both types were already re-exported at the crate root** (`lib.rs:136`, `:139`), so the fix is the import path, not the visibility; `effort` stays private and the bypass #76 deliberately closed stays closed. All 19 import the identical pair, so the diff is 19 identical one-line swaps and nothing else. CI gains a `cargo check -p jxl-encoder --features "__expert,parallel,butteraugli-loop,ssim2-loop" --examples` step inside the existing clippy job (which already has the toolchain, sibling clone and cache) — **no CI job enabled `__expert`**, which is exactly why this rotted unseen. It is `check` and not `clippy` **deliberately**: measured with `--keep-going` (a single clippy run stops early and reports a different subset each time), the `__expert` example set has clippy findings in **78 examples**, **56 of them `undocumented_unsafe_blocks`** around edition-2024 `set_var` — a `-D warnings` lane there would be red on arrival and has to be earned file by file. That cleanup is not attempted here
-- **`with_resampling(N)` / auto-resample changed the image DIMENSIONS on any axis that is not a multiple of `N`** (`71e0f6af`, #45). The encoder downsamples by `div_ceil(dim, N)` — correct, and what libjxl's `FrameDimensions::Set` does — but the file header rebuilt the advertised size as `downsampled × N`, which rounds **up** by as much as `N − 1`. A 1118×1105 input at `d = 10` came back **1118×1106**: one row taller than the caller supplied, and `djxl`, `jxl-rs` and `jxl-oxide` all agreed, because the `SizeHeader` genuinely said 1106. Reachable with **no caller opt-in** — `auto_resampling` is on by default and picks `N = 2` at `distance >= 10`, so any odd-width or odd-height image encoded at `d >= 10` silently came back the wrong size; explicit `with_resampling(2/4/8)` hit it at every distance. libjxl writes the TRUE size and lets the decoder's `DivCeil(xsize_px, upsampling)` recover the coded grid and crop the upsampled result (verified: `cjxl v0.12.0 -d 12` on the same input writes `ysize = 1105`). Fixed by carrying the pre-downsample size to the header builder on both the one-shot and streaming lossy paths; `with_already_downsampled` keeps the `dims × N` contract it documents, pinned by its own test. Nothing caught this because every `resampling > 1` hash-lock cell uses a 512×512 fixture and 512 is divisible by 8, so the buggy product equalled the true size in all of them — including the five cells added days earlier precisely to cover `resampling`. Pinned by `tests/it/resampling_odd_dims.rs` (odd dims 259×133 / 65×65 / 127×255 × factors {2,4,8}, the auto-resample arm at d ∈ {10,12,15}, a no-resample control, and the `already_downsampled` contract, each through **both** jxl-rs and jxl-oxide); mutation-verified. Two stale doc claims corrected in the same change — `with_resampling`'s rustdoc still said "we don't auto-select yet; callers opt in explicitly", which is what made this look opt-in. No hash lock moved
+- The 19 `__expert`-gated examples compile again (`ba39d23a`). They imported `jxl_encoder::effort::{EntropyMulTable, LossyInternalParams}`, but `effort` became `pub(crate)` in #76 — E0603 on every one. **Both types were already re-exported at the crate root** (`lib.rs:136`, `:139`), so the fix is the import path, not the visibility; `effort` stays private and the bypass #76 deliberately closed stays closed. All 19 import the identical pair, so the diff is 19 identical one-line swaps and nothing else. CI gains a `cargo check -p jxl-encoder --features "__expert,parallel,butteraugli-loop,ssim2-loop" --examples` step inside the existing clippy job (which already has the toolchain, sibling clone and cache) — **no CI job enabled `__expert`**, which is exactly why this rotted unseen. It is `check` and not `clippy` **deliberately**: measured with `--keep-going` (a single clippy run stops early and reports a different subset each time), the `__expert` example set has clippy findings in **78 examples**, **56 of them `undocumented_unsafe_blocks`** around edition-2024 `set_var` — a `-D warnings` lane there would be red on arrival and has to be earned file by file. That cleanup is not attempted here
+- **`with_resampling(N)` / auto-resample changed the image DIMENSIONS on any axis that is not a multiple of `N`** (`a4b9eb8c`, #45). The encoder downsamples by `div_ceil(dim, N)` — correct, and what libjxl's `FrameDimensions::Set` does — but the file header rebuilt the advertised size as `downsampled × N`, which rounds **up** by as much as `N − 1`. A 1118×1105 input at `d = 10` came back **1118×1106**: one row taller than the caller supplied, and `djxl`, `jxl-rs` and `jxl-oxide` all agreed, because the `SizeHeader` genuinely said 1106. Reachable with **no caller opt-in** — `auto_resampling` is on by default and picks `N = 2` at `distance >= 10`, so any odd-width or odd-height image encoded at `d >= 10` silently came back the wrong size; explicit `with_resampling(2/4/8)` hit it at every distance. libjxl writes the TRUE size and lets the decoder's `DivCeil(xsize_px, upsampling)` recover the coded grid and crop the upsampled result (verified: `cjxl v0.12.0 -d 12` on the same input writes `ysize = 1105`). Fixed by carrying the pre-downsample size to the header builder on both the one-shot and streaming lossy paths; `with_already_downsampled` keeps the `dims × N` contract it documents, pinned by its own test. Nothing caught this because every `resampling > 1` hash-lock cell uses a 512×512 fixture and 512 is divisible by 8, so the buggy product equalled the true size in all of them — including the five cells added days earlier precisely to cover `resampling`. Pinned by `tests/it/resampling_odd_dims.rs` (odd dims 259×133 / 65×65 / 127×255 × factors {2,4,8}, the auto-resample arm at d ∈ {10,12,15}, a no-resample control, and the `already_downsampled` contract, each through **both** jxl-rs and jxl-oxide); mutation-verified. Two stale doc claims corrected in the same change — `with_resampling`'s rustdoc still said "we don't auto-select yet; callers opt in explicitly", which is what made this look opt-in. No hash lock moved
 - Sectioned lossless pre-flight estimate is a **max of two phases, not their sum** (issue #99 item 3), which fixes an admission-safety bug as well as the over-prediction it was filed for. Threads {1,2,3,4,6,8,12} shows the pre-tree phase (the `select_best_rct` trial wave, or patches detection at one worker) and the per-group tree learns are consecutive, so a worker's group set costs nothing while the floor is higher: photo 12 MP measures **48.0 B/px marginal at t=2 AND at t=12** at both e7 and e9, while photo 1024² (16 groups) climbs 69 → 443 B/px over the same range. The additive model double-counted, and — invisibly to the old 4-point thread grid, which had no cell between 64² and 1024² — **UNDER-predicted 12 of 192 cells**, worst photo 256² e9 t1 at **0.54×** (TYP 37.0 MB for a measured 68.6 MB peak); under-prediction is the unsafe direction, since admission sizes a cap from TYP. Terms are now per-channel and structurally derived (`RCT_TRIAL_WAVE = 2` trials + best + image = 4 i32 planes/channel = the 16.0 B/px/channel measured to three digits: 48.0 rgb, 64.0 rgba), the in-flight learn count is clamped to `groups + 2`, and the measured **+7.3 KiB/worker** slope of the flat region keeps the estimate STRICTLY monotone in the pool width — so the thread walk-down contract and all three `encode_preflight_sectioned` tests hold unchanged, with no assertion weakened. Over a 192-cell × 3-repeat grid (`benchmarks/jxl_sectioned_thread_dense_2026-08-30.{tsv,meta}`, `scripts/mem_sectioned_threads_sweep.sh` + `scripts/mem_sectioned_model_fit.py`): under-predictions **12 → 0**, ≥ 2 MP TYP/measured max **2.77× → 2.28×** and mean **1.74 → 1.46**, < 2 MP max 19.63× → 8.58×. Residual error is one-sided (over-prediction only). Estimator-only — no encode path touched, no bytes moved
 - Lossy `with_resampling(N > 1)` **with alpha** no longer emits an undecodable stream. The VarDCT frame-header writer hardcoded `ec_upsampling = 1` while the api downsampled alpha by `N` alongside the colour planes; `ec_upsampling < upsampling` is invalid — an extra channel may be coded coarser than colour, never finer — so every RGBA lossy encode at `resampling > 1` produced a header decoders reject (`jxl-oxide: ValidationFailed("EC upsampling < color upsampling, which is invalid")`). `ec_upsampling` is now written as `upsampling` (libjxl reaches the same value by defaulting `ec_resampling` to `resampling`, `enc_frame.cc:118-120`, and clamping it up, `:2658-2659`), and `FrameHeader::write` now REFUSES to serialize `ec_upsampling < upsampling` with a named `InvalidInput` rather than emitting bytes nothing can read. `resampling == 1` is unaffected (58/58 pre-existing hash locks byte-identical); the `lossy_mg_rgba_512x512_blocky_r2_e7` cell that exposed this is now locked. Found while adding the first-ever `resampling > 1` lock cells for #45 (#45)
-- `with_resampling(N)` downsamples in the **XYB (opsin) domain** at every effort and every factor, matching libjxl. The decoder's upsampling stage runs on the XYB planes *before* the inverse colour transform (`dec_cache.cc` puts `GetUpsamplingStage` ahead of `GetXYBStage`; jxl-oxide matches) and libjxl's encoder downsamples the opsin image (`DownsampleColorChannels(..., Image3F* opsin)`, `enc_frame.cc:740-763`, reached at `:1648` after `ToXYB` converts `color` in place at `:1610`) — for the sharper 2× kernel AND the plain box used at 4×/8×. Our sharper (e ≤ 9, 2×) and box (all efforts, 4×/8×) wrappers were filtering linear RGB pre-XYB; averaging does not commute with the XYB nonlinearity, so the round trip could not compose. Both now go through the shared `to_opsin_planes` / `from_opsin_planes` helpers that the e ≥ 10 iterative path (`e3a54d7e`) was refactored onto byte-identically. Measured over 4 × CID22-512 × d{1,2,4,7,10} × e{1,3,5,7,9,10} × r{2,4,8} with in-process Rust butteraugli over a jxl-oxide `srgb_linear` decode: butteraugli **−33.6 … −41.2 %** at 2× (21.3–22.8 → 12.6–15.0, i.e. at cjxl's score), −3.4 … −10.1 % at 4×, −4.1 … −7.7 % at 8× — **with bytes down 1.2–20.2 % at the same time** (`benchmarks/jxl_resampling_domain_2026-08-30.{tsv,meta,md}`, harness `examples/resampling_domain_ab.rs`). **This moves every `resampling > 1` stream except `r2` at e ≥ 10** (owner-approved). No hash lock covered any of those cells, which is why the mismatch survived; five were added (`lossy_mg_rgb_512x512_noise_{r2_e3,r2_e7,r2_e9,r4_e7,r8_e7}`) and the regen left all 53 pre-existing lines byte-identical, including every `resampling == 1` cell and `r2_e10` (#45)
+- `with_resampling(N)` downsamples in the **XYB (opsin) domain** at every effort and every factor, matching libjxl. The decoder's upsampling stage runs on the XYB planes *before* the inverse colour transform (`dec_cache.cc` puts `GetUpsamplingStage` ahead of `GetXYBStage`; jxl-oxide matches) and libjxl's encoder downsamples the opsin image (`DownsampleColorChannels(..., Image3F* opsin)`, `enc_frame.cc:740-763`, reached at `:1648` after `ToXYB` converts `color` in place at `:1610`) — for the sharper 2× kernel AND the plain box used at 4×/8×. Our sharper (e ≤ 9, 2×) and box (all efforts, 4×/8×) wrappers were filtering linear RGB pre-XYB; averaging does not commute with the XYB nonlinearity, so the round trip could not compose. Both now go through the shared `to_opsin_planes` / `from_opsin_planes` helpers that the e ≥ 10 iterative path (`68f986f3`) was refactored onto byte-identically. Measured over 4 × CID22-512 × d{1,2,4,7,10} × e{1,3,5,7,9,10} × r{2,4,8} with in-process Rust butteraugli over a jxl-oxide `srgb_linear` decode: butteraugli **−33.6 … −41.2 %** at 2× (21.3–22.8 → 12.6–15.0, i.e. at cjxl's score), −3.4 … −10.1 % at 4×, −4.1 … −7.7 % at 8× — **with bytes down 1.2–20.2 % at the same time** (`benchmarks/jxl_resampling_domain_2026-08-30.{tsv,meta,md}`, harness `examples/resampling_domain_ab.rs`). **This moves every `resampling > 1` stream except `r2` at e ≥ 10** (owner-approved). No hash lock covered any of those cells, which is why the mismatch survived; five were added (`lossy_mg_rgb_512x512_noise_{r2_e3,r2_e7,r2_e9,r4_e7,r8_e7}`) and the regen left all 53 pre-existing lines byte-identical, including every `resampling == 1` cell and `r2_e10` (#45)
 - zensim qf-targeting controller: the diffmap secant's trust region now guards the axis that actually sets step size. The step is `(ln L_t - ln L)/eps_hat`, so a SHALLOW measured elasticity extrapolates to a huge move; the registered min-|d ln L| guard watches only the ratio's NUMERATOR and — measured over 1053 secant-eligible controller steps, smallest |d ln L| = 3.11e-3 — never fires at its guessed 1e-3, which is therefore kept as a pure divide-by-zero floor. The |eps_hat| floor that was always present as `eps_hat < -1e-6` (a sign test, not a trust region) is fitted to **0.25** on a threshold sweep: plateau 0.20-0.30 under both emit modes, matching the tail/body split of the measured |eps_hat| distribution (min 0.043, 25/779 steps below 0.20, median 0.589). Worst trajectory overshoot 3.07 -> 2.17 points, overshooting cells 4 -> 3, median overshoot 0.425 -> 0.215, median final in-loop |err| 0.436 -> 0.381, with decoded census and median |err| UNCHANGED at both budgets and both emit modes. Both thresholds are env-overridable (`JXL_ZENSIM_SECANT_MIN_DLNL`, `JXL_ZENSIM_SECANT_MIN_EPS`) and a controller diagnostic trace is available at `JXL_ZENSIM_SECANT_TRACE`. zensim-loop only — default-feature bytes unmoved (`benchmarks/zensim_secant_min_dlnl_2026-08-30.{md,meta}`)
 - Single-worker RCT selection prices candidates WITHOUT materializing them (issue #99 lever 1, step 2): `estimate_cost_rct_streaming` walks the trial's transformed rows through the same per-row transform core (`rct::forward_rct_rows_in_place`) and the same tally/entropy helpers as the materialized cost, so the streamed cost is bit-equal (lib test `streaming_rct_cost_matches_materialized`) and only the winner is cloned+transformed. Lossless t=1 peak_live: photo 12 MP 457,138 → **376,747 KiB** (29.2 B/px — the peak is now the patches-detection internals over just the input), 2048² → 110,653 (25.8 B/px), rgba 3840×2160 → 291,703; bytes identical everywhere, t ≥ 2 keeps the wave KiB-identical (`benchmarks/jxl_sectioned_rct_stream_2026-08-30.{tsv,meta}`). The sectioned estimator's t=1 floor re-anchors 68 → 50 B/px (the 68 envelope was ≥ 2.8× three measured ≥ 2 MP cells; 50 covers the worst cell at 1.30× — single-thread lossless admission at a cap is correspondingly more permissive); the multi-thread floor stays 68
 - Animation lossless honours `LosslessConfig::with_sectioned_trees` and is admitted on the band its frames actually run (issue #99 item 4): the frame options hardcoded `SectionedTrees::Auto` (silently ignoring the knob — the same bug shape the streaming `LosslessEncoder` had) and the pre-flight shimmed `SectionedTrees::Off`, so animation lossless was admitted/estimated on the whole-image band while its frames could run sectioned. Both now consult the config's knob; default (`Auto`) animations are byte-identical (full `it` suite + animation fixtures green). Regression tests `animation_honours_sectioned_knob` (Off ≠ On, both decode identically in jxl-oxide AND jxl-rs; mutation-verified) and `animation_admission_uses_sectioned_band` (a cap just under the whole-image estimate rejects `Off` and admits + completes `Auto` sectioned; mutation-verified against the old shim)
@@ -439,9 +439,9 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
 - `SectionedTrees::Auto` rustdoc now states the 2026-08-19 thread policy (sectioned at e ≤ 7 with > 1 worker), not only the memory-pressure arm (#96)
 
 ### Added
-- **e11+ lossless TectonicPlate config trial** (issue #45, supersets libjxl e11): probe pair + the transcribed 24/20-config lists re-encode the frame at e10 trial effort (palette / channel-compact / group-size / predictor / patches / sample-density axes, unique-config dedup, caller-explicit knobs pinned), winner re-encoded at the full tier profile, smallest wins (20edf242, 15facee2)
-- **`DownsampleImage2_Iterative` port** for `with_resampling(2)` at effort ≥ 10 (libjxl `enc_frame.cc:752` kGlacier gate): 3 decoder-upsampler-adjoint refinement rounds run in the XYB domain — cjxl-e10 differential on CID22-512 shows near-exact quality parity (butteraugli 7.196 vs 7.189) at fewer bytes (20edf242, e3a54d7e)
-- New extended-tier test surface: `tests/it/effort_ladder_tiers.rs` (jxl-rs + jxl-oxide roundtrips, tectonic win/pin/threshold pins, `--ignored` cjxl differential) and 3 hash-lock cells (lossy r2 e10, lossy e11, lossless 320×96 blocky e11) (15facee2, e3a54d7e)
+- **e11+ lossless TectonicPlate config trial** (issue #45, supersets libjxl e11): probe pair + the transcribed 24/20-config lists re-encode the frame at e10 trial effort (palette / channel-compact / group-size / predictor / patches / sample-density axes, unique-config dedup, caller-explicit knobs pinned), winner re-encoded at the full tier profile, smallest wins (b86e27e0, 08f87caf)
+- **`DownsampleImage2_Iterative` port** for `with_resampling(2)` at effort ≥ 10 (libjxl `enc_frame.cc:752` kGlacier gate): 3 decoder-upsampler-adjoint refinement rounds run in the XYB domain — cjxl-e10 differential on CID22-512 shows near-exact quality parity (butteraugli 7.196 vs 7.189) at fewer bytes (b86e27e0, 68f986f3)
+- New extended-tier test surface: `tests/it/effort_ladder_tiers.rs` (jxl-rs + jxl-oxide roundtrips, tectonic win/pin/threshold pins, `--ignored` cjxl differential) and 3 hash-lock cells (lossy r2 e10, lossy e11, lossless 320×96 blocky e11) (08f87caf, 68f986f3)
 - `jxl-encoder-cli/examples/mem_probe`: allocator-agnostic `peak_live_kb` / `marginal_live_kb` / `allocs` columns from a counting global allocator (portable — the `VmHWM` columns are Linux-only), a `tree` argument (`auto|global|sectioned|hybrid`) and `MEM_PROBE_CROP=WxH` real-content crops; `scripts/mem_sectioned_sweep.sh` drives the resumable size × effort × threads × content grid (#96)
 - `write_token`/`write_tokens` no longer silently corrupt streams on codeless symbols: an out-of-alphabet token now returns `Error::InvalidInput` instead of index-panicking, and a depth-0 symbol in a multi-symbol prefix code errors loudly instead of emitting zero Huffman bits (the zenjpeg #194 mechanism; sweep issue #97)
 - Static DC prefix codes now have Kraft-validity + used-symbol assertions in `test_static_codes_exist` (#97)
@@ -517,7 +517,7 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
 - Latent rayon work-stealing panic in tree-learning's thread-local
   workspace ("RefCell already borrowed") — shipped main panicked 3/5
   interleaved rounds at 4K lossless e9 t8 on x64; fixed with a per-thread
-  workspace stack (09c582cf)
+  workspace stack (236ea6be)
 
 - CROSS-ARCH BYTE IDENTITY: `estimate_bits_u32` + `shannon_entropy_bits`
   rewritten as canonical arch-stable magetypes kernels — fixed virtual
@@ -531,7 +531,7 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
   (6 cells shifted at ulp-scale estimator rounding)
 - Lossy-modular multipliers path (`with_lf_frame(true)`) panicked (index
   OOB) reading static prop columns freed by pre_quantize's wave-free
-  (51a0b473 regression); retained via `pre_quantize_retaining` +
+  (7ead07d5 regression); retained via `pre_quantize_retaining` +
   regression test (this round).
 
 ### Changed
@@ -554,32 +554,32 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
 
 
 - Lossless tree-learning parallel structure (all byte-identical): parallel
-  stable dedup-refinement scatter (f8adc43f), per-prop node-tensor build +
-  chunked subtract (2c54af38), column-parallel prequant bucketize +
-  per-image parallel exact-bucketize pre-walk (09c582cf, fa82501e; x64 e9
+  stable dedup-refinement scatter (b14f965c), per-prop node-tensor build +
+  chunked subtract (65d0aa94), column-parallel prequant bucketize +
+  per-image parallel exact-bucketize pre-walk (236ea6be, fa82501e; x64 e9
   gather+prequant 5.0 -> 2.8 s). Wall-neutral at e7/e9 t8 in interleaved
   A/B (the tree critical chain dominates); internal stamps and crash-free
   operation are the wins. Sectioned-trees corpus study recorded
   (benchmarks/lossless_sectioned_vs_global_x64_2026-08-18.*): -41..-66%
   wall at ~0% median bytes, Auto-policy extension awaiting sign-off
 - Vectorized IDENTITY/DCT2X2 special transforms (bit-exact, both arches;
-  355e8d0e) + canonical-f32 pixel_domain_loss (libjxl-parity precision,
-  47929d7b); acstrat eval counters exposed the benchmark-mosaic screenshot
-  misclassification -> honest-photo ladders (round 5, 9784a8bf)
+  ca0683d9) + canonical-f32 pixel_domain_loss (libjxl-parity precision,
+  d23959f2); acstrat eval counters exposed the benchmark-mosaic screenshot
+  misclassification -> honest-photo ladders (round 5, 54ab293e)
 
 - Zenanalyze content proxies rewritten as exact-integer strip-parallel sums
   (order-free => deterministic under any thread count): 4K sweep 78 -> 9.8 ms,
-  lossy setup 128 -> 20 ms; corpus-gated byte-neutral (5efbc487)
+  lossy setup 128 -> 20 ms; corpus-gated byte-neutral (4f7c5b7f)
 - mask1x1 + gaborish kernels strip-parallelized via halo strips into the
   unchanged jxl_simd whole-buffer kernels, bit-identical; patches scan
-  steps 1-2 + dispatch parallelized (45d3e5ec)
+  steps 1-2 + dispatch parallelized (6d009f37)
 - Patches detector BFS level-synchronous parallel eval + union-find per-CC
   DFS replay with rejection truncation, byte-identical: patches phase
   165 -> 62.5 ms at 4K; lossy 4K photo walls now e5 t1 0.94x / e7 t1 0.73x /
-  e7 t8 0.85x cjxl (wins), e5 t8 1.38x (f0c1538a)
+  e7 t8 0.85x cjxl (wins), e5 t8 1.38x (bc013b7f)
 - Lossless dedup: adaptive partition refinement + waved predictor
   compaction — byte-identical, default-path peak_live 834→729 MB (e7) /
-  1130→1094 MB (e9) at 4K (4486e5e1).
+  1130→1094 MB (e9) at 4K (2d10c328).
 - Lossless e8+ property columns now gather as u8 buckets (exact
   distinct-value pre-walk; byte-identical, raw-props arena removed):
   4K e9 peak_live photo 965→849 MB, screen 978→786 MB, wall +2-8%
@@ -592,9 +592,9 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
   (this round).
 - Sectioned lossless mode: per-group predictor pruning default-on at K=8
   — wall −25/−26% (4K e7/e9 t=1), bytes ±0.04%; `JXL_TREE_PRUNE_PREDICTORS`
-  overrides (d2444010). WP-cache fusion halves per-group WP walks in
-  sectioned/hybrid, byte-identical (ecf83e55). Lossy XYB cbrt Newton
-  vectorized in f64x4, byte-identical, xyb phase −40% (a5d1dfe3).
+  overrides (dd12e2b3). WP-cache fusion halves per-group WP walks in
+  sectioned/hybrid, byte-identical (80ceccaf). Lossy XYB cbrt Newton
+  vectorized in f64x4, byte-identical, xyb phase −40% (03f9dbe6).
 
 ### Changed (release mechanics)
 - `butteraugli` dependency requirement corrected `"0.9"` → `"0.9.4"`
@@ -611,7 +611,7 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
 ### BREAKING CHANGES (shipping together in this release)
 <!-- Formerly the [Unreleased] QUEUED BREAKING CHANGES batch. -->
 - **Public API narrowed to the intended surface (#76;
-  22e16b3e/fdcf7a6d/32d76354/2df8c275/bfb880f9).** The supported surface
+  22e16b3e/fdcf7a6d/32d76354/2df8c275/2f62079b).** The supported surface
   drops from 2,397 item lines / 46 pub modules to 1,256 lines / 7 pub
   modules (`docs/public-api/jxl-encoder.txt`): `api` + crate-root
   re-exports, `entropy_coding` (only `Lz77Method` +
@@ -686,16 +686,16 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
   Session of allocator-level fixes guided by a new per-site allocation
   profiler (zenjxl `mem_probe_encode` `JXL_ALLOC_SITES=1`; attribution report
   `benchmarks/jxl_alloc_sites_4k_2026-08-13.md`): free dead property columns
-  before dedup (b22d122e), wave the pre-quantize and gather merges, exact
-  dedup reservations (19c2f996), distinct-value collector instead of a
-  47.5 MiB per-property clone (3aa48c4d), ANS bits buffer split to parallel
+  before dedup (dcf314c9), wave the pre-quantize and gather merges, exact
+  dedup reservations (21beb7b2), distinct-value collector instead of a
+  47.5 MiB per-property clone (24cffb18), ANS bits buffer split to parallel
   u32/u8 columns (-142 MiB entropy floor), dedup keys packed at the rounded
-  word width instead of a fixed 64 B + u32 unique indices (d1074adc), and
+  word width instead of a fixed 64 B + u32 unique indices (81d6063e), and
   adaptive i16 property columns that promote to i32 on first out-of-range
-  value (`PropColumn`, 8b9b6121), dedup partitioned by the two lead key
-  bytes so only one partition's pack is ever live (5119668d), gather storing
-  only the configured property columns (21684778), and both whole-image
-  copies freed before tree learning (`ImageSource`, 3e237d11). 3840x2160
+  value (`PropColumn`, d700eb6e), dedup partitioned by the two lead key
+  bytes so only one partition's pack is ever live (3eced3fc), gather storing
+  only the configured property columns (297dc370), and both whole-image
+  copies freed before tree learning (`ImageSource`, 25a0acf2). 3840x2160
   peak_live: e7 3141 -> 834 MB (-73%), e9 3141 -> 1130 MB (-64%); peak RSS
   5426 -> 1433/1785 MB; wall and allocation count unchanged, output
   byte-identical at every step. The remaining ~2.7x gap to cjxl (~306 MB)
@@ -705,13 +705,13 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
   identical.** The text-patch DFS stack packed to flat u32 indices in one
   reused buffer (was 128 MiB of per-CC pair Vecs at the peak) and the
   linear-RGB input freed right after the XYB conversion when no perceptual
-  loop can read it (`LinearSource` ownership) (4b464975). 1.13x cjxl's
+  loop can read it (`LinearSource` ownership) (d249d5c8). 1.13x cjxl's
   live set at the same cell; at lossy e9 cjxl's butteraugli loop uses
   2.6 GB and ours stays at 375-434 MB.
 
 ### Changed
 - **Lossless tree learning 17-28% faster at 4K, byte-identical
-  (95deaabc, a6f61bd6).** Fixed the tensor-derivation profitability gate
+  (2d3e9d8d, cb2e9d1c).** Fixed the tensor-derivation profitability gate
   (omitted the per-property factor; mid-size nodes re-accumulated
   everything), added a cost-dispatched stable gather partition, in-place
   tensor row reads, and support-trimmed sweep histograms. photo e9
@@ -722,14 +722,14 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
 
 ### Added
 - **`SectionedTrees::Hybrid`: per-group best-of-both tree choice
-  (0c52a9d4).** Learns the global tree AND per-group trees (riding the
+  (0f7c3005).** Learns the global tree AND per-group trees (riding the
   gather waves), writes each group with whichever section is smaller.
   Beats both pure modes and cjxl on every measured 4K cell: photo e7
   −2.25%, e9 −0.28%, screen e7 −7.79%, e9 −1.66% vs the global tree
   (`benchmarks/jxl_hybrid_trees_4k_2026-08-14.md`); djxl decodes
   pixel-exact. Opt-in; default output unchanged.
 - **`SectionedTrees` knob on `LosslessConfig` (`with_sectioned_trees`,
-  additive API) with budget-driven `Auto` default (62251cc1).** Servers
+  additive API) with budget-driven `Auto` default (c9bedfe3).** Servers
   that set `Limits::max_memory_bytes` — and any encode too large for the
   built-in cap — transparently switch to per-group trees and SUCCEED
   within the budget instead of returning `LimitExceeded` (a 21 MP
@@ -744,7 +744,7 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
   allocations; e9 1130 -> 469 MB, 25% faster, 33% fewer allocations.
   Spec-standard single frame, djxl pixel-exact; default path byte-identical
   (hash-locks unchanged). v1 scope + follow-ups: imazen/jxl-encoder#96
-  (95b2a3e3).
+  (337b0150).
 
 ### Fixed
 - **Per-tile AC-strategy scratch maps were full-image sized — a
@@ -757,7 +757,7 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
   hash-locks 53/53, Libjxl byte-lock 5/5). 108 MP lossy e5 t=1 peak RSS:
   ≥ 44 GiB (cgroup-killed) → 5.65 GiB; 48 MP: 9.93 → 2.49 GiB. Measured
   grids: `benchmarks/jxl_encode_mem_threads{,_postfix}_2026-08-01.{tsv,meta}`
-  (6fc767f2; grids 4f04a8b7).
+  (a10be300; grids 5e8062f1).
 
 ### Changed
 - **Encode pre-flight is now an honest, calibrated admission check with a
@@ -777,7 +777,7 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
   path-aware default caps this now cleanly rejects what cannot fit
   (e.g. 108 MP lossy vs the 4 GiB default) instead of OOMing the host;
   callers with real budgets pass `with_max_memory_bytes` as before
-  (4763a882).
+  (6a0300fa).
 - **Memory model recalibrated at real large sizes** (12–108 MP zensysbench
   corpus, d1.75 + d6.0, threads 1–16, post-quadratic-fix;
   `benchmarks/jxl_encode_mem_threads_postfix_2026-08-01.tsv`): lossy
@@ -787,11 +787,11 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
   photo measured 83 / 490 B/px), and the lossy 2.5 MB/thread term is
   re-confirmed and now UNCLAMPED past `max_useful_threads` in
   `estimate_encode_threaded` (memory keeps growing where speedup
-  saturates — measured through t=16) (4763a882).
+  saturates — measured through t=16) (6a0300fa).
 - **`EncodeStats` reports the memory decision** (additive, non_exhaustive
   pattern): `budget_peak_bytes()` (tracked reservation high-water),
   `threads_used()` (post-walk-down count, 0 = ambient) and
-  `estimated_peak_bytes()` (the admitting estimate) (4763a882).
+  `estimated_peak_bytes()` (the admitting estimate) (6a0300fa).
 - **CI clippy now runs with `--all-targets`** (and the pre-commit checklist
   matches): test/example/bench targets carry their own feature unification
   and lint surface — the zenjpeg nightly break and ~70 accumulated test-code
@@ -804,13 +804,13 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
   tightly-coupled encode core (`LossyConfig`/`LosslessConfig`/`EncodeRequest`/
   `ExtraChannel`/streaming/result types) deliberately stays in `api.rs` —
   splitting it would force dozens of fields to `pub(crate)`. The boundary is
-  documented in the `api.rs` module doc (00d42b16, addca8a6, 46e7216e).
+  documented in the `api.rs` module doc (3d7b88f6, addca8a6, 8dff3829).
 - **Dead-code hygiene** (17 → 6 file-level `#![allow(dead_code)]`, two passes).
   Pass 1: dropped 4 vestigial + 2 single-item + 1 cluster-cleared blanket;
   deleted the unused zero-predictor debug cluster from
   `modular/encode_tree.rs` (`write_tree_histogram_for_zero`/
   `write_zero_tree_tokens`/`USE_ZERO_PREDICTOR`, all `pub(crate)`, zero
-  callers) (9d9991a9, dcf3cc71, c3cf5e86). Pass 2: the 4 blankets that sat on
+  callers) (8e4de5ea, dcf3cc71, d8916d18). Pass 2: the 4 blankets that sat on
   mostly-LIVE modules (`patches`, `entropy_coding/{encode_ans,encode_huffman}`,
   `vardct/ac_context`) were over-broad — replaced with targeted item allows
   after classifying every hidden item as feature-gated (`cfg_attr(not(feature
@@ -825,7 +825,7 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
   remaining blankets cover a macro prototype (`strategy_def_prototype`),
   macro-generated gates (`gate_registry`), feature-gated constants
   (`perceptual_tuning`, `region_source`), reference-complete DCTs
-  (`vardct/dct`), and test-covered WIP (`dc_tree_learn`) (6f674cdc).
+  (`vardct/dct`), and test-covered WIP (`dc_tree_learn`) (d36c444b).
 
 ### Documentation
 - Fixed ~29 intra-doc links broken by the `api.rs` split (doc comments moved
@@ -833,17 +833,17 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
   fully-qualified to `crate::` paths) plus 3 wrong-type links, and refreshed
   stale DC-tree references (`learn_dc_tree_variable_with_set` is the live
   learned-DC producer; the gate is `effort >= 8`, not the pre-W44-171
-  `>= 4`) (7a6ca462).
+  `>= 4`) (8ddf45c6).
 - 2026-07-13 maintenance-review pass: streaming-encoder rustdoc no longer
   claims input streaming avoids materializing the image (full-image internal
   planes are held until `finish`); stale Zensim "Phase 4 pending" caveat
   replaced with actual calibration status; `ssim2-loop` feature documented
-  and the `__expert` feature comment reattached (6f4942c8); stale
+  and the `__expert` feature comment reattached (557c2c33); stale
   `butteraugli_loop.rs` live-path citations annotated with the
   `perceptual_loop.rs` rename, `DIFFERENCES.md` got a staleness banner
   pointing at the drift-tested `docs/LIBJXL_DIVERGENCES.md`, completed
   `MIGRATION_PLAN.md` archived, accidental empty `step` file removed
-  (7f018af4).
+  (181c06a6).
 - Repo-root `README.md` overhauled to the zen crate conventions (flat-square
   badge row incl. dual AGPL/Commercial license badge, merged quick-start /
   distance-effort / cancellation / errors / limits onboarding, refreshed
@@ -861,21 +861,21 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
   modular/channel.rs) now go through `cast_pixel_lanes`, which stays
   zero-copy for aligned input and copies misaligned input into an aligned
   buffer. Regression test covers offsets 0..4 for Gray16 lossless +
-  RgbLinearF32 lossy (3bb2b416).
+  RgbLinearF32 lossy (6832d625).
 - **`with_force_strategy` values past the strategy tables now return a clean
   `ValidationError::ForceStrategyOutOfRange`** instead of panicking inside
   `AcStrategyMap::force_strategy` (`COVERED_X[raw]` OOB for codes >= 19); the
-  encode path auto-validates so the panic was reachable from the public API (3bb2b416).
+  encode path auto-validates so the panic was reachable from the public API (6832d625).
 - **Extra-channel `dim_shift > 30` is rejected up front** with a clear
   `InvalidInput` instead of flowing raw into the modular writer's per-group
   region shifts (`1 << shift` overflow); 30 is the ceiling implied by the
-  2^30 max image dimension (3bb2b416).
+  2^30 max image dimension (6832d625).
 - **LZ77 `special_distance` computed in i64** (saturating): `multiplier` is a
   channel width (up to 2^30) times a table factor up to 8, which could
-  overflow i32 for ultra-wide images (debug panic / release wrong distance) (3bb2b416).
+  overflow i32 for ultra-wide images (debug panic / release wrong distance) (6832d625).
 - **Patch coverage gates accumulate in u64**: bounding-box-area × occurrences
   over-counts sparse glyphs, so `total_patch_pixels * 100` could wrap 32-bit
-  `usize` on wasm32 and mis-gate the patch dictionary (3bb2b416).
+  `usize` on wasm32 and mis-gate the patch dictionary (6832d625).
 - **cjxl-rs could exit 0 without writing any output file**: with
   `--streaming-input --streaming-output` set, every encode path that fell
   back to in-memory encoding (lossy `--progressive`/`--qprogressive`/
@@ -884,7 +884,7 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
   the skip keyed off the CLI flags rather than whether the streaming encoder
   actually wrote the file. Encode arms now return an `EncodeOutput` marker
   (`Bytes` vs `WrittenDirectly`) so the write decision follows the arm that
-  ran (5e2eb76a). Same commit: unknown `--lz77-method` /
+  ran (69ba139c). Same commit: unknown `--lz77-method` /
   `--epf-dispatch` / `--pixel-loss-dispatch` values are now hard errors
   (previously warned and silently changed the encode — a typo in
   `--lz77-method` selected greedy); `--jpeg-coarsen` without the
@@ -899,12 +899,12 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
   lacks `decode_coefficients_with_jbrd_metadata` (required by
   `jpeg-reencoding`) and does not compile with `parallel` +
   `default-features = false` (undeclared `yuv` feature gap). Both reqs
-  bumped to 0.9.0 to re-activate the patch (d9ff132b). zenjpeg 0.9.0 must be
+  bumped to 0.9.0 to re-activate the patch (d34c7ca0). zenjpeg 0.9.0 must be
   published to crates.io before the next jxl-encoder release.
 - clippy `--all-targets -- -D warnings` restored to green: 8 lints in
   jxl-encoder-simd test code (byte groupings, useless_format,
   manual_contains, iter_cloned_collect; PRNG seed values unchanged)
-  (dadc46fe).
+  (c2ceb569).
 - **True VarDCT near-lossless below distance 0.03 is now spec-conformant; the
   `0.03` distance floor is removed (imazen/jxl-encoder#94).** After the #18
   `i16 → i32` DC widening the reconstruction was correct, but sub-0.03 frames
@@ -1244,7 +1244,7 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
 ### Added
 
 - **Stale-map single-pass for folded-class attr arms** (zensim campaign
-  appendix P lever 2, b8a582e5): `JXL_ZENSIM_SINGLEPASS=1` on a folded-class
+  appendix P lever 2, 78315e8d): `JXL_ZENSIM_SINGLEPASS=1` on a folded-class
   bake pays ONE fused compare (map cached), later steered iterations run the
   score-only extraction + cached map — steered compares at iters ≥2 drop to
   ~40-43 ms (v47A class; was 123-141 ms fresh), G-P5 27-cell decoded A/B
@@ -1257,7 +1257,7 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
   M panic; folded gradient probe at the bake's own feature regime; substrate
   probe 27/27+108/108 bit-exact for the 372-class loop. First result: the
   sota944 candidate's OWN-map h3 arm hits 17/27 ±2 at k3 (best inner census on
-  the board) at bytes ratio 0.978 vs its generic-map baseline (ca7aa75f).
+  the board) at bytes ratio 0.978 vs its generic-map baseline (7de7338c).
 - **`sweep` module — config enumeration + computed unique-configs
   (`__expert`).** `LossySweep` / `LosslessSweep` closure-axis grids plus
   `unique_lossy_configs` / `unique_lossless_configs` enumerate a cartesian
@@ -1279,7 +1279,7 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
   `benchmarks/mem_peak_calibrate_libharness_2026-06-14.tsv` (6 content
   classes × 64–2048 px × e5/e7/e9 × 8/16-bit) + direct 12 MP anchors. New
   reusable harness `scripts/mem_peak_calibrate.py` +
-  `examples/mem_probe.rs`. Refined (44a929b6) from a focused 7-class ×
+  `examples/mem_probe.rs`. Refined (a58d75f2) from a focused 7-class ×
   1024² × e7/8/9/10 × rgb/rgba grid (`mem_peak_quick_2026-06-14.tsv` +
   `mem_peak_fit.py`): added a lossless **e≥10** band (~620 B/px, +35 % —
   the `fine_grained_step`/multi-seed step) and a lossless **alpha** term
@@ -1521,7 +1521,7 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
   (the conservative upper bound — the method's historical contract); the
   lossy estimate also gains the effort-8 buttloop step (was
   effort-independent). New `estimate_encode(w,h,layout)` exposes the full
-  min/typical/max breakdown. (api.rs, f4e2d0d2)
+  min/typical/max breakdown. (api.rs, 976d9aec)
 - **Allocation budget over-counted the perceptual loop's scratch buffers,
   failing large encodes earlier than real RSS warranted.** The buttloop's
   `TransformOutput` (~149 MB at 12 MP), recon planes (~138 MB), and VDP2
@@ -1866,7 +1866,7 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
   every cell. Peak RSS unchanged: an initial +47.7 MB single-sample
   reading was root-caused to glibc adaptive-arena noise (±120 MB band
   between runs of the SAME binary); with mmap_threshold pinned, ours
-  measures −2.2 MB vs base (537b8974 addendum in the bench meta).
+  measures −2.2 MB vs base (c26e9e25 addendum in the bench meta).
   Byte-identical output by construction (hash-locks 36/36 unchanged, libjxl
   byte-locks pass, derived==built unit tests); full results in
   `benchmarks/perf_hist_sub_lossless_2026-06-10.{tsv,meta}`. Lossy paths and
@@ -1889,7 +1889,7 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
   doesn't compile on 32-bit (8 GiB VRAM budget overflows usize — filed
   imazen/zenmetrics#26); the dev-dep is now gated to
   `cfg(target_pointer_width = "64")`.
-- **Corpus-gated decoder roundtrips + cross sibling mounts** (551eb7b8):
+- **Corpus-gated decoder roundtrips + cross sibling mounts** (18b055ed):
   the 8 decoder-roundtrip tests that hardcoded the dev machine's corpus
   path are now CODEC_CORPUS_DIR-resolved and `#[ignore]`-gated, run daily
   by nightly with a sparse corpus checkout; cross containers now same-path
@@ -1899,16 +1899,16 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
 - **CI green again end-to-end.** Main had been red since 2026-05-19 (#66),
   letting breakage accumulate: the sibling-clone set was missing the
   transitive closure (heic/ultrahdr/zenpng/zenwebp/zenavif/zenjxl/fast-ssim2/
-  zentone/dssim — d45277b2), `cargo test` didn't compile (two
+  zentone/dssim — 3be32df6), `cargo test` didn't compile (two
   `compute_cfl_map` call sites missed the W44-AUDIT-5 P2 12th argument —
   f4a6df03 + follow-up), `zenjxl-tuning-runner` used unix-only
-  `libc::getrusage` unconditionally breaking every Windows build (01c171e8),
+  `libc::getrusage` unconditionally breaking every Windows build (d390e3da),
   wasm/cross builds pulled zstd-sys via the tuning-runner (excluded), and
-  ~83 clippy warnings gated `-D warnings` (9344bfc6). The fmt job is now
+  ~83 clippy warnings gated `-D warnings` (38b7b0e5). The fmt job is now
   scoped to workspace members so cloned siblings can't fail it.
 - **Default-build perf nit**: the W44-9 dct8 A/B counters did two atomic ops
   per strategy evaluation in production; the apparatus is now compiled only
-  under `__expert` (9344bfc6).
+  under `__expert` (38b7b0e5).
 
 ### Changed
 - **Documentation overhaul (2026-06-09)**: CLAUDE.md's 3,700-line dated
@@ -1918,7 +1918,7 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
   (3-6) moved to `docs/archive/`; `butteraugli_loop.rs` →
   `perceptual_loop.rs` rename artifacts fixed in LIBJXL_DIVERGENCES.md and
   TUNING_RELATIONS.md.
-- **Consolidated the 90 integration-test files into a single `it` binary** (693576ec).
+- **Consolidated the 90 integration-test files into a single `it` binary** (a4ca8b23).
   Every former `tests/<name>.rs` moved to `tests/it/<name>.rs` and is now a submodule of
   one `tests/it/main.rs` target instead of compiling+linking as 90 separate test binaries —
   each former file linked the whole crate + dependency graph on its own, so this turns ~90
