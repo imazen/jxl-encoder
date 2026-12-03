@@ -25,7 +25,9 @@ static DEBUG_LOG: Mutex<Option<std::fs::File>> = Mutex::new(None);
 /// Initialize the debug log file. Called automatically on first use.
 #[cfg(feature = "debug-tokens")]
 pub fn init_debug_log() {
-    let mut guard = DEBUG_LOG.lock().unwrap();
+    let mut guard = DEBUG_LOG
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if guard.is_none() {
         let file = std::fs::File::create(std::env::temp_dir().join("jxl_enc_debug.log"))
             .expect("Failed to create debug log file");
@@ -37,7 +39,9 @@ pub fn init_debug_log() {
 #[cfg(feature = "debug-tokens")]
 pub fn write_debug_log(msg: &str) {
     init_debug_log();
-    let mut guard = DEBUG_LOG.lock().unwrap();
+    let mut guard = DEBUG_LOG
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(ref mut file) = *guard {
         let _ = writeln!(file, "{}", msg);
     }
@@ -47,7 +51,9 @@ pub fn write_debug_log(msg: &str) {
 #[cfg(feature = "debug-tokens")]
 #[allow(dead_code)]
 pub fn flush_debug_log() {
-    let mut guard = DEBUG_LOG.lock().unwrap();
+    let mut guard = DEBUG_LOG
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(ref mut file) = *guard {
         let _ = file.flush();
     }

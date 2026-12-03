@@ -109,7 +109,7 @@ fn grayscale_recompression_keeps_sampling_on_floor_and_coarsened_paths() {
 fn embedded_grayscale_gain_map_keeps_sampling_and_original_jpeg_tail() {
     let root = directory();
     let metadata = ultrahdr_core::serialize_iso21496_fmt(
-        &ultrahdr_core::GainMapParams::default(),
+        &ultrahdr_core::GainMapParams::sdr_to_hdr_stops(1.0).expect("valid ISO gain-map metadata"),
         ultrahdr_core::Iso21496Format::JxlJhgm,
     )
     .expect("serialize valid ISO gain-map metadata");

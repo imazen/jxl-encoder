@@ -1876,9 +1876,7 @@ fn dump_cost_inputs(
             }
             Some(Mutex::new(f))
         });
-        if let Some(file_mutex) = slot.as_ref()
-            && let Ok(mut f) = file_mutex.lock()
-        {
+        if let Some(file_mutex) = slot.as_ref() {
             let (mask_mean, _count) = if let Some(m) = mask1x1 {
                 let mut sum = 0.0f32;
                 let mut count = 0usize;
@@ -1903,6 +1901,9 @@ fn dump_cost_inputs(
             };
             let cmap_x = ytox_ratio(ytox);
             let cmap_b = ytob_ratio(ytob);
+            let mut f = file_mutex
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let _ = writeln!(
                 f,
                 "{}\t{}\t{}\t{:.6}\t{}\t{}\t{:.6}\t{:.6}\t{:.6}\t{:.6}\t{:.6}\t{:.6}\t{:.6}\t{:.6}\t{:.6}\t{:.6}",
@@ -2030,9 +2031,8 @@ fn dump_afv_coeff_block(stage: &str, raw_strategy: u8, x: usize, y: usize, c: us
     #[cfg(all(feature = "std", feature = "__env_var_diagnostics"))]
     {
         use std::io::Write;
-        if let Some(mu) = afv_dump_file()
-            && let Ok(mut f) = mu.lock()
-        {
+        if let Some(mu) = afv_dump_file() {
+            let mut f = mu.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             for (i, &v) in data.iter().enumerate() {
                 let _ = writeln!(
                     f,
@@ -2062,9 +2062,8 @@ fn dump_afv_per_coeff(
     #[cfg(all(feature = "std", feature = "__env_var_diagnostics"))]
     {
         use std::io::Write;
-        if let Some(mu) = afv_dump_file()
-            && let Ok(mut f) = mu.lock()
-        {
+        if let Some(mu) = afv_dump_file() {
+            let mut f = mu.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let _ = writeln!(
                 f,
                 "per_coeff_val\t{}\t{}\t{}\t{}\t{}\t{:.8e}",
@@ -2096,9 +2095,8 @@ fn dump_afv_aggregate(raw_strategy: u8, x: usize, y: usize, c: usize, name: &str
     #[cfg(all(feature = "std", feature = "__env_var_diagnostics"))]
     {
         use std::io::Write;
-        if let Some(mu) = afv_dump_file()
-            && let Ok(mut f) = mu.lock()
-        {
+        if let Some(mu) = afv_dump_file() {
+            let mut f = mu.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let _ = writeln!(
                 f,
                 "aggregate.{}\t{}\t{}\t{}\t{}\t0\t{:.8e}",
@@ -2997,10 +2995,11 @@ pub(crate) fn compute_ac_strategy_for_tiles(
         if crate::error::check_stop(stop).is_err() {
             return local_strategy;
         }
-        let mut scratch = {
-            let mut pool = scratch_pool.lock().unwrap();
-            pool.pop().unwrap_or_else(EntropyEstScratch::new)
-        };
+        let idle = scratch_pool
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pop();
+        let mut scratch = idle.unwrap_or_else(EntropyEstScratch::new);
         scratch.pixels_8x8_pos = (usize::MAX, usize::MAX);
         // W45-RECON part 15: explicit per-acquisition assignment —
         // pooled instances carry the previous encode's value.
@@ -3026,7 +3025,10 @@ pub(crate) fn compute_ac_strategy_for_tiles(
             &mut scratch,
         );
 
-        scratch_pool.lock().unwrap().push(scratch);
+        scratch_pool
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(scratch);
         local_strategy
     });
 

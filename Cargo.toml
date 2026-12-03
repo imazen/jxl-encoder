@@ -61,17 +61,19 @@ rust-version = "1.93"
 # and jxl-rs already accept.
 [patch.crates-io]
 garb = { git = "https://github.com/imazen/garb", rev = "457ff8b9153e9d675a39dc098052b2ffeb6206fa" }
-linear-srgb = { git = "https://github.com/imazen/linear-srgb", rev = "ae83f19426737635fee3dd16f228681019f52585" }
-zenpng = { git = "https://github.com/imazen/zenpng", rev = "d00977dd5d3cfe275dee3656404229972783e99d" }
+linear-srgb = { git = "https://github.com/imazen/linear-srgb", rev = "2782cc6a2dbd4efaed95b6650f5f04a677be509e" }
+zenpng = { git = "https://github.com/imazen/zenpng", rev = "a9c119613826e6f16bb5754f693e85ee6e694c83" }
 zenflate = { git = "https://github.com/imazen/zenflate", rev = "a0ea03637a2cc9a193e343018ae2cfb1a6c31edd" }
 # Shared metadata types use the same Git revision as the HDR and JPEG adapters.
-zencodec = { git = "https://github.com/imazen/zencodec", rev = "969ddd62f4defd2e80685e3c3cab8794c318f3be" }
-zenmeta = { git = "https://github.com/imazen/zencodec", rev = "969ddd62f4defd2e80685e3c3cab8794c318f3be" }
-ultrahdr-core = { git = "https://github.com/imazen/ultrahdr", rev = "67aba184d7bd672649b8e8536e1bfc9920796f6b" }
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "2e5a1735f60dec2888ed07db29be936cdf9bf9db" }
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "2e5a1735f60dec2888ed07db29be936cdf9bf9db" }
-# Zensim target and the older codec-family edges still require 0.3.
+zencodec = { git = "https://github.com/imazen/zencodec", rev = "3a17144386b44ff65a73e08cb37d09ac73cbf243" }
+zenmeta = { git = "https://github.com/imazen/zencodec", rev = "3a17144386b44ff65a73e08cb37d09ac73cbf243" }
+ultrahdr-core = { git = "https://github.com/imazen/ultrahdr", rev = "7ad382093408c9d5f137cd4f61cc780d0a2f4500" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "b82c0969f416513f9b8f02552ce4b254e60b7ee8" }
+zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "b82c0969f416513f9b8f02552ce4b254e60b7ee8" }
+# Zensim target, zenanalyze, zenpng dev-dep, and older codec-family edges still require 0.3 / zencodec 0.2.
 zenpixels-03 = { package = "zenpixels", git = "https://github.com/imazen/zenpixels", rev = "fde59b96632557592cffa9b7301acd8db96ed078" }
+zenpixels-convert-03 = { package = "zenpixels-convert", git = "https://github.com/imazen/zenpixels", rev = "fde59b96632557592cffa9b7301acd8db96ed078" }
+zencodec-02 = { package = "zencodec", git = "https://github.com/imazen/zencodec", rev = "b0ae9ae2211726c14b7d8fe696fb3c374acc8f83" }
 jxl-oxide = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395e61c1789f70bd1890fb29682e5aca274efa" }
 jxl-color = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395e61c1789f70bd1890fb29682e5aca274efa" }
 jxl-image = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395e61c1789f70bd1890fb29682e5aca274efa" }
@@ -86,11 +88,11 @@ jxl-threadpool = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395
 jxl-jbr = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395e61c1789f70bd1890fb29682e5aca274efa" }
 jxl-oxide-common = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395e61c1789f70bd1890fb29682e5aca274efa" }
 # The JPEG reencoding API uses the paired native JPEG revision.
-zenjpeg = { git = "https://github.com/imazen/zenjpeg", rev = "0a5fdaded0b050392d1096b6116938daa28dbe4b" }
-zenjxl-decoder = { git = "https://github.com/imazen/zenjxl-decoder", rev = "e58a4838725704e37d90f2acd1d11dcccd7ab98a" }
+zenjpeg = { git = "https://github.com/imazen/zenjpeg", rev = "742f5018d8c50293d1476008f7cd81fc56886839" }
+zenjxl-decoder = { git = "https://github.com/imazen/zenjxl-decoder", rev = "71cc45f4d1b1b7c5bcaef5a5c192378150c1cc6c" }
 # Pin the approved pre-allocation accounting API while 0.9.4 is unreleased.
 # A git revision also prevents unrelated local sibling WIP changing the build.
-butteraugli = { git = "https://github.com/imazen/butteraugli", rev = "cd9f0c2fcf03c0e85e4ef77ab29072488b4e62b5" }
+butteraugli = { git = "https://github.com/imazen/butteraugli", rev = "855009f80a439653fe0ba1ffef7ba7ce654db063" }
 # W44-phase3-B1: GPU butteraugli backend lives in the zenmetrics workspace
 # at `crates/butteraugli-gpu`. `publish = false` so always path-pinned;
 # pulled in via the `gpu-butteraugli` cargo feature in `jxl-encoder/Cargo.toml`.

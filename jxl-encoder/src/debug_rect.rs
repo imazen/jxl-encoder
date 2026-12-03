@@ -52,9 +52,10 @@ macro_rules! debug_rect {
     ($stage:expr, $x:expr, $y:expr, $w:expr, $h:expr, $($arg:tt)*) => {{
         let msg = format!($($arg)*);
         let row = format!("{},{},{},{},{},{}", $stage, $x, $y, $w, $h, msg.replace(',', ";"));
-        if let Ok(mut buf) = $crate::debug_rect::LOG.lock() {
-            buf.push(row);
-        }
+        $crate::debug_rect::LOG
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(row);
     }};
 }
 
@@ -76,9 +77,9 @@ macro_rules! debug_rect {
 /// Clear the log buffer. Call at the start of each frame encode.
 #[cfg(feature = "debug-rect")]
 pub fn clear() {
-    if let Ok(mut buf) = LOG.lock() {
-        buf.clear();
-    }
+    LOG.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
 }
 
 #[cfg(not(feature = "debug-rect"))]
@@ -95,10 +96,10 @@ pub fn flush(base_path: &str) {
     } else {
         format!("{base_path}.debug_rect.csv")
     };
-    let rows = {
-        let Ok(buf) = LOG.lock() else { return };
-        buf.clone()
-    };
+    let rows = LOG
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
     if rows.is_empty() {
         return;
     }
@@ -124,9 +125,9 @@ pub fn flush(_base_path: &str) {}
 /// find every decision that touched it.
 #[cfg(feature = "debug-rect")]
 pub fn query_overlapping(qx: i64, qy: i64, qw: i64, qh: i64) -> Vec<String> {
-    let Ok(buf) = LOG.lock() else {
-        return Vec::new();
-    };
+    let buf = LOG
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut hits = Vec::new();
     for row in buf.iter() {
         // Parse "stage,x,y,w,h,message"

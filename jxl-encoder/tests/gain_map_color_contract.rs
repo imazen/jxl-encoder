@@ -50,12 +50,22 @@ fn gain_payload_with_grid(
                 ultrahdr_core::Iso21496Format::JxlJhgm,
             )
             .unwrap();
-            assert!(!params.backward_direction);
-            assert_eq!(params.base_hdr_headroom, 0.0);
-            assert_eq!(params.alternate_hdr_headroom, headroom);
-            for c in params.channels {
+            assert_ne!(params.backward_direction(), Some(true));
+            assert_eq!(params.base_hdr_headroom().to_f64(), 0.0);
+            assert_eq!(params.alternate_hdr_headroom().to_f64(), headroom);
+            let channels = match params.channels() {
+                zenpixels_convert::GainMapChannels::Shared(c) => [c, c, c],
+                zenpixels_convert::GainMapChannels::PerChannel(cs) => cs,
+            };
+            for c in channels {
                 assert_eq!(
-                    [c.min, c.max, c.gamma, c.base_offset, c.alternate_offset],
+                    [
+                        c.min_gain_stops().to_f64(),
+                        c.max_gain_stops().to_f64(),
+                        c.gamma().to_f64(),
+                        c.base_offset().to_f64(),
+                        c.alternate_offset().to_f64(),
+                    ],
                     [minimum, maximum, 1.0, 1.0 / 64.0, 1.0 / 64.0]
                 );
             }
@@ -86,7 +96,11 @@ fn gain_payload_with_grid(
             };
             let icc = color + 1 + color_size;
             assert_eq!(&payload[icc..icc + 4], &[0; 4]);
-            return (&payload[icc + 4..], params.use_base_color_space, gamut);
+            return (
+                &payload[icc + 4..],
+                params.application_space() == zenpixels_convert::GainMapColorSpace::Base,
+                gamut,
+            );
         }
         offset += size;
     }
@@ -582,7 +596,7 @@ fn gain_map_input_contract_refuses_unrepresentable_pairs() {
 fn gain_map_shapes_scaling_luminance_and_alpha_use_the_declared_gamut() {
     let root = directory();
     let oracle = std::env::var_os("LIBJXL_ORIGINAL_PROFILE_ORACLE")
-        .expect("caller must provide the pinned v0.12 float oracle");
+        .expect("caller must provide the pinned v0.13 float oracle");
     let version = std::process::Command::new(&oracle)
         .arg("--version")
         .output()
@@ -590,7 +604,7 @@ fn gain_map_shapes_scaling_luminance_and_alpha_use_the_declared_gamut() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8(version.stdout).unwrap().trim(),
-        "libjxl original-profile oracle 12000"
+        "libjxl original-profile oracle 13000"
     );
     let mut journal = std::fs::File::create(root.join("shapes.tsv")).unwrap();
     let layouts = [
@@ -1182,7 +1196,7 @@ fn gain_map_headroom_override_preserves_the_decoded_planes() {
         } else {
             4.0
         };
-        assert!((params.alternate_hdr_headroom - expected).abs() < 1e-6);
+        assert!((params.alternate_hdr_headroom().to_f64() - expected).abs() < 1e-6);
         let color = 3 + length;
         let icc = color + 1 + usize::from(payload[color]);
         assert_eq!(&payload[icc..icc + 4], &[0; 4]);
@@ -1223,7 +1237,7 @@ fn gain_map_headroom_override_preserves_the_decoded_planes() {
             out.join("headroom.txt"),
             format!(
                 "requested_peak={peak}\nobserved_log2_headroom={}\n",
-                params.alternate_hdr_headroom
+                params.alternate_hdr_headroom().to_f64()
             ),
         )
         .unwrap();
@@ -1375,7 +1389,7 @@ fn gain_map_ordered_transfer_pairs_use_the_same_base_white() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8(version.stdout).unwrap().trim(),
-        "libjxl original-profile oracle 12000"
+        "libjxl original-profile oracle 13000"
     );
     let transfer_rows = include_str!("fixtures/gain_map_transfer_v012.tsv");
     let pq: f64 = transfer_rows

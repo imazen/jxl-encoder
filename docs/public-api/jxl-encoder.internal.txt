@@ -14,7 +14,7 @@
 #   pub consts/statics                         62
 #   pub macros                                 13
 #   free functions                            198
-#   inherent methods                          274
+#   inherent methods                          312
 #   struct fields                             629
 #   enum variants                              28
 #   trait roster entries (type × trait)       160
@@ -22,20 +22,20 @@
 #   auto-trait exceptions                       5
 #
 # per-module pub lines:
-#   (root)                          201
-#   __bench_internals                47
+#   (root)                          209
+#   __bench_internals                48
 #   __gpu                           102
-#   __internals                      76
+#   __internals                      78
 #   __pre_quantized                 264
-#   __test_exports                  407
-#   api                              34
+#   __test_exports                  410
+#   api                              56
 #   loop_metric                       7
 #   profile_phases                    6
 #   sweep                            22
 #   test_helpers                     13
-#   vardct                          112
+#   vardct                          114
 
-## items (1264 lines)
+## items (1302 lines)
 
 #[non_exhaustive] pub struct EffortProfile [also: __pre_quantized]
 #[non_exhaustive] pub struct EncodeEstimate
@@ -101,7 +101,9 @@ pub enum __internals::PrototypeIterMode
 pub enum __test_exports::ans::ANSHistogramStrategy
 pub enum __test_exports::coupling::ContentStratum
 pub enum __test_exports::coupling::CouplingClass
+pub fn BlendMode::assert_fields_are_eq(&self)
 pub fn ColorEncoding::write(&self, &mut __test_exports::bit_writer::BitWriter) -> core::result::Result<(), error::Error>
+pub fn ColorSpace::assert_fields_are_eq(&self)
 pub fn EffortProfile::adapt_small_image_fallback(&mut self, u64)
 pub fn EffortProfile::adapt_to_image(&mut self, u64)
 pub fn EffortProfile::adapt_to_image_content(&mut self, u64, f32, ImageContentClass)
@@ -110,35 +112,42 @@ pub fn EffortProfile::adapt_to_image_lossy_with_smoothness(&mut self, u64, f32, 
 pub fn EffortProfile::adapt_tree_max_buckets_for_image(&mut self, u64)
 pub fn EffortProfile::apply_faster_decoding(&mut self, u8)
 pub fn EffortProfile::auto_splines_default(u8) -> bool
-pub fn EffortProfile::clone(&self) -> Self
+pub fn EffortProfile::clone(&self) -> EffortProfile
 pub fn EffortProfile::fingerprint(&self) -> u64
 pub fn EffortProfile::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn EffortProfile::lossless(u8, api::EncoderMode) -> Self
 pub fn EffortProfile::lossy(u8, api::EncoderMode) -> Self
-pub fn EncodeEstimate::clone(&self) -> Self
+pub fn EncodeEstimate::clone(&self) -> EncodeEstimate
 pub fn EncodeEstimate::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn ExternalLoopMetric::compare(&mut self, &[f32], &[f32], &[f32], usize, usize, usize, &mut alloc::vec::Vec<f32>) -> core::result::Result<f64, alloc::string::String>
 pub fn ExternalLoopMetric::set_reference(&mut self, &[f32], &[f32], &[f32], usize, usize) -> core::result::Result<(), alloc::string::String>
-pub fn LosslessInternalParams::clone(&self) -> Self
-pub fn LosslessInternalParams::default() -> Self
+pub fn ImageContentClass::assert_fields_are_eq(&self)
+pub fn LosslessInternalParams::clone(&self) -> LosslessInternalParams
+pub fn LosslessInternalParams::default() -> LosslessInternalParams
 pub fn LosslessInternalParams::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn LosslessInternalParams::validate(&self) -> core::result::Result<(), validation::ValidationError>
-pub fn LossyInternalParams::clone(&self) -> Self
-pub fn LossyInternalParams::default() -> Self
+pub fn LossyInternalParams::clone(&self) -> LossyInternalParams
+pub fn LossyInternalParams::default() -> LossyInternalParams
 pub fn LossyInternalParams::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn LossyInternalParams::validate(&self) -> core::result::Result<(), validation::ValidationError>
-pub fn ThreadingInfo::clone(&self) -> Self
+pub fn Lz77Method::assert_fields_are_eq(&self)
+pub fn Primaries::assert_fields_are_eq(&self)
+pub fn RenderingIntent::assert_fields_are_eq(&self)
+pub fn ThreadingInfo::clone(&self) -> ThreadingInfo
 pub fn ThreadingInfo::effective_threads(&self, usize) -> u64
 pub fn ThreadingInfo::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn ThreadingInfo::speedup(&self, usize) -> f32
-pub fn __bench_internals::inline_add_sample::BuilderOverflow::clone(&self) -> Self
-pub fn __bench_internals::inline_add_sample::BuilderOverflow::eq(&self, &Self) -> bool
+pub fn TransferFunction::assert_fields_are_eq(&self)
+pub fn WhitePoint::assert_fields_are_eq(&self)
+pub fn __bench_internals::inline_add_sample::BuilderOverflow::assert_fields_are_eq(&self)
+pub fn __bench_internals::inline_add_sample::BuilderOverflow::clone(&self) -> __bench_internals::inline_add_sample::BuilderOverflow
+pub fn __bench_internals::inline_add_sample::BuilderOverflow::eq(&self, &__bench_internals::inline_add_sample::BuilderOverflow) -> bool
 pub fn __bench_internals::inline_add_sample::BuilderOverflow::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub fn __bench_internals::inline_add_sample::FinalizedKey::clone(&self) -> Self
+pub fn __bench_internals::inline_add_sample::FinalizedKey::clone(&self) -> __bench_internals::inline_add_sample::FinalizedKey
 pub fn __bench_internals::inline_add_sample::FusedHashKeyBuilder::add_prop_i32(&mut self, i32) -> core::result::Result<(), __bench_internals::inline_add_sample::BuilderOverflow>
 pub fn __bench_internals::inline_add_sample::FusedHashKeyBuilder::add_token_pair(&mut self, u8, u8) -> core::result::Result<(), __bench_internals::inline_add_sample::BuilderOverflow>
 pub fn __bench_internals::inline_add_sample::FusedHashKeyBuilder::bytes_written(&self) -> usize
-pub fn __bench_internals::inline_add_sample::FusedHashKeyBuilder::clone(&self) -> Self
+pub fn __bench_internals::inline_add_sample::FusedHashKeyBuilder::clone(&self) -> __bench_internals::inline_add_sample::FusedHashKeyBuilder
 pub fn __bench_internals::inline_add_sample::FusedHashKeyBuilder::default() -> Self
 pub fn __bench_internals::inline_add_sample::FusedHashKeyBuilder::finalize(self) -> __bench_internals::inline_add_sample::FinalizedKey
 pub fn __bench_internals::inline_dedup_table::InlineDedupTable::capacity(&self) -> usize
@@ -148,7 +157,7 @@ pub fn __bench_internals::inline_dedup_table::InlineDedupTable::lookup_only(&sel
 pub fn __bench_internals::inline_dedup_table::InlineDedupTable::lookup_or_insert(&mut self, &[u8; 64], u32) -> core::option::Option<u32>
 pub fn __bench_internals::inline_dedup_table::InlineDedupTable::new(usize) -> Self
 pub fn __bench_internals::inline_dedup_table::InlineDedupTable::unique_keys(&self) -> &[[u8; 64]]
-pub fn __bench_internals::tree_learn_split::PartitionKey::clone(&self) -> Self
+pub fn __bench_internals::tree_learn_split::PartitionKey::clone(&self) -> __bench_internals::tree_learn_split::PartitionKey
 pub fn __bench_internals::tree_learn_split::PartitionKey::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn __bench_internals::tree_learn_split::SplittableSamples<'a>::swap_rows(&mut self, usize, usize)
 pub fn __bench_internals::tree_learn_split::split_tree_samples_in_place(&mut __bench_internals::tree_learn_split::SplittableSamples<'_>, usize, usize, usize, __bench_internals::tree_learn_split::PartitionKey, core::option::Option<&dyn enough::Stop>) -> usize
@@ -167,19 +176,21 @@ pub fn __gpu::dc_from_dct_8x8(&[f32; 64]) -> f32 [also: __test_exports::dct]
 pub fn __gpu::dct2x2_transform(&[f32; 64], &mut [f32; 64]) [also: __test_exports::dct]
 pub fn __gpu::dct_4x8(&[f32; 32], &mut [f32; 32]) [also: __test_exports::dct]
 pub fn __gpu::identity_transform(&[f32; 64], &mut [f32; 64]) [also: __test_exports::dct]
-pub fn __internals::Downsample2xKernel::clone(&self) -> Self
-pub fn __internals::Downsample2xKernel::eq(&self, &Self) -> bool
+pub fn __internals::Downsample2xKernel::assert_fields_are_eq(&self)
+pub fn __internals::Downsample2xKernel::clone(&self) -> __internals::Downsample2xKernel
+pub fn __internals::Downsample2xKernel::eq(&self, &__internals::Downsample2xKernel) -> bool
 pub fn __internals::Downsample2xKernel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub fn __internals::LastPatchesDetectStats::clone(&self) -> Self
-pub fn __internals::LastPatchesDetectStats::default() -> Self
+pub fn __internals::LastPatchesDetectStats::clone(&self) -> __internals::LastPatchesDetectStats
+pub fn __internals::LastPatchesDetectStats::default() -> __internals::LastPatchesDetectStats
 pub fn __internals::LastPatchesDetectStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub fn __internals::LastPatchesStats::clone(&self) -> Self
+pub fn __internals::LastPatchesStats::clone(&self) -> __internals::LastPatchesStats
 pub fn __internals::LastPatchesStats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub fn __internals::PrototypeIterMode::clone(&self) -> Self
-pub fn __internals::PrototypeIterMode::default() -> Self
-pub fn __internals::PrototypeIterMode::eq(&self, &Self) -> bool
+pub fn __internals::PrototypeIterMode::assert_fields_are_eq(&self)
+pub fn __internals::PrototypeIterMode::clone(&self) -> __internals::PrototypeIterMode
+pub fn __internals::PrototypeIterMode::default() -> __internals::PrototypeIterMode
+pub fn __internals::PrototypeIterMode::eq(&self, &__internals::PrototypeIterMode) -> bool
 pub fn __internals::PrototypeIterMode::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub fn __internals::ZenanalyzeProxies::clone(&self) -> Self
+pub fn __internals::ZenanalyzeProxies::clone(&self) -> __internals::ZenanalyzeProxies
 pub fn __internals::ZenanalyzeProxies::compute_srgb_u8(&[u8], usize, usize, usize, usize, usize, usize) -> Self
 pub fn __internals::ZenanalyzeProxies::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn __internals::adjust_quant_block_ac_free(&[f32], &[f32], f32, f32, usize, u8, usize, usize, usize, usize, &mut [f32; 4], &mut i32, bool) -> (u8, f32, f32, i32)
@@ -212,24 +223,24 @@ pub fn __pre_quantized::AcStrategyMap::raw_strategy(&self, usize, usize) -> u8
 pub fn __pre_quantized::AcStrategyMap::set(&mut self, usize, usize, u8)
 pub fn __pre_quantized::AcStrategyMap::strategy_code(&self, usize, usize) -> u8
 pub fn __pre_quantized::AcStrategyMap::strategy_histogram(&self) -> [u32; 19]
-pub fn __pre_quantized::CflMap::clone(&self) -> Self
+pub fn __pre_quantized::CflMap::clone(&self) -> __pre_quantized::CflMap
 pub fn __pre_quantized::CflMap::ytob_at(&self, usize, usize) -> i8
 pub fn __pre_quantized::CflMap::ytox_at(&self, usize, usize) -> i8
 pub fn __pre_quantized::CflMap::zeros(usize, usize) -> Self
 pub fn __pre_quantized::DistanceParams::apply_chromacity_adjustment(&mut self, u32, u32)
 pub fn __pre_quantized::DistanceParams::apply_quant_ac_rescale(&mut self, f32)
-pub fn __pre_quantized::DistanceParams::clone(&self) -> Self
+pub fn __pre_quantized::DistanceParams::clone(&self) -> __pre_quantized::DistanceParams
 pub fn __pre_quantized::DistanceParams::compute(f32) -> Self
 pub fn __pre_quantized::DistanceParams::compute_for_profile(f32, &EffortProfile) -> Self
 pub fn __pre_quantized::DistanceParams::compute_for_profile_with_original(f32, f32, &EffortProfile) -> Self
 pub fn __pre_quantized::DistanceParams::compute_from_quant_field(f32, &[f32]) -> Self
 pub fn __pre_quantized::DistanceParams::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn __pre_quantized::DistanceParams::raw_quant_uniform(&self) -> u8
-pub fn __pre_quantized::NoiseParams::clone(&self) -> Self
+pub fn __pre_quantized::NoiseParams::clone(&self) -> __pre_quantized::NoiseParams
 pub fn __pre_quantized::NoiseParams::default() -> Self
 pub fn __pre_quantized::NoiseParams::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn __pre_quantized::NoiseParams::has_any(&self) -> bool
-pub fn __pre_quantized::PatchesData::clone(&self) -> Self
+pub fn __pre_quantized::PatchesData::clone(&self) -> __pre_quantized::PatchesData
 pub fn __pre_quantized::PatchesData::from_dots(&[vardct::dot_detection::DetectedDot]) -> core::option::Option<Self>
 pub fn __pre_quantized::PatchesData::is_cost_effective(&self, f32, bool) -> bool
 pub fn __pre_quantized::PatchesData::is_cost_effective_lossless(&self, u32, bool) -> bool
@@ -262,21 +273,22 @@ pub fn __test_exports::VarDctEncoder::encode_with_stop(&self, usize, usize, &[f3
 pub fn __test_exports::VarDctEncoder::new(f32) -> Self
 pub fn __test_exports::VarDctEncoder::transform_and_quantize_for_test(&self, &vardct::EncoderPrecomputed, &mut [u8], &__pre_quantized::DistanceParams) -> core::result::Result<__pre_quantized::TransformOutput, error::Error>
 pub fn __test_exports::VarDctEncoder::transform_blocks_into(&self, &[f32], &[f32], &[f32], usize, usize, &__pre_quantized::DistanceParams, &[u8], &__pre_quantized::CflMap, &__pre_quantized::AcStrategyMap, usize, usize, usize, usize, &mut __gpu::GroupTransformResult)
-pub fn __test_exports::ans::ANSEncodingHistogram::clone(&self) -> Self
+pub fn __test_exports::ans::ANSEncodingHistogram::clone(&self) -> __test_exports::ans::ANSEncodingHistogram
 pub fn __test_exports::ans::ANSEncodingHistogram::default() -> Self
 pub fn __test_exports::ans::ANSEncodingHistogram::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn __test_exports::ans::ANSEncodingHistogram::from_histogram(&__test_exports::histogram::Histogram, __test_exports::ans::ANSHistogramStrategy) -> core::result::Result<Self, error::Error>
 pub fn __test_exports::ans::ANSEncodingHistogram::from_histogram_cached(&__test_exports::histogram::Histogram, __test_exports::ans::ANSHistogramStrategy, &__test_exports::ans::AllowedCountsCache, bool) -> core::result::Result<Self, error::Error>
 pub fn __test_exports::ans::ANSEncodingHistogram::new() -> Self
 pub fn __test_exports::ans::ANSEncodingHistogram::write(&self, &mut __test_exports::bit_writer::BitWriter) -> core::result::Result<(), error::Error>
-pub fn __test_exports::ans::ANSHistogramStrategy::clone(&self) -> Self
-pub fn __test_exports::ans::ANSHistogramStrategy::default() -> Self
-pub fn __test_exports::ans::ANSHistogramStrategy::eq(&self, &Self) -> bool
+pub fn __test_exports::ans::ANSHistogramStrategy::assert_fields_are_eq(&self)
+pub fn __test_exports::ans::ANSHistogramStrategy::clone(&self) -> __test_exports::ans::ANSHistogramStrategy
+pub fn __test_exports::ans::ANSHistogramStrategy::default() -> __test_exports::ans::ANSHistogramStrategy
+pub fn __test_exports::ans::ANSHistogramStrategy::eq(&self, &__test_exports::ans::ANSHistogramStrategy) -> bool
 pub fn __test_exports::ans::ANSHistogramStrategy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn __test_exports::ans::AllowedCountsCache::default() -> Self
 pub fn __test_exports::ans::AllowedCountsCache::new() -> Self
 pub fn __test_exports::ans::AnsDistribution::alphabet_size(&self) -> usize
-pub fn __test_exports::ans::AnsDistribution::clone(&self) -> Self
+pub fn __test_exports::ans::AnsDistribution::clone(&self) -> __test_exports::ans::AnsDistribution
 pub fn __test_exports::ans::AnsDistribution::flat(usize) -> core::result::Result<Self, error::Error>
 pub fn __test_exports::ans::AnsDistribution::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn __test_exports::ans::AnsDistribution::from_frequencies(&[u32]) -> core::result::Result<Self, error::Error>
@@ -284,7 +296,7 @@ pub fn __test_exports::ans::AnsDistribution::from_normalized_counts(&[i32]) -> c
 pub fn __test_exports::ans::AnsDistribution::from_normalized_counts_with_log_alpha(&[i32], usize) -> core::result::Result<Self, error::Error>
 pub fn __test_exports::ans::AnsDistribution::get(&self, usize) -> core::option::Option<&__test_exports::ans::AnsEncSymbolInfo>
 pub fn __test_exports::ans::AnsDistribution::write(&self, &mut __test_exports::bit_writer::BitWriter) -> core::result::Result<(), error::Error>
-pub fn __test_exports::ans::AnsEncSymbolInfo::clone(&self) -> Self
+pub fn __test_exports::ans::AnsEncSymbolInfo::clone(&self) -> __test_exports::ans::AnsEncSymbolInfo
 pub fn __test_exports::ans::AnsEncSymbolInfo::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn __test_exports::ans::AnsEncSymbolInfo::new(u16) -> Self
 pub fn __test_exports::ans::AnsEncoder::default() -> Self
@@ -309,7 +321,7 @@ pub fn __test_exports::ans_decode::BitReader<'a>::consume(&mut self, usize) -> c
 pub fn __test_exports::ans_decode::BitReader<'a>::new(&'a [u8]) -> Self
 pub fn __test_exports::ans_decode::BitReader<'a>::peek(&mut self, usize) -> u64
 pub fn __test_exports::ans_decode::BitReader<'a>::read(&mut self, usize) -> core::result::Result<u64, error::Error>
-pub fn __test_exports::ans_decode::Bucket::clone(&self) -> Self
+pub fn __test_exports::ans_decode::Bucket::clone(&self) -> __test_exports::ans_decode::Bucket
 pub fn __test_exports::ans_decode::Bucket::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn __test_exports::bit_writer::BitWriter::append_byte_aligned(&mut self, &__test_exports::bit_writer::BitWriter) -> core::result::Result<(), error::Error>
 pub fn __test_exports::bit_writer::BitWriter::append_bytes(&mut self, &[u8]) -> core::result::Result<(), error::Error>
@@ -318,7 +330,7 @@ pub fn __test_exports::bit_writer::BitWriter::as_bytes(&self) -> &[u8]
 pub fn __test_exports::bit_writer::BitWriter::bits_to_byte_boundary(&self) -> usize
 pub fn __test_exports::bit_writer::BitWriter::bits_written(&self) -> usize
 pub fn __test_exports::bit_writer::BitWriter::bytes_written(&self) -> usize
-pub fn __test_exports::bit_writer::BitWriter::clone(&self) -> Self
+pub fn __test_exports::bit_writer::BitWriter::clone(&self) -> __test_exports::bit_writer::BitWriter
 pub fn __test_exports::bit_writer::BitWriter::default() -> Self
 pub fn __test_exports::bit_writer::BitWriter::finish(self) -> alloc::vec::Vec<u8>
 pub fn __test_exports::bit_writer::BitWriter::finish_with_padding(self) -> alloc::vec::Vec<u8>
@@ -338,14 +350,16 @@ pub fn __test_exports::bit_writer::BitWriter::write_u8(&mut self, u8) -> core::r
 pub fn __test_exports::bit_writer::BitWriter::zero_pad_to_byte(&mut self)
 pub fn __test_exports::codestream_header_len(&[u8], core::option::Option<&[u8]>) -> core::option::Option<usize>
 pub fn __test_exports::colr_nclx_payload(u16, u16, u16, bool) -> [u8; 11]
-pub fn __test_exports::coupling::ContentStratum::clone(&self) -> Self
-pub fn __test_exports::coupling::ContentStratum::eq(&self, &Self) -> bool
+pub fn __test_exports::coupling::ContentStratum::assert_fields_are_eq(&self)
+pub fn __test_exports::coupling::ContentStratum::clone(&self) -> __test_exports::coupling::ContentStratum
+pub fn __test_exports::coupling::ContentStratum::eq(&self, &__test_exports::coupling::ContentStratum) -> bool
 pub fn __test_exports::coupling::ContentStratum::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn __test_exports::coupling::ContentStratum::from_distance_band(ImageContentClass, f32) -> core::option::Option<Self>
-pub fn __test_exports::coupling::CouplingClass::clone(&self) -> Self
-pub fn __test_exports::coupling::CouplingClass::eq(&self, &Self) -> bool
+pub fn __test_exports::coupling::CouplingClass::assert_fields_are_eq(&self)
+pub fn __test_exports::coupling::CouplingClass::clone(&self) -> __test_exports::coupling::CouplingClass
+pub fn __test_exports::coupling::CouplingClass::eq(&self, &__test_exports::coupling::CouplingClass) -> bool
 pub fn __test_exports::coupling::CouplingClass::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub fn __test_exports::coupling::CouplingSummary::clone(&self) -> Self
+pub fn __test_exports::coupling::CouplingSummary::clone(&self) -> __test_exports::coupling::CouplingSummary
 pub fn __test_exports::coupling::CouplingSummary::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn __test_exports::coupling::p1_p2_smoothness_dispatch_ridge(f32) -> (f32, f32)
 pub fn __test_exports::coupling::p1_p3_mutually_exclusive_dispatch(f32, f32) -> (f32, f32)
@@ -431,7 +445,7 @@ pub fn __test_exports::histogram::Histogram::add_histogram(&mut self, &__test_ex
 pub fn __test_exports::histogram::Histogram::alphabet_size(&self) -> usize
 pub fn __test_exports::histogram::Histogram::cached_entropy(&self) -> f32
 pub fn __test_exports::histogram::Histogram::clear(&mut self)
-pub fn __test_exports::histogram::Histogram::clone(&self) -> Self
+pub fn __test_exports::histogram::Histogram::clone(&self) -> __test_exports::histogram::Histogram
 pub fn __test_exports::histogram::Histogram::condition(&mut self)
 pub fn __test_exports::histogram::Histogram::copy_from(&mut self, &__test_exports::histogram::Histogram)
 pub fn __test_exports::histogram::Histogram::default() -> Self
@@ -457,8 +471,18 @@ pub fn __test_exports::xyb::srgb_to_linear(&mut [f32])
 pub fn __test_exports::xyb::srgb_to_linear_value(f32) -> f32
 pub fn __test_exports::xyb::srgb_to_xyb(f32, f32, f32) -> (f32, f32, f32)
 pub fn __test_exports::zq_seed::predict_q0_from_features(&[f32; 8], f64, u64) -> core::option::Option<f32>
+pub fn api::Buffering::assert_fields_are_eq(&self)
+pub fn api::ChromaSubsampling::assert_fields_are_eq(&self)
+pub fn api::ContainerMode::assert_fields_are_eq(&self)
+pub fn api::Dct32SearchPolicy::assert_fields_are_eq(&self)
+pub fn api::Dct64SearchPolicy::assert_fields_are_eq(&self)
+pub fn api::DisplayConfig::assert_fields_are_eq(&self)
 pub fn api::EffortGate::assert_fields_are_eq(&self)
+pub fn api::EncodeMode::assert_fields_are_eq(&self)
 pub fn api::EncodeRequest<'a>::with_external_metric(self, &loop_metric::ExternalMetric) -> Self
+pub fn api::EncoderMode::assert_fields_are_eq(&self)
+pub fn api::EpfDispatch::assert_fields_are_eq(&self)
+pub fn api::HighDPhotoEntropyMulPolicy::assert_fields_are_eq(&self)
 pub fn api::LosslessConfig::estimate_encode(&self, u32, u32, api::PixelLayout) -> core::option::Option<EncodeEstimate>
 pub fn api::LosslessConfig::resolved_profile(&self) -> EffortProfile
 pub fn api::LosslessConfig::with_ans(self, bool) -> Self
@@ -490,6 +514,18 @@ pub fn api::LossyConfig::with_perceptual_target_score(self, core::option::Option
 pub fn api::LossyConfig::with_pixel_domain_loss(self, bool) -> Self
 pub fn api::LossyConfig::with_quant_ac_rescale(self, core::option::Option<f32>) -> Self
 pub fn api::LossyConfig::with_strategy_overrides(self, api::StrategyOverrides) -> Self
+pub fn api::NonFiniteAction::assert_fields_are_eq(&self)
+pub fn api::PatchesDispatch::assert_fields_are_eq(&self)
+pub fn api::PerceptualDevice::assert_fields_are_eq(&self)
+pub fn api::PerceptualMetric::assert_fields_are_eq(&self)
+pub fn api::PixelLayout::assert_fields_are_eq(&self)
+pub fn api::PixelLossDispatch::assert_fields_are_eq(&self)
+pub fn api::PremultipliedAlphaMode::assert_fields_are_eq(&self)
+pub fn api::ProgressiveMode::assert_fields_are_eq(&self)
+pub fn api::ScreenshotEntropyMulPolicy::assert_fields_are_eq(&self)
+pub fn api::SectionedTrees::assert_fields_are_eq(&self)
+pub fn api::SinglePassEntropyDispatch::assert_fields_are_eq(&self)
+pub fn api::SmoothPhotoDct64Policy::assert_fields_are_eq(&self)
 pub fn append_gain_map_box(&[u8], &[u8]) -> core::result::Result<alloc::vec::Vec<u8>, api::EncodeError>
 pub fn encode_threading_info(bool, u8) -> ThreadingInfo
 pub fn estimate_encode(u32, u32, u8, bool, bool, u8) -> core::option::Option<EncodeEstimate>
@@ -498,7 +534,7 @@ pub fn is_bare_codestream(&[u8]) -> bool
 pub fn is_container(&[u8]) -> bool
 pub fn loop_metric::ExternalLoopMetric::compare(&mut self, &[f32], &[f32], &[f32], usize, usize, usize, &mut alloc::vec::Vec<f32>) -> core::result::Result<f64, alloc::string::String>
 pub fn loop_metric::ExternalLoopMetric::set_reference(&mut self, &[f32], &[f32], &[f32], usize, usize) -> core::result::Result<(), alloc::string::String>
-pub fn loop_metric::ExternalMetric::clone(&self) -> Self
+pub fn loop_metric::ExternalMetric::clone(&self) -> loop_metric::ExternalMetric
 pub fn loop_metric::ExternalMetric::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn loop_metric::ExternalMetric::new(impl loop_metric::ExternalLoopMetric + 'static) -> Self
 pub fn profile_phases::PhaseGuard::drop(&mut self)
@@ -535,11 +571,11 @@ pub fn vardct::EncoderPrecomputed::with_patches_data(self, __pre_quantized::Patc
 pub fn vardct::EncoderPrecomputed::with_xyb_pre_gaborish(self, [alloc::vec::Vec<f32>; 3]) -> Self
 pub fn vardct::__afv::afv_transform_from_pixels(&[f32], usize, &mut [f32; 64])
 pub fn vardct::__afv::inverse_afv_transform(&[f32; 64], usize, &mut [f32; 64])
-pub fn vardct::__recon_hook::InternalRecon::clone(&self) -> Self
-pub fn vardct::__recon_hook::ProductionQf::clone(&self) -> Self
-pub fn vardct::__recon_hook::StepXyb::clone(&self) -> Self
-pub fn vardct::__recon_hook::Xyb::clone(&self) -> Self
-pub fn vardct::__recon_hook::Xyb::default() -> Self
+pub fn vardct::__recon_hook::InternalRecon::clone(&self) -> vardct::__recon_hook::InternalRecon
+pub fn vardct::__recon_hook::ProductionQf::clone(&self) -> vardct::__recon_hook::ProductionQf
+pub fn vardct::__recon_hook::StepXyb::clone(&self) -> vardct::__recon_hook::StepXyb
+pub fn vardct::__recon_hook::Xyb::clone(&self) -> vardct::__recon_hook::Xyb
+pub fn vardct::__recon_hook::Xyb::default() -> vardct::__recon_hook::Xyb
 pub fn vardct::__recon_hook::all_iters_enabled() -> bool
 pub fn vardct::__recon_hook::capture_enabled() -> bool
 pub fn vardct::__recon_hook::production_qf_capture_enabled() -> bool
@@ -554,6 +590,8 @@ pub fn vardct::__recon_hook::take_last() -> core::option::Option<vardct::__recon
 pub fn vardct::__recon_hook::take_last_production_qf() -> core::option::Option<vardct::__recon_hook::ProductionQf>
 pub fn vardct::__recon_hook::take_last_steps() -> core::option::Option<vardct::__recon_hook::StepXyb>
 pub fn vardct::dct8_branch_counters() -> (u64, u64)
+pub fn vardct::hdr_metrics::HdrLoss::assert_fields_are_eq(&self)
+pub fn vardct::hdr_metrics::HdrMetricError::assert_fields_are_eq(&self)
 pub fn vardct::reset_dct8_branch_counters()
 pub fn vardct::set_force_unfused_dct8_entropy(bool)
 pub fn wrap_in_container(&[u8], core::option::Option<&[u8]>, core::option::Option<&[u8]>) -> alloc::vec::Vec<u8>

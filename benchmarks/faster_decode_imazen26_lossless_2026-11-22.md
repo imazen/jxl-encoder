@@ -783,3 +783,108 @@ takes 96 s at 0.58 GiB peak RSS under `run-heavy` on i270.
 [Per-file bytes and hashes](faster_decode_imazen26_balanced_128_rct_2026-11-22.tsv).
 Raw commands and all streams are under
 `imazen26-lossless/balanced-128-predictors-rct`.
+
+### Tree thresholds and properties at 128 px
+
+The next i270 run varies the lossless split threshold, property count,
+bucket count and non-weighted predictors at effort 7. Every candidate
+uses local MA trees at 128 px, with tier 1 and patch selection available.
+The terminal keeps its 4,096-color palette cap. The four-photo and
+three-graphics panels each use native imazen-26 inputs.
+
+| Panel | Setting | Median growth vs tier 0 | p90 growth |
+|---|---|---:|---:|
+| Photos | Stock tier 1 | 6.99% | 9.39% |
+| Photos | Gradient, 12 properties, 192 buckets, base split threshold 75 | 5.74% | 7.19% |
+| Graphics | Stock tier 1 | 16.84% | 35.47% |
+| Graphics | All non-weighted predictors | 10.41% | 21.41% |
+| Graphics | All non-weighted predictors, base split threshold 50 | 10.46% | 16.08% |
+
+The photo combination passes its rate limits and uses the same Gradient
+predictor as stock. Its extra properties and finer bucket resolution
+allow more candidate thresholds. On the plot the photo combination still
+grows by 31.84%. Allowing other non-weighted predictors produces the
+two graphics rate candidates. One knob alone leaves the photo median
+above 6%. This grid qualifies rate and exactness for the timing replay.
+
+All seven stock streams reproduce their earlier hashes. Across 91
+encodes, all 89 distinct per-input outputs reproduce exact source RGB8
+through Zen at 1/4/8 workers, jxl-rs and djxl v0.12. The build adds
+experiment controls to the encoder at
+[d399d407](https://github.com/imazen/jxl-encoder/commit/d399d4075ec01e0f019f96455c6c3af24bfea6ed)
+and uses the same [Zen decoder](https://github.com/imazen/zenjxl-decoder/commit/05042e1b5b46151a507da3f116eadee805117599)
+as the direct Modular RGB8 qualification. Its binary SHA256 is
+`1277aae5d5a90518617bdda8ba8ccb96ea648e7a0d663e52edcca0464e883cd6`.
+Encoding and readback take 186 s at 0.58 GiB peak RSS.
+[Per-file rates and hashes](faster_decode_imazen26_balanced_128_tree_shape_2026-11-22.tsv).
+The binary, full commands, raw streams and manifest are under
+`imazen26-lossless/balanced-128-tree-shape` on i270.
+
+#### Warm photo timing on the four-original panel
+
+The 12-property, 192-bucket Gradient setting passes the four-photo rate
+and warm allocating timing bars at fixed 128 px and effort 7. File growth
+is 5.74% median and 7.19% p90 versus ordinary tier 0. The stock tier-1
+comparison uses the same group width.
+
+| Setting | Paired speedup at 1 / 4 / 8 workers | Class p95 latency ratio at 1 / 4 / 8 workers |
+|---|---:|---:|
+| Stock tier 1 | 2.751× / 2.473× / 2.406× | 0.398 / 0.449 / 0.476 |
+| Finer Gradient tree | 2.334× / 2.110× / 2.069× | 0.500 / 0.555 / 0.571 |
+
+On the same tier-0 files, current Zen gives 1.139× and 1.108×
+median speedups over historical Zen at one and eight workers. The
+whole-system comparison gives 2.646× and 2.243× for the finer tree.
+The four selected outputs are source-exact in Zen at 1/4/8 workers,
+jxl-rs and djxl v0.12. The four historical tier-0 inputs also pass
+exact Zen RGB8 at each worker count.
+
+The candidate's one-worker result on crystal display 1012 is
+1.985×. The cohort medians clear 2.00× and 1.75× at one and eight
+workers. The largest pooled A/A p95 ratio is 1.001×. The backlit
+photo 1237 has a one-worker A/A p95 of 1.114× in the individual
+samples. The historical decoder rows retain their separate speed
+and tail results. [Per-file timings and hashes](faster_decode_imazen26_balanced_128_photo_warm_2026-11-24.tsv)
+and [cohort results](faster_decode_imazen26_balanced_128_photo_warm_cohort_2026-11-24.tsv).
+
+Only finished image cells enter these medians. Each cell uses
+three interleaved blocks of five samples per arm and worker count.
+The first run completes three images and its unfinished 1619
+block is invalidated before an independent full replay of 1619.
+The two segments take 558 s at 1.18 GiB, including the rebuild,
+and 196 s at 0.15 GiB under `run-heavy`. Exact readback also
+passes for the two additional test photos 1459 and 2009. Their
+selected files grow by 4.26% and 7.43%. Their performance, cold
+allocation, caller-owned reuse and the graphics timing remain open.
+The runs and raw samples are under
+`imazen26-lossless/balanced-128-tree-timing-2026-11-24`.
+
+#### Independent photo endpoints
+
+The same finer Gradient recipe passes on two additional imazen-26
+originals, portrait 2009 and snow scene 1459. Median file growth
+versus effort-7 tier 0 is 5.85% and p90 is 7.43%. The unmodified
+tier 1 at 128 px grows by a median 7.21% on these originals.
+[Portrait](https://codec-corpus.r2.imazen.org/imazen-26-png-v3/2000-unsplash-people/2009_people_by-ellen-qin-l0wmb86ymi8-unsplash_2304x4096.sdr.png)
+and [snow scene](https://codec-corpus.r2.imazen.org/imazen-26-png-v3/1400-lilith-nature/1459_nature_person-on-snowy-slope_colorado_s23u_iso10-f1p7_20240103-131940-0_3000x4000.sdr.png).
+
+| RGB8 endpoint on i270 | Paired speedup at 1 / 4 / 8 workers | Class p95 latency ratio at 1 / 4 / 8 workers |
+|---|---:|---:|
+| Cold allocating | 2.357× / 2.151× / 2.052× | 0.427 / 0.517 / 0.527 |
+| Warm allocating | 2.363× / 2.168× / 2.066× | 0.470 / 0.509 / 0.530 |
+| Warm caller-owned | 2.379× / 2.172× / 2.064× | 0.466 / 0.506 / 0.514 |
+
+Three blocks of five paired samples at each endpoint verify both
+speed bars. The largest pooled A/A p95 is 1.010×. The prototype
+rebuild reproduces the recorded binary SHA256. All six encodes pass
+source-exact RGB8 in Zen at 1/4/8 workers, jxl-rs and djxl v0.12.
+The caller-owned runner additionally checks exact pixels against
+the allocating decode and ordinary tier 0. The cold and caller-owned
+run takes 310 s at 0.26 GiB peak RSS. Warm allocation takes 368 s
+at 0.15 GiB peak RSS.
+
+[Endpoint rates, throughputs and tails](faster_decode_imazen26_balanced_128_independent_endpoints_2026-11-24.tsv).
+Raw samples and pinned commands remain in
+`imazen26-lossless/balanced-128-tree-timing-2026-11-24`.
+The retained probe patch, Cargo.lock and build command are under
+`imazen26-lossless/balanced-128-tree-shape`.

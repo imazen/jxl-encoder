@@ -151,10 +151,11 @@ pub(super) fn rgb_to_icc(
                 alpha: AlphaMode::None,
                 intent: RenderingIntent::RelativeColorimetric,
             },
-        );
+        )
+        .map_err(|e| config_error(&e))?;
         Some(
             zenpixels_convert::Lcms
-                .build_transform(&zenpixels_convert::formats::RGBF32_LINEAR, &dst)
+                .build_transform(&zenpixels_convert::formats::RGBF32_LINEAR, &dst, None)
                 .map_err(|e| config_error(&e))?,
         )
     };

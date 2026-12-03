@@ -53,7 +53,9 @@ struct DumpState {
 /// Initialize the dump (once per process) and write the TSV header.
 #[cfg(all(feature = "std", feature = "__env_var_diagnostics"))]
 fn ensure_initialized(dir: &std::path::Path) {
-    let mut guard = DUMP_STATE.lock().unwrap();
+    let mut guard = DUMP_STATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if guard.is_some() {
         return;
     }
@@ -83,8 +85,10 @@ fn ensure_initialized(dir: &std::path::Path) {
 pub fn dump_map(pass: u8, xsize_tiles: usize, ysize_tiles: usize, ytox: &[i8], ytob: &[i8]) {
     let Some(dir) = dump_dir() else { return };
     ensure_initialized(&dir);
-    let mut guard = DUMP_STATE.lock().unwrap();
-    let Some(state) = guard.as_mut() else {
+    let mut guard = DUMP_STATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(mut state) = guard.take() else {
         return;
     };
     use std::io::Write;
@@ -100,6 +104,7 @@ pub fn dump_map(pass: u8, xsize_tiles: usize, ysize_tiles: usize, ytox: &[i8], y
         }
     }
     let _ = state.file.flush();
+    *guard = Some(state);
 }
 
 #[cfg(not(all(feature = "std", feature = "__env_var_diagnostics")))]

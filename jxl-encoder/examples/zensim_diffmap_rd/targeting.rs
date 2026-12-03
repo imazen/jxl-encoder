@@ -12,10 +12,6 @@ use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
-use zenpixels_convert::{
-    AlphaMode, ColorSpace, ConvertPolicy, PeakSource, PixelFormat, SampleLayout,
-    convert_to_buf_with_peak,
-};
 use zensim::{BakeScorer, RgbSlice};
 use zensim_target::{
     CodecKind, SeedCurve, TargetSpec, codec::CodecBackend, target_search_with_backend_and_bake,
@@ -329,26 +325,35 @@ pub(super) fn read_png(path: &Path, source: bool) -> Result<(Vec<u8>, u32, u32)>
             "native instrument source metadata is outside opaque sRGB8 contract"
         );
     }
-    let rgba: Vec<u8> = convert_to_buf_with_peak(
-        &decoded.pixels.as_view(),
-        PixelFormat::new(
-            SampleLayout::RGBA8,
-            ColorSpace::SRGB.with_alpha(AlphaMode::Straight),
-        ),
-        &ConvertPolicy::default(),
-        PeakSource::Measured,
-    )?
-    .into_vec()?;
-    ensure!(
-        rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255),
-        "native instrument requires opaque sources"
-    );
-    let rgb: Vec<u8> = rgba
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .flat_map(|p| p[..3].iter().copied())
-        .collect();
+    let raw = decoded.pixels.copy_to_contiguous_bytes();
+    let pixels_count = info.width as usize * info.height as usize;
+    let rgb: Vec<u8> = if raw.len() == pixels_count * 3 {
+        raw
+    } else if raw.len() == pixels_count * 4 {
+        ensure!(
+            raw.as_chunks::<4>().0.iter().all(|p| p[3] == 255),
+            "native instrument requires opaque sources"
+        );
+        raw.as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|p| p[..3].iter().copied())
+            .collect()
+    } else if raw.len() == pixels_count {
+        raw.iter().flat_map(|&g| [g, g, g]).collect()
+    } else if raw.len() == pixels_count * 2 {
+        ensure!(
+            raw.as_chunks::<2>().0.iter().all(|p| p[1] == 255),
+            "native instrument requires opaque sources"
+        );
+        raw.as_chunks::<2>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[0], p[0]])
+            .collect()
+    } else {
+        anyhow::bail!("unexpected decoded PNG byte count {}", raw.len());
+    };
     ensure!(
         rgb.len() == info.width as usize * info.height as usize * 3,
         "PNG packing"

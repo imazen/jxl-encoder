@@ -1531,14 +1531,21 @@ impl VarDctEncoder {
                             rec.extend_from_slice(&v.to_le_bytes());
                         }
                     }
-                    static QAC_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-                    let _g = QAC_LOCK.lock().unwrap();
+                    static QAC_VALID: std::sync::Mutex<bool> = std::sync::Mutex::new(true);
+                    let mut valid = QAC_VALID
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    assert!(*valid, "QAC dump was interrupted during an earlier append");
                     let mut f = std::fs::OpenOptions::new()
                         .create(true)
                         .append(true)
                         .open(path)
                         .unwrap();
+                    // An interrupted write can leave an incomplete binary
+                    // record. Further appends would make it undecodable.
+                    *valid = false;
                     f.write_all(&rec).unwrap();
+                    *valid = true;
                 }
             }
         }

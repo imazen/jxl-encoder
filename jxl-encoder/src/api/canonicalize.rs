@@ -3,8 +3,8 @@
 use super::*;
 use alloc::sync::Arc;
 use zenpixels_convert::{
-    ChannelOrder, ColorOrigin, PixelBuf, PixelFormat, PixelView, SampleLayout, SampleType,
-    icc::IccIdentification, icc_profiles::SynthesizedIcc, scan_facts,
+    ChannelOrder, ColorOrigin, PixelBuf, PixelFormat, PixelScanExt, PixelView, SampleLayout,
+    SampleType, icc::IccIdentification, icc_profiles::SynthesizedIcc,
 };
 
 type Prepared = (PixelBuf, PixelLayout, crate::budget::BudgetGuard);
@@ -93,7 +93,7 @@ pub(super) fn prepare(
             aligned.as_view()
         }
     };
-    let facts = scan_facts(&view);
+    let facts = view.measure_claims();
     let gray_icc = output_icc(icc);
     let collapse = source.order().is_rgb_family()
         && facts.all_grayscale

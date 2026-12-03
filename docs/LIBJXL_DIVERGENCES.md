@@ -33,6 +33,93 @@ MUST update this table. Adding a divergence: new row. Changing one: update exist
 - KNOWN-BUG — divergence creates measurable RD/quality loss, awaiting fix
 - RESOLVED — was divergent, now at libjxl parity (commit SHA recorded)
 
+
+### v0.13.0 transition baseline
+
+The transition targets [libjxl v0.13.0](https://github.com/libjxl/libjxl/releases/tag/v0.13.0),
+commit `5a7da83447212fe4900fc29ce97430b881caa67e`. The live reference
+gates use this release. The transition sweep takes
+explicit paths and records the full version banners. The checksum-verified
+v0.12.0 Linux release archive used by the earlier CI recipe reports
+`4128790`. The v0.12.0 source tag points at `a7a9c78`. Keep archive and
+source-build evidence labeled with the actual binary identity.
+
+On i270, the two published Linux archives were compared on imazen-26
+detail, architecture/sky and low-light photo crops, plus text and line art.
+The grid used efforts 5, 7 and 9 and requested distances 0, 0.5, 1, 2, 4
+and 8.
+
+- All 45 lossy photo pairs are byte-identical. Eight of nine lossless photo
+  pairs are byte-identical. The detail crop at effort 9 grows by 138 bytes.
+- Eighteen of 30 lossy graphics pairs shrink by 22 or 23 bytes. The parser
+  sees the default block-context-map flag flip in 12 of those pairs. The
+  remaining six start with a reference-only frame beyond the parser's current
+  first-frame prefix coverage.
+- Both djxl v0.13.0 and jxl-rs fully render every stream. Within each
+  decoder, all 90 upstream pairs give identical RGB8 samples. The additional
+  current strict Rust controls comprise 15 pairs against each C++ binary.
+  Across both decoder endpoints all 100 lossless readbacks in the complete
+  grid reproduce the source. The selected Rust controls exercise compatibility,
+  with five exact lossless and ten lossy rendering comparisons per upstream
+  reference.
+
+The shared VarDCT and JPEG writer emits the one-bit default code for the
+full 39-entry map when all DC and quantizer threshold lists are empty.
+The [upstream change](https://github.com/libjxl/libjxl/pull/5001) saves the
+explicit map header. On i270, the Rust before/after grid covers the same
+five images at efforts 5 and 7 and distances 0, 1 and 4 for both strategies.
+All 60 pairs render identical RGB8 within djxl and within jxl-rs. Four
+strict graphics streams shrink by 22–23 bytes, and every sampled Zenjxl
+stream is byte-identical. The strict-mode fingerprints track the new
+streams. The Zenjxl fingerprint gate retains its existing values.
+
+The release's [LZ77 bucket matcher](https://github.com/libjxl/libjxl/pull/4928)
+already contributes a candidate to the lossless keep-best selector. The
+[archived differential](../benchmarks/lz77_upstream_2026-09-27.md) shows why
+selection matters for repeat-heavy sources. The fixed-tree predictor fix
+addresses the upstream tool's caller-provided placeholder image. Rust's
+weighted-mode searches use real image channels for learned trees. The
+Rust delta-palette writer currently emits a single palette transform,
+while the release can combine delta palette and squeeze when explicitly
+requested.
+
+The [forced-prefix clustering change](https://github.com/libjxl/libjxl/pull/5002)
+now applies to enhanced ICC histogram seeding and assignment when an LZ77
+parse is selected. The distance is at least one bit per count from any
+singleton that gains another symbol. The small-alphabet ICC path already uses
+actual Huffman lengths, and automatic VarDCT prefix selection retains its
+existing costs. The Rust Huffman pair refinement and the ICC
+ratio guard use their established policies. A synthetic histogram pair
+exercises the new floor. On i270 all 66 tested RGB profiles produce the
+same stream as before, and djxl v0.13.0 recovers every profile byte.
+
+The JPEG CfL and Huffman-table matrices compare the unsmoothed render policy
+against cjxl v0.13.0 with `--jpeg_reconstruction_lfs=0`. The new upstream
+4:4:4 default enables LF smoothing. On the progressive 520×392 roof photo
+at effort 7, the explicit off mode reproduces the v0.12 stream exactly.
+Within each decoder, the Rust, v0.12 and v0.13-off streams give identical
+float output. The v0.13-default float output differs. All four streams
+reconstruct the original JPEG bytes.
+[Upstream JPEG LF smoothing change](https://github.com/libjxl/libjxl/pull/4932).
+
+To reproduce the envelope grid, set `CJXL` to the v0.12.0 tool,
+`CJXL_VERSION=v0.12.0`, `COMPARE_CJXL` to the v0.13.0 tool, `EFFORTS="5 7 9"`,
+`DISTS="0 0.5 1.0 2.0 4.0 8.0"`, and `KEEP_STREAMS=1`, then use
+`just libjxl-envelope-sweep OUT FIXTURES`. For the Rust lane, set `OURS`
+to the built CLI and leave `COMPARE_CJXL` unset. Set `CJXL_VERSION=v0.13.0`
+when choosing the new release as that lane's reference. Verify the retained
+files with `scripts/check_libjxl_envelope_readbacks.py` using explicit
+decoder paths. Parser diagnostics are recorded with each affected cell and
+section sizes are emitted only when the accounted bytes are consistent.
+
+Full evidence and SHA-256 identities are under
+`/mnt/v/output/jxl-encoder/libjxl-v013-transition-2026-11-25/`. The
+resource wrapper reported 0.29 GiB peak RSS for the release comparison,
+1.56 GiB for the Rust build and comparison, and 0.05 GiB for dual readback.
+The run covers 8-bit RGB fixtures on one host and reports size and pixel
+identity. The native photo replay measures the retained speed profiles separately.
+[Matched-quality and exact lossless measurements](../benchmarks/libjxl_v013_photo_replay_2026-11-25.md).
+
 ---
 
 ## 0. Parity-gating policy (2026-09-17)

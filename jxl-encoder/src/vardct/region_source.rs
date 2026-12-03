@@ -496,14 +496,20 @@ impl StreamingXybSource {
     /// [`Self::into_planes`].
     #[allow(dead_code)]
     pub(crate) fn released_count(&self) -> u32 {
-        self.bookkeeping.lock().unwrap().released_count
+        self.bookkeeping
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .released_count
     }
 
     /// `true` when every DC region has been released. The walker
     /// uses this to gate the [`Self::into_planes`] call.
     #[allow(dead_code)]
     pub(crate) fn all_released(&self) -> bool {
-        let bk = self.bookkeeping.lock().unwrap();
+        let bk = self
+            .bookkeeping
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let total = self.num_dc_groups_x.saturating_mul(self.num_dc_groups_y);
         bk.released_count >= total
     }
@@ -560,7 +566,11 @@ impl XybRegionSource for StreamingXybSource {
             return;
         }
         let idx = (dc_y as usize) * (self.num_dc_groups_x as usize) + (dc_x as usize);
-        let mut bk = self.bookkeeping.lock().unwrap();
+        let mut bk = self
+            .bookkeeping
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Bounds are checked before both updates, and the count saturates.
         if idx < bk.released.len() && !bk.released[idx] {
             bk.released[idx] = true;
             bk.released_count = bk.released_count.saturating_add(1);
@@ -690,6 +700,28 @@ mod tests {
         // Final region.
         src.release_dc_region(1, 0);
         assert!(src.all_released());
+    }
+
+    #[test]
+    fn streaming_bookkeeping_survives_unwind() {
+        use std::panic::catch_unwind;
+
+        let (x, y, b) = make_planes(4);
+        let source = StreamingXybSource::new(2, 2, 2, 2, 2, 1, x, y, b);
+        source.release_dc_region(0, 0);
+        let unwind = catch_unwind(|| {
+            let _bookkeeping = source.bookkeeping.lock().unwrap();
+            panic!("unwind with coherent release bookkeeping");
+        });
+        assert!(unwind.is_err());
+
+        assert_eq!(source.released_count(), 1);
+        assert!(!source.all_released());
+        source.release_dc_region(0, 0);
+        assert_eq!(source.released_count(), 1);
+        source.release_dc_region(1, 0);
+        assert_eq!(source.released_count(), 2);
+        assert!(source.all_released());
     }
 
     #[test]
