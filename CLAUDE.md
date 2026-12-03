@@ -832,6 +832,31 @@ checklist) were archived to [docs/CODE-HISTORY.md](docs/CODE-HISTORY.md)
 
 ## Resolved Bugs
 
+### 2026-12-02: Unwinding during worker scratch and diagnostic updates
+
+Region release checks its index before updating the bitmap and uses a
+saturating count, so either both updates complete or the previous state
+survives. Worker scratch is checked out before allocation and computation
+and returns to its pool after the worker completes.
+
+The AQBA merge takes ownership of the aggregate and publishes it only when
+all counters have been updated. Buffered TSV dumps likewise detach their
+writer during a record or batch and recreate both file and header after an
+unwind. A failed binary QAC append explicitly invalidates later appends
+because a partial record makes the rest of the stream unreadable. The
+serializing mutex protects that validity flag.
+
+The diagnostic feature also needs its conversion-and-setup timer in
+`encode_lossy`. The live base referenced the conversion timer scoped to
+`prepare_lossy_pixels`, so the diagnostic feature did not compile.
+
+Local validation passed the 1,764 enabled library tests and a full retry of
+the 533 enabled integration tests. The 75 selected parallel hash-lock,
+decoder-oracle and sectioned-tree cases and five strict byte-lock tests
+passed their existing assertions. The diagnostic configuration passed all
+12 focused library tests, including both unwind regressions.
+
+
 ### RESOLVED 2026-11-25: live native tests retained v0.12 oracle banners
 
 CI run 45544042836 stopped at stale v0.12 banner assertions in three

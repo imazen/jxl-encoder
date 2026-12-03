@@ -10,7 +10,7 @@
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 
 /// One scored iteration of the perceptual quantization loop.
 #[derive(Clone, Debug)]
@@ -89,33 +89,27 @@ impl LoopTrace {
     pub fn frames(&self) -> Vec<LoopFrame> {
         self.frames
             .lock()
-            .map(|f| f.clone())
-            .unwrap_or_else(|e| e.into_inner().clone())
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Removes and returns the recorded frames.
     pub fn take(&self) -> Vec<LoopFrame> {
-        match self.frames.lock() {
-            Ok(mut f) => core::mem::take(&mut *f),
-            Err(e) => core::mem::take(&mut *e.into_inner()),
-        }
+        core::mem::take(&mut *self.frames.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     #[cfg(feature = "butteraugli-loop")]
     pub(crate) fn push(&self, frame: LoopFrame) {
-        match self.frames.lock() {
-            Ok(mut f) => f.push(frame),
-            Err(e) => e.into_inner().push(frame),
-        }
+        self.frames
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(frame);
     }
 
     /// Sets the last frame's [`LoopFrame::next_quant_field`].
     #[cfg(feature = "butteraugli-loop")]
     pub(crate) fn set_next_quant_field(&self, qf: &[f32]) {
-        let mut guard = match self.frames.lock() {
-            Ok(f) => f,
-            Err(e) => e.into_inner(),
-        };
+        let mut guard = self.frames.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(last) = guard.last_mut() {
             last.next_quant_field = Some(qf.to_vec());
         }

@@ -26,7 +26,7 @@
 mod inner {
     use crate::clock::Instant;
     use std::collections::BTreeMap;
-    use std::sync::{Mutex, OnceLock};
+    use std::sync::{Mutex, OnceLock, PoisonError};
 
     fn acc() -> &'static Mutex<BTreeMap<&'static str, u128>> {
         static ACC: OnceLock<Mutex<BTreeMap<&'static str, u128>>> = OnceLock::new();
@@ -35,27 +35,21 @@ mod inner {
 
     /// Add a duration in nanoseconds to the accumulator for the given phase.
     pub fn record(phase: &'static str, ns: u128) {
-        if let Ok(mut m) = acc().lock() {
-            *m.entry(phase).or_insert(0) += ns;
-        }
+        let mut m = acc().lock().unwrap_or_else(PoisonError::into_inner);
+        *m.entry(phase).or_insert(0) += ns;
     }
 
     /// Drain the accumulator and return phase -> total nanoseconds.
     pub fn take_snapshot() -> Vec<(&'static str, u128)> {
-        if let Ok(mut m) = acc().lock() {
-            let out: Vec<_> = m.iter().map(|(k, v)| (*k, *v)).collect();
-            m.clear();
-            out
-        } else {
-            Vec::new()
-        }
+        let mut m = acc().lock().unwrap_or_else(PoisonError::into_inner);
+        let out = m.iter().map(|(k, v)| (*k, *v)).collect();
+        m.clear();
+        out
     }
 
     /// Reset the accumulator without returning the snapshot.
     pub fn reset() {
-        if let Ok(mut m) = acc().lock() {
-            m.clear();
-        }
+        acc().lock().unwrap_or_else(PoisonError::into_inner).clear();
     }
 
     /// RAII guard that records elapsed time on drop.

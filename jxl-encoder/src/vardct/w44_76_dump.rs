@@ -57,7 +57,9 @@ struct DumpState {
 /// encodes multiple images in the same process and wants per-image dumps).
 #[cfg(all(feature = "std", feature = "__env_var_diagnostics"))]
 fn ensure_initialized(dir: &std::path::Path) {
-    let mut guard = DUMP_STATE.lock().unwrap();
+    let mut guard = DUMP_STATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(state) = guard.as_ref()
         && state.dir == dir
     {
@@ -100,9 +102,13 @@ fn ensure_initialized(dir: &std::path::Path) {
 pub fn dump_block(bx: usize, by: usize, raw_strategy: u8, channel: usize, nzeros: u16, qac: u8) {
     let Some(dir) = dump_dir() else { return };
     ensure_initialized(&dir);
-    let mut guard = DUMP_STATE.lock().unwrap();
-    let Some(state) = guard.as_mut() else { return };
+    let mut guard = DUMP_STATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let strategy_wire = STRATEGY_CODE_LUT[raw_strategy as usize];
+    let Some(mut state) = guard.take() else {
+        return;
+    };
     use std::io::Write;
     let _ = writeln!(
         state.file,
@@ -113,6 +119,7 @@ pub fn dump_block(bx: usize, by: usize, raw_strategy: u8, channel: usize, nzeros
     // Flush after every row so a partial run still gives a complete file.
     // (Diagnostic build only; perf does not matter.)
     let _ = state.file.flush();
+    *guard = Some(state);
 }
 
 /// No-op when std is not available (dump requires std).
@@ -191,7 +198,9 @@ fn coeffs_target_channel() -> u8 {
 
 #[cfg(all(feature = "std", feature = "__env_var_diagnostics"))]
 fn ensure_coeffs_initialized(dir: &std::path::Path) {
-    let mut guard = COEFFS_STATE.lock().unwrap();
+    let mut guard = COEFFS_STATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(state) = guard.as_ref()
         && state.dir == dir
     {
@@ -244,8 +253,10 @@ pub fn dump_coeffs(bx: usize, by: usize, raw_strategy: u8, channel: usize, full_
         return;
     };
     ensure_coeffs_initialized(&dir);
-    let mut guard = COEFFS_STATE.lock().unwrap();
-    let Some(state) = guard.as_mut() else { return };
+    let mut guard = COEFFS_STATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(state) = guard.as_ref() else { return };
     let strategy_wire = STRATEGY_CODE_LUT[raw_strategy as usize];
     let wildcard = state.target_strategy_wire == 255 || state.target_channel == 255;
     if state.target_strategy_wire != 255 && strategy_wire != state.target_strategy_wire {
@@ -254,6 +265,9 @@ pub fn dump_coeffs(bx: usize, by: usize, raw_strategy: u8, channel: usize, full_
     if state.target_channel != 255 && channel as u8 != state.target_channel {
         return;
     }
+    // A partially written block is discarded on unwind. Initialization
+    // reopens an empty dump before a later call can append.
+    let mut state = guard.take().unwrap();
     use std::io::Write;
     // Emit a sentinel row per block first so we can count blocks even when
     // all coefficients are zero (which DOES happen at high distances on
@@ -286,6 +300,7 @@ pub fn dump_coeffs(bx: usize, by: usize, raw_strategy: u8, channel: usize, full_
         }
     }
     let _ = state.file.flush();
+    *guard = Some(state);
 }
 
 #[cfg(not(all(feature = "std", feature = "__env_var_diagnostics")))]

@@ -3526,7 +3526,7 @@ fn mean_qf_float(quant_field_float: &[f32]) -> f64 {
 pub mod recon_hook {
     use alloc::vec::Vec;
     use core::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Mutex;
+    use std::sync::{Mutex, PoisonError};
 
     /// Captured internal reconstruction: the exact planar linear RGB image the
     /// buttloop compared against the original on its final iteration.
@@ -3590,7 +3590,7 @@ pub mod recon_hook {
     /// Store the recon from the buttloop's final iteration. Overwrites any
     /// prior recon — pair with `take_last` to drain between encodes.
     pub fn store(recon: InternalRecon) {
-        let mut guard = LAST_RECON.lock().expect("recon_hook mutex poisoned");
+        let mut guard = LAST_RECON.lock().unwrap_or_else(PoisonError::into_inner);
         *guard = Some(recon);
     }
 
@@ -3598,7 +3598,7 @@ pub mod recon_hook {
     /// Returns `None` if no encode has captured a recon since the last take
     /// (or since process start).
     pub fn take_last() -> Option<InternalRecon> {
-        let mut guard = LAST_RECON.lock().expect("recon_hook mutex poisoned");
+        let mut guard = LAST_RECON.lock().unwrap_or_else(PoisonError::into_inner);
         guard.take()
     }
 
@@ -3649,17 +3649,13 @@ pub mod recon_hook {
 
     /// Store the production-path quant_field. Overwrites any prior capture.
     pub fn store_production_qf(qf: ProductionQf) {
-        let mut guard = LAST_PROD_QF
-            .lock()
-            .expect("production_qf hook mutex poisoned");
+        let mut guard = LAST_PROD_QF.lock().unwrap_or_else(PoisonError::into_inner);
         *guard = Some(qf);
     }
 
     /// Take (consume) the last captured production quant_field.
     pub fn take_last_production_qf() -> Option<ProductionQf> {
-        let mut guard = LAST_PROD_QF
-            .lock()
-            .expect("production_qf hook mutex poisoned");
+        let mut guard = LAST_PROD_QF.lock().unwrap_or_else(PoisonError::into_inner);
         guard.take()
     }
 
@@ -3750,13 +3746,13 @@ pub mod recon_hook {
 
     /// Store the per-step XYB snapshot. Overwrites any prior capture.
     pub fn store_steps(steps: StepXyb) {
-        let mut guard = LAST_STEPS.lock().expect("steps hook mutex poisoned");
+        let mut guard = LAST_STEPS.lock().unwrap_or_else(PoisonError::into_inner);
         *guard = Some(steps);
     }
 
     /// Take (consume) the last per-step XYB snapshot.
     pub fn take_last_steps() -> Option<StepXyb> {
-        let mut guard = LAST_STEPS.lock().expect("steps hook mutex poisoned");
+        let mut guard = LAST_STEPS.lock().unwrap_or_else(PoisonError::into_inner);
         guard.take()
     }
 }

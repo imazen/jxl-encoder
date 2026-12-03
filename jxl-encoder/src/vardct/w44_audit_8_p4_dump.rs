@@ -55,7 +55,9 @@ struct DumpState {
 
 #[cfg(all(feature = "std", feature = "__env_var_diagnostics"))]
 fn ensure_initialized(dir: &std::path::Path) {
-    let mut guard = DUMP_STATE.lock().unwrap();
+    let mut guard = DUMP_STATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if guard.is_some() {
         return;
     }
@@ -88,8 +90,12 @@ fn ensure_initialized(dir: &std::path::Path) {
 pub fn dump_dc(bx: usize, by: usize, channel: usize, raw_strategy: u8, dc_raw: f32, dc_quant: i32) {
     let Some(dir) = dump_dir() else { return };
     ensure_initialized(&dir);
-    let mut guard = DUMP_STATE.lock().unwrap();
-    let Some(state) = guard.as_mut() else { return };
+    let mut guard = DUMP_STATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(mut state) = guard.take() else {
+        return;
+    };
     use std::io::Write;
     let _ = writeln!(
         state.file,
@@ -98,6 +104,7 @@ pub fn dump_dc(bx: usize, by: usize, channel: usize, raw_strategy: u8, dc_raw: f
     );
     state.rows += 1;
     let _ = state.file.flush();
+    *guard = Some(state);
 }
 
 #[cfg(not(all(feature = "std", feature = "__env_var_diagnostics")))]

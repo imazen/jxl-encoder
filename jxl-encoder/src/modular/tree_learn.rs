@@ -1990,7 +1990,9 @@ fn walk_debug_map() -> &'static std::sync::Mutex<std::collections::BTreeMap<(u32
 }
 #[cfg(feature = "std")]
 pub(crate) fn walk_debug_accum(group_id: u32, channel_idx: u32, prop8: i32) {
-    let mut m = walk_debug_map().lock().unwrap();
+    let mut m = walk_debug_map()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let e = m.entry((group_id, channel_idx)).or_insert((0, 0));
     e.0 += 1;
     e.1 = (e.1 ^ (prop8 as u32 as u64)).wrapping_mul(0x100000001b3);
@@ -2000,11 +2002,13 @@ pub(crate) fn walk_debug_dump(tag: &str) {
     if !walk_debug_enabled() {
         return;
     }
-    let mut m = walk_debug_map().lock().unwrap();
-    for ((g, c), (n, h)) in m.iter() {
+    let mut m = walk_debug_map()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Drain before printing so an interrupted dump cannot replay its prefix.
+    for ((g, c), (n, h)) in std::mem::take(&mut *m) {
         eprintln!("[walk-{tag}] g={g} ch={c} n={n} h={h:x}");
     }
-    m.clear();
 }
 
 /// `JXL_SKIP_DEDUP=0|1` — force the post-gather dedup on (0) or off (1)
@@ -7205,9 +7209,7 @@ mod mabsplit_dump {
         best_bits: f64,
         per_prop: &[(u8, f64)],
     ) {
-        if let Some(m) = sink()
-            && let Ok(mut f) = m.lock()
-        {
+        if let Some(m) = sink() {
             let mut line = format!("{weighted_total}\t{base_bits:.2}\t{chosen}\t{best_bits:.2}\t");
             for (i, (p, v)) in per_prop.iter().enumerate() {
                 if i > 0 {
@@ -7216,6 +7218,7 @@ mod mabsplit_dump {
                 line.push_str(&format!("{p}:{v:.2}"));
             }
             line.push('\n');
+            let mut f = m.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let _ = f.write_all(line.as_bytes());
         }
     }
@@ -7947,14 +7950,18 @@ fn find_best_split_borrowed(
                 let outcomes: alloc::vec::Vec<PropOutcome> =
                     crate::parallel::parallel_map(wave.len(), |i| {
                         let (prop_pos, prop_idx) = wave[i];
-                        let mut wsl = {
-                            let mut pool = ws_pool.lock().unwrap();
-                            pool.pop().unwrap_or_else(|| {
-                                SplitWorkspace::new(count, histogram_size, max_buckets_for_ws)
-                            })
-                        };
+                        let idle = ws_pool
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .pop();
+                        let mut wsl = idle.unwrap_or_else(|| {
+                            SplitWorkspace::new(count, histogram_size, max_buckets_for_ws)
+                        });
                         let o = eval_split_prop_borrowed(&shared, prop_pos, prop_idx, &mut wsl);
-                        ws_pool.lock().unwrap().push(wsl);
+                        ws_pool
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .push(wsl);
                         o
                     });
                 for o in outcomes {
@@ -9952,11 +9959,12 @@ fn build_node_tensor_borrowed_parallel(
         let entry = &layout.prop_entries[prop_pos];
         let prop_idx = entry.prop_idx;
         let nb = entry.num_buckets;
-        let mut ws = {
-            let mut pool = ws_pool.lock().unwrap();
-            pool.pop()
-                .unwrap_or_else(|| SplitWorkspace::new(count, histogram_size, max_buckets))
-        };
+        let idle = ws_pool
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pop();
+        let mut ws =
+            idle.unwrap_or_else(|| SplitWorkspace::new(count, histogram_size, max_buckets));
         let sorted_by_bucket = ws.sorted_by_bucket.as_mut_slice();
         let bucket_starts = ws.bucket_starts.as_mut_slice();
         let bucket_write_pos = ws.bucket_write_pos.as_mut_slice();
@@ -10013,7 +10021,10 @@ fn build_node_tensor_borrowed_parallel(
                 po.ebs[pred * nb + b] = eb_sum;
             }
         }
-        ws_pool.lock().unwrap().push(ws);
+        ws_pool
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(ws);
     };
     for wave in parts.chunks_mut(FBS_PROP_WAVE) {
         use rayon::prelude::*;
