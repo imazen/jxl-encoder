@@ -75,7 +75,9 @@ fn flush_tl_perblock() {
         if tl_vec.is_empty() {
             return;
         }
-        let mut g = GLOBAL_PERBLOCK.lock().unwrap();
+        let mut g = GLOBAL_PERBLOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         g.append(&mut tl_vec);
     });
 }
@@ -159,26 +161,82 @@ pub fn flush_tl_to_global() {
         if tl_map.is_empty() {
             return;
         }
-        let mut g = GLOBAL_COUNTS.lock().unwrap();
-        let g_map = g.get_or_insert_with(BTreeMap::new);
-        // BTreeMap::drain not stabilized — take + clear.
-        let taken = std::mem::take(&mut *tl_map);
-        for ((strat, chan), counts) in taken.into_iter() {
-            let entry = g_map.entry((strat, chan)).or_default();
-            entry.total += counts.total;
-            entry.a += counts.a;
-            entry.b += counts.b;
-            entry.c += counts.c;
-            entry.d += counts.d;
-            entry.e += counts.e;
-            entry.f += counts.f;
-            entry.quant_unchanged += counts.quant_unchanged;
-            entry.quant_increased += counts.quant_increased;
-            entry.quant_decreased += counts.quant_decreased;
-            entry.orig_quant_sum += counts.orig_quant_sum;
-            entry.new_quant_sum += counts.new_quant_sum;
-        }
+        let mut g = GLOBAL_COUNTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        merge_counts(&mut g, std::mem::take(&mut *tl_map));
     });
+}
+
+fn merge_counts(
+    global: &mut Option<BTreeMap<(u8, u8), FiringCounts>>,
+    counts: BTreeMap<(u8, u8), FiringCounts>,
+) {
+    // Publish only a completed merge. Each entry has multiple counters.
+    let mut merged = global.take().unwrap_or_default();
+    for ((strat, chan), counts) in counts {
+        let entry = merged.entry((strat, chan)).or_default();
+        entry.total += counts.total;
+        entry.a += counts.a;
+        entry.b += counts.b;
+        entry.c += counts.c;
+        entry.d += counts.d;
+        entry.e += counts.e;
+        entry.f += counts.f;
+        entry.quant_unchanged += counts.quant_unchanged;
+        entry.quant_increased += counts.quant_increased;
+        entry.quant_decreased += counts.quant_decreased;
+        entry.orig_quant_sum += counts.orig_quant_sum;
+        entry.new_quant_sum += counts.new_quant_sum;
+    }
+    *global = Some(merged);
+}
+
+#[cfg(all(test, debug_assertions))]
+#[test]
+fn interrupted_merge_discards_partial_counts() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    let key = (0, 0);
+    let mut global = Some(BTreeMap::from([(
+        key,
+        FiringCounts {
+            total: u64::MAX - 1,
+            a: u64::MAX - 1,
+            b: u64::MAX - 1,
+            ..FiringCounts::default()
+        },
+    )]));
+    let unwound = catch_unwind(AssertUnwindSafe(|| {
+        merge_counts(
+            &mut global,
+            BTreeMap::from([(
+                key,
+                FiringCounts {
+                    total: 1,
+                    a: 2,
+                    ..FiringCounts::default()
+                },
+            )]),
+        );
+    }));
+    assert!(unwound.is_err());
+    assert!(global.is_none());
+    merge_counts(
+        &mut global,
+        BTreeMap::from([(
+            key,
+            FiringCounts {
+                total: 1,
+                a: 1,
+                ..FiringCounts::default()
+            },
+        )]),
+    );
+    let counts = global.unwrap();
+    assert_eq!(counts[&key].total, 1);
+    assert_eq!(counts[&key].a, 1);
+    assert_eq!(counts[&key].b, 0);
 }
 
 /// Strategy-code → short label for the TSV. Matches `RAW_STRATEGY_*` from
@@ -229,7 +287,9 @@ pub fn emit_perblock(tag: &str) {
         Err(_) => return,
     };
     let records = {
-        let mut g = GLOBAL_PERBLOCK.lock().unwrap();
+        let mut g = GLOBAL_PERBLOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         std::mem::take(&mut *g)
     };
     if records.is_empty() {
@@ -285,7 +345,9 @@ pub fn emit_and_reset(tag: &str) {
     flush_tl_to_global();
     emit_perblock(tag);
     let g = {
-        let mut g = GLOBAL_COUNTS.lock().unwrap();
+        let mut g = GLOBAL_COUNTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         g.take().unwrap_or_default()
     };
     let path = std::env::var("JXL_AQBA_DIAG_TSV").ok();

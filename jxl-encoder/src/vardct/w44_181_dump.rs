@@ -60,7 +60,9 @@ struct DumpState {
 /// Initialize the dump (once per process) and write the TSV header.
 #[cfg(all(feature = "std", feature = "__env_var_diagnostics"))]
 fn ensure_initialized(dir: &std::path::Path) {
-    let mut guard = DUMP_STATE.lock().unwrap();
+    let mut guard = DUMP_STATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if guard.is_some() {
         return;
     }
@@ -102,8 +104,12 @@ pub fn dump_dc(
 ) {
     let Some(dir) = dump_dir() else { return };
     ensure_initialized(&dir);
-    let mut guard = DUMP_STATE.lock().unwrap();
-    let Some(state) = guard.as_mut() else { return };
+    let mut guard = DUMP_STATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(mut state) = guard.take() else {
+        return;
+    };
     use std::io::Write;
     // Print floats with enough precision to reproduce the exact f32
     // (9 digits suffice for round-trip; we use {:e} format).
@@ -114,6 +120,7 @@ pub fn dump_dc(
     );
     state.rows += 1;
     let _ = state.file.flush();
+    *guard = Some(state);
 }
 
 #[cfg(not(all(feature = "std", feature = "__env_var_diagnostics")))]
