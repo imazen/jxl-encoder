@@ -128,8 +128,9 @@ fn fast_pow2f(x: f32) -> f32 {
 fn ratio_of_deriv_normal(v: f32) -> f32 {
     let v = v.max(0.0);
     let v2 = v * v;
-    let num = K_NUM_MUL * v2 + EPSILON;
-    let den = K_DEN_MUL * v * v2 + K_V_OFFSET;
+    let v3 = v2 * v;
+    let num = crate::scalarmath::mul_add_f32(K_NUM_MUL, v2, EPSILON);
+    let den = crate::scalarmath::mul_add_f32(K_DEN_MUL, v3, K_V_OFFSET);
     den / num
 }
 
@@ -138,17 +139,20 @@ fn ratio_of_deriv_normal(v: f32) -> f32 {
 fn ratio_of_deriv_inverted(v: f32) -> f32 {
     let v = v.max(0.0);
     let v2 = v * v;
-    let num = K_NUM_MUL * v2 + EPSILON;
-    let den = K_DEN_MUL * v * v2 + K_V_OFFSET;
+    let v3 = v2 * v;
+    let num = crate::scalarmath::mul_add_f32(K_NUM_MUL, v2, EPSILON);
+    let den = crate::scalarmath::mul_add_f32(K_DEN_MUL, v3, K_V_OFFSET);
     num / den
 }
 
 #[inline(always)]
 fn masking_sqrt(v: f32) -> f32 {
     let mul_v = MASKING_K_MUL * 1e8;
-    0.25 * crate::scalarmath::sqrt_f32(
-        v * crate::scalarmath::sqrt_f32(mul_v) + MASKING_K_LOG_OFFSET,
-    )
+    0.25 * crate::scalarmath::sqrt_f32(crate::scalarmath::mul_add_f32(
+        v,
+        crate::scalarmath::sqrt_f32(mul_v),
+        MASKING_K_LOG_OFFSET,
+    ))
 }
 
 // ============================================================================
@@ -1728,6 +1732,25 @@ mod expanded_coverage {
                     &format!("per_block_mod({blocks_w}x{blocks_h})"),
                 );
             });
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn compute_pre_erosion_scalar_bit_exact_with_dispatch() {
+        let (w, h) = (64usize, 64usize);
+        let y: Vec<f32> = (0..w * h)
+            .map(|i| 0.02 + ((i * 53 + 11) % 257) as f32 / 320.0)
+            .collect();
+        let (s_out, sw, sh) = compute_pre_erosion_scalar(&y, w, h, 0, 0, w, h);
+        let (d_out, dw, dh) = compute_pre_erosion(&y, w, h, 0, 0, w, h);
+        assert_eq!((sw, sh), (dw, dh));
+        for i in 0..s_out.len() {
+            assert_eq!(
+                s_out[i].to_bits(),
+                d_out[i].to_bits(),
+                "pre_erosion idx {i}"
+            );
         }
     }
 }

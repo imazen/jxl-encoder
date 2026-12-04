@@ -135,7 +135,7 @@ fn dct1d_4_scalar(mem: &mut [f32]) {
     dct1d_2_scalar(&mut tmp[2..4]);
 
     // B transform on second half
-    tmp[2] = SQRT2 * tmp[2] + tmp[3];
+    tmp[2] = crate::scalarmath::mul_add_f32(SQRT2, tmp[2], tmp[3]);
 
     // InverseEvenOdd interleave
     mem[0] = tmp[0];
@@ -168,7 +168,7 @@ fn dct1d_8_scalar(mem: &mut [f32]) {
     dct1d_4_scalar(&mut tmp[4..8]);
 
     // B transform on second half
-    tmp[4] = SQRT2 * tmp[4] + tmp[5];
+    tmp[4] = crate::scalarmath::mul_add_f32(SQRT2, tmp[4], tmp[5]);
     tmp[5] += tmp[6];
     tmp[6] += tmp[7];
 
@@ -204,7 +204,7 @@ fn dct1d_16_scalar(mem: &mut [f32]) {
     dct1d_8_scalar(&mut tmp[8..16]);
 
     // B transform on second half
-    tmp[8] = SQRT2 * tmp[8] + tmp[9];
+    tmp[8] = crate::scalarmath::mul_add_f32(SQRT2, tmp[8], tmp[9]);
     for i in 1..7 {
         tmp[8 + i] += tmp[8 + i + 1];
     }
@@ -1799,6 +1799,34 @@ mod expanded_coverage {
                     &format!("impulse@{pos}"),
                 );
             });
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn dct_16xn_scalar_bit_exact_with_dispatch() {
+        let mut in256 = [0.0f32; 256];
+        for (i, v) in in256.iter_mut().enumerate() {
+            *v = (((i * 41 + 17) % 257) as f32 / 128.0) * 0.9 - 0.775;
+        }
+        let mut s256 = [0.0f32; 256];
+        let mut d256 = [0.0f32; 256];
+        dct_16x16_scalar(&in256, &mut s256);
+        dct_16x16(&in256, &mut d256);
+        for i in 0..256 {
+            assert_eq!(s256[i].to_bits(), d256[i].to_bits(), "dct_16x16 idx {i}");
+        }
+
+        let in128: [f32; 128] = in256[..128].try_into().unwrap();
+        let (mut s168, mut d168) = ([0.0f32; 128], [0.0f32; 128]);
+        dct_16x8_scalar(&in128, &mut s168);
+        dct_16x8(&in128, &mut d168);
+        let (mut s816, mut d816) = ([0.0f32; 128], [0.0f32; 128]);
+        dct_8x16_scalar(&in128, &mut s816);
+        dct_8x16(&in128, &mut d816);
+        for i in 0..128 {
+            assert_eq!(s168[i].to_bits(), d168[i].to_bits(), "dct_16x8 idx {i}");
+            assert_eq!(s816[i].to_bits(), d816[i].to_bits(), "dct_8x16 idx {i}");
         }
     }
 }

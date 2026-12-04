@@ -11,18 +11,7 @@
 
 // Constants matching jxl_encoder/src/vardct/dct/constants.rs
 const SQRT2: f32 = core::f32::consts::SQRT_2;
-const WC_MULTIPLIERS_4: [f32; 2] = [0.541_196_1, 1.306_563];
-const WC_MULTIPLIERS_8: [f32; 4] = [0.509_795_6, 0.601_344_9, 0.899_976_2, 2.562_915_5];
-const WC_MULTIPLIERS_16: [f32; 8] = [
-    0.502_419_3,
-    0.522_498_6,
-    0.566_944_06,
-    0.646_821_8,
-    0.788_154_623_451_250_2,
-    1.060_677_7,
-    1.722_447_1,
-    5.101_148_6,
-];
+const INV_SQRT2: f32 = 1.0 / SQRT2;
 
 // Pre-computed reciprocals to replace division with multiplication.
 const INV_WC4: [f32; 2] = [1.0 / 0.541_196_1, 1.0 / 1.306_563];
@@ -125,14 +114,14 @@ fn idct1d_4_scalar(mem: &mut [f32]) {
     let mut tmp = [mem[0], mem[2], mem[1], mem[3]];
 
     // Reverse B transform
-    tmp[2] = (tmp[2] - tmp[3]) / SQRT2;
+    tmp[2] = (tmp[2] - tmp[3]) * INV_SQRT2;
 
     // IDCT-2 on second half
     idct1d_2_scalar(&mut tmp[2..4]);
 
-    // Divide by WcMultipliers
-    tmp[2] /= WC_MULTIPLIERS_4[0];
-    tmp[3] /= WC_MULTIPLIERS_4[1];
+    // Multiply by precomputed reciprocals (matches SIMD tiers bit-for-bit)
+    tmp[2] *= INV_WC4[0];
+    tmp[3] *= INV_WC4[1];
 
     // IDCT-2 on first half
     idct1d_2_scalar(&mut tmp[0..2]);
@@ -155,14 +144,14 @@ fn idct1d_8_core_scalar(mem: &mut [f32]) {
     // Reverse B transform
     tmp[6] -= tmp[7];
     tmp[5] -= tmp[6];
-    tmp[4] = (tmp[4] - tmp[5]) / SQRT2;
+    tmp[4] = (tmp[4] - tmp[5]) * INV_SQRT2;
 
     // IDCT-4 on second half
     idct1d_4_scalar(&mut tmp[4..8]);
 
-    // Divide by WcMultipliers
+    // Multiply by precomputed reciprocals (matches SIMD tiers bit-for-bit)
     for i in 0..4 {
-        tmp[4 + i] /= WC_MULTIPLIERS_8[i];
+        tmp[4 + i] *= INV_WC8[i];
     }
 
     // IDCT-4 on first half
@@ -191,14 +180,14 @@ fn idct1d_16_scalar(mem: &mut [f32]) {
     for i in (1..7).rev() {
         tmp[8 + i] -= tmp[8 + i + 1];
     }
-    tmp[8] = (tmp[8] - tmp[9]) / SQRT2;
+    tmp[8] = (tmp[8] - tmp[9]) * INV_SQRT2;
 
     // IDCT-8 core on second half
     idct1d_8_core_scalar(&mut tmp[8..16]);
 
-    // Divide by WcMultipliers
+    // Multiply by precomputed reciprocals (matches SIMD tiers bit-for-bit)
     for i in 0..8 {
-        tmp[8 + i] /= WC_MULTIPLIERS_16[i];
+        tmp[8 + i] *= INV_WC16[i];
     }
 
     // IDCT-8 core on first half
@@ -1702,6 +1691,33 @@ mod expanded_coverage {
                     &format!("idct8x16::{}", case.label),
                 );
             });
+        }
+    }
+
+    #[test]
+    fn idct_16xn_scalar_bit_exact_with_dispatch() {
+        let mut in256 = [0.0f32; 256];
+        for (i, v) in in256.iter_mut().enumerate() {
+            *v = (((i * 37 + 13) % 251) as f32 / 125.0) * 1.5 - 0.85;
+        }
+        let mut s256 = [0.0f32; 256];
+        let mut d256 = [0.0f32; 256];
+        idct_16x16_scalar(&in256, &mut s256);
+        idct_16x16(&in256, &mut d256);
+        for i in 0..256 {
+            assert_eq!(s256[i].to_bits(), d256[i].to_bits(), "idct_16x16 idx {i}");
+        }
+
+        let in128: [f32; 128] = in256[..128].try_into().unwrap();
+        let (mut s168, mut d168) = ([0.0f32; 128], [0.0f32; 128]);
+        idct_16x8_scalar(&in128, &mut s168);
+        idct_16x8(&in128, &mut d168);
+        let (mut s816, mut d816) = ([0.0f32; 128], [0.0f32; 128]);
+        idct_8x16_scalar(&in128, &mut s816);
+        idct_8x16(&in128, &mut d816);
+        for i in 0..128 {
+            assert_eq!(s168[i].to_bits(), d168[i].to_bits(), "idct_16x8 idx {i}");
+            assert_eq!(s816[i].to_bits(), d816[i].to_bits(), "idct_8x16 idx {i}");
         }
     }
 }
