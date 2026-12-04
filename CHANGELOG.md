@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Add `buttloop_good_block_pow` strategy gate (ON for `Zenjxl`/`Aggressive`, OFF for `Libjxl`/`LeanFaster`) using iteration-0/1 good-block exponent `ZENJXL_CUR_POW = 0.5` except on flat-colour dominated images (`flat_color_block_ratio >= 0.5`, keeping libjxl's `0.2`), plus the doc-hidden `vardct::__buttloop_overrides::LATE_CUR_POW_X1000` sweep override.
 - Track libjxl v0.13.0 in the reference tools and CI (`3f0110db`).
 - Charge singleton merges in forced-prefix ICC clustering (`3430d666`).
 - Write the default VarDCT block context map with its one-bit code.
