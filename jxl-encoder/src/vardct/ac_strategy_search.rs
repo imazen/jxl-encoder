@@ -95,8 +95,8 @@ pub(super) fn find_best_16x16_transform(
 ) {
     #[cfg(target_arch = "x86_64")]
     {
-        use jxl_simd::SimdToken;
-        if let Some(token) = jxl_simd::X64V3Token::summon() {
+        use archmage::SimdToken;
+        if let Some(token) = archmage::X64V3Token::summon() {
             find_best_16x16_transform_avx2(
                 token,
                 xyb,
@@ -124,8 +124,8 @@ pub(super) fn find_best_16x16_transform(
     }
     #[cfg(target_arch = "aarch64")]
     {
-        use jxl_simd::SimdToken;
-        if let Some(token) = jxl_simd::NeonToken::summon() {
+        use archmage::SimdToken;
+        if let Some(token) = archmage::NeonToken::summon() {
             find_best_16x16_transform_neon(
                 token,
                 xyb,
@@ -153,8 +153,8 @@ pub(super) fn find_best_16x16_transform(
     }
     #[cfg(target_arch = "wasm32")]
     {
-        use jxl_simd::SimdToken;
-        if let Some(token) = jxl_simd::Wasm128Token::summon() {
+        use archmage::SimdToken;
+        if let Some(token) = archmage::Wasm128Token::summon() {
             find_best_16x16_transform_wasm128(
                 token,
                 xyb,
@@ -207,7 +207,7 @@ pub(super) fn find_best_16x16_transform(
 #[archmage::arcane]
 #[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
 fn find_best_16x16_transform_avx2(
-    _token: jxl_simd::X64V3Token,
+    _token: archmage::X64V3Token,
     xyb: [&[f32]; 3],
     stride: usize,
     bx0: usize,
@@ -255,7 +255,7 @@ fn find_best_16x16_transform_avx2(
 #[archmage::arcane]
 #[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
 fn find_best_16x16_transform_neon(
-    _token: jxl_simd::NeonToken,
+    _token: archmage::NeonToken,
     xyb: [&[f32]; 3],
     stride: usize,
     bx0: usize,
@@ -303,7 +303,7 @@ fn find_best_16x16_transform_neon(
 #[archmage::arcane]
 #[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
 fn find_best_16x16_transform_wasm128(
-    _token: jxl_simd::Wasm128Token,
+    _token: archmage::Wasm128Token,
     xyb: [&[f32]; 3],
     stride: usize,
     bx0: usize,
@@ -921,8 +921,8 @@ pub(super) fn try_merge_16x16(
 ) -> bool {
     #[cfg(target_arch = "x86_64")]
     {
-        use jxl_simd::SimdToken;
-        if let Some(token) = jxl_simd::X64V3Token::summon() {
+        use archmage::SimdToken;
+        if let Some(token) = archmage::X64V3Token::summon() {
             return try_merge_16x16_avx2(
                 token,
                 xyb,
@@ -947,8 +947,8 @@ pub(super) fn try_merge_16x16(
     }
     #[cfg(target_arch = "aarch64")]
     {
-        use jxl_simd::SimdToken;
-        if let Some(token) = jxl_simd::NeonToken::summon() {
+        use archmage::SimdToken;
+        if let Some(token) = archmage::NeonToken::summon() {
             return try_merge_16x16_neon(
                 token,
                 xyb,
@@ -973,8 +973,8 @@ pub(super) fn try_merge_16x16(
     }
     #[cfg(target_arch = "wasm32")]
     {
-        use jxl_simd::SimdToken;
-        if let Some(token) = jxl_simd::Wasm128Token::summon() {
+        use archmage::SimdToken;
+        if let Some(token) = archmage::Wasm128Token::summon() {
             return try_merge_16x16_wasm128(
                 token,
                 xyb,
@@ -1022,7 +1022,7 @@ pub(super) fn try_merge_16x16(
 #[archmage::arcane]
 #[allow(clippy::too_many_arguments)]
 fn try_merge_16x16_avx2(
-    _token: jxl_simd::X64V3Token,
+    _token: archmage::X64V3Token,
     xyb: [&[f32]; 3],
     stride: usize,
     bx0: usize,
@@ -1066,7 +1066,7 @@ fn try_merge_16x16_avx2(
 #[archmage::arcane]
 #[allow(clippy::too_many_arguments)]
 fn try_merge_16x16_neon(
-    _token: jxl_simd::NeonToken,
+    _token: archmage::NeonToken,
     xyb: [&[f32]; 3],
     stride: usize,
     bx0: usize,
@@ -1110,7 +1110,7 @@ fn try_merge_16x16_neon(
 #[archmage::arcane]
 #[allow(clippy::too_many_arguments)]
 fn try_merge_16x16_wasm128(
-    _token: jxl_simd::Wasm128Token,
+    _token: archmage::Wasm128Token,
     xyb: [&[f32]; 3],
     stride: usize,
     bx0: usize,
@@ -1476,8 +1476,8 @@ pub(super) fn try_merge_32x32(
 ) -> bool {
     #[cfg(target_arch = "x86_64")]
     {
-        use jxl_simd::SimdToken;
-        if let Some(token) = jxl_simd::X64V3Token::summon() {
+        use archmage::SimdToken;
+        if let Some(token) = archmage::X64V3Token::summon() {
             return try_merge_32x32_avx2(
                 token,
                 xyb,
@@ -1502,8 +1502,8 @@ pub(super) fn try_merge_32x32(
     }
     #[cfg(target_arch = "aarch64")]
     {
-        use jxl_simd::SimdToken;
-        if let Some(token) = jxl_simd::NeonToken::summon() {
+        use archmage::SimdToken;
+        if let Some(token) = archmage::NeonToken::summon() {
             return try_merge_32x32_neon(
                 token,
                 xyb,
@@ -1528,8 +1528,8 @@ pub(super) fn try_merge_32x32(
     }
     #[cfg(target_arch = "wasm32")]
     {
-        use jxl_simd::SimdToken;
-        if let Some(token) = jxl_simd::Wasm128Token::summon() {
+        use archmage::SimdToken;
+        if let Some(token) = archmage::Wasm128Token::summon() {
             return try_merge_32x32_wasm128(
                 token,
                 xyb,
@@ -1577,7 +1577,7 @@ pub(super) fn try_merge_32x32(
 #[archmage::arcane]
 #[allow(clippy::too_many_arguments)]
 fn try_merge_32x32_avx2(
-    _token: jxl_simd::X64V3Token,
+    _token: archmage::X64V3Token,
     xyb: [&[f32]; 3],
     stride: usize,
     bx0: usize,
@@ -1621,7 +1621,7 @@ fn try_merge_32x32_avx2(
 #[archmage::arcane]
 #[allow(clippy::too_many_arguments)]
 fn try_merge_32x32_neon(
-    _token: jxl_simd::NeonToken,
+    _token: archmage::NeonToken,
     xyb: [&[f32]; 3],
     stride: usize,
     bx0: usize,
@@ -1665,7 +1665,7 @@ fn try_merge_32x32_neon(
 #[archmage::arcane]
 #[allow(clippy::too_many_arguments)]
 fn try_merge_32x32_wasm128(
-    _token: jxl_simd::Wasm128Token,
+    _token: archmage::Wasm128Token,
     xyb: [&[f32]; 3],
     stride: usize,
     bx0: usize,
@@ -2002,8 +2002,8 @@ pub(super) fn find_best_32x32_transform(
 ) -> bool {
     #[cfg(target_arch = "x86_64")]
     {
-        use jxl_simd::SimdToken;
-        if let Some(token) = jxl_simd::X64V3Token::summon() {
+        use archmage::SimdToken;
+        if let Some(token) = archmage::X64V3Token::summon() {
             return find_best_32x32_transform_avx2(
                 token,
                 xyb,
@@ -2029,8 +2029,8 @@ pub(super) fn find_best_32x32_transform(
     }
     #[cfg(target_arch = "aarch64")]
     {
-        use jxl_simd::SimdToken;
-        if let Some(token) = jxl_simd::NeonToken::summon() {
+        use archmage::SimdToken;
+        if let Some(token) = archmage::NeonToken::summon() {
             return find_best_32x32_transform_neon(
                 token,
                 xyb,
@@ -2056,8 +2056,8 @@ pub(super) fn find_best_32x32_transform(
     }
     #[cfg(target_arch = "wasm32")]
     {
-        use jxl_simd::SimdToken;
-        if let Some(token) = jxl_simd::Wasm128Token::summon() {
+        use archmage::SimdToken;
+        if let Some(token) = archmage::Wasm128Token::summon() {
             return find_best_32x32_transform_wasm128(
                 token,
                 xyb,
@@ -2111,7 +2111,7 @@ pub(super) fn find_best_32x32_transform(
     unreachable_code
 )]
 fn find_best_32x32_transform_avx2(
-    _token: jxl_simd::X64V3Token,
+    _token: archmage::X64V3Token,
     xyb: [&[f32]; 3],
     stride: usize,
     bx0: usize,
@@ -2161,7 +2161,7 @@ fn find_best_32x32_transform_avx2(
     unreachable_code
 )]
 fn find_best_32x32_transform_neon(
-    _token: jxl_simd::NeonToken,
+    _token: archmage::NeonToken,
     xyb: [&[f32]; 3],
     stride: usize,
     bx0: usize,
@@ -2211,7 +2211,7 @@ fn find_best_32x32_transform_neon(
     unreachable_code
 )]
 fn find_best_32x32_transform_wasm128(
-    _token: jxl_simd::Wasm128Token,
+    _token: archmage::Wasm128Token,
     xyb: [&[f32]; 3],
     stride: usize,
     bx0: usize,
@@ -2814,8 +2814,8 @@ pub(super) fn find_best_64x64_transform(
 ) {
     #[cfg(target_arch = "x86_64")]
     {
-        use jxl_simd::SimdToken;
-        if let Some(token) = jxl_simd::X64V3Token::summon() {
+        use archmage::SimdToken;
+        if let Some(token) = archmage::X64V3Token::summon() {
             find_best_64x64_transform_avx2(
                 token,
                 xyb,
@@ -2841,8 +2841,8 @@ pub(super) fn find_best_64x64_transform(
     }
     #[cfg(target_arch = "aarch64")]
     {
-        use jxl_simd::SimdToken;
-        if let Some(token) = jxl_simd::NeonToken::summon() {
+        use archmage::SimdToken;
+        if let Some(token) = archmage::NeonToken::summon() {
             find_best_64x64_transform_neon(
                 token,
                 xyb,
@@ -2868,8 +2868,8 @@ pub(super) fn find_best_64x64_transform(
     }
     #[cfg(target_arch = "wasm32")]
     {
-        use jxl_simd::SimdToken;
-        if let Some(token) = jxl_simd::Wasm128Token::summon() {
+        use archmage::SimdToken;
+        if let Some(token) = archmage::Wasm128Token::summon() {
             find_best_64x64_transform_wasm128(
                 token,
                 xyb,
@@ -2918,7 +2918,7 @@ pub(super) fn find_best_64x64_transform(
 #[archmage::arcane]
 #[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
 fn find_best_64x64_transform_avx2(
-    _token: jxl_simd::X64V3Token,
+    _token: archmage::X64V3Token,
     xyb: [&[f32]; 3],
     stride: usize,
     bx0: usize,
@@ -2962,7 +2962,7 @@ fn find_best_64x64_transform_avx2(
 #[archmage::arcane]
 #[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
 fn find_best_64x64_transform_neon(
-    _token: jxl_simd::NeonToken,
+    _token: archmage::NeonToken,
     xyb: [&[f32]; 3],
     stride: usize,
     bx0: usize,
@@ -3006,7 +3006,7 @@ fn find_best_64x64_transform_neon(
 #[archmage::arcane]
 #[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
 fn find_best_64x64_transform_wasm128(
-    _token: jxl_simd::Wasm128Token,
+    _token: archmage::Wasm128Token,
     xyb: [&[f32]; 3],
     stride: usize,
     bx0: usize,

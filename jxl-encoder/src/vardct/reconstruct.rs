@@ -271,8 +271,8 @@ pub(crate) fn reconstruct_xyb(
         let by_end = (by_start + band_blocks).min(ysize_blocks);
         #[cfg(target_arch = "x86_64")]
         {
-            use jxl_simd::SimdToken;
-            if let Some(token) = jxl_simd::X64V3Token::summon() {
+            use archmage::SimdToken;
+            if let Some(token) = archmage::X64V3Token::summon() {
                 return reconstruct_xyb_avx2(
                     token,
                     quant_dc,
@@ -293,8 +293,8 @@ pub(crate) fn reconstruct_xyb(
         }
         #[cfg(target_arch = "aarch64")]
         {
-            use jxl_simd::SimdToken;
-            if let Some(token) = jxl_simd::NeonToken::summon() {
+            use archmage::SimdToken;
+            if let Some(token) = archmage::NeonToken::summon() {
                 return reconstruct_xyb_neon(
                     token,
                     quant_dc,
@@ -315,8 +315,8 @@ pub(crate) fn reconstruct_xyb(
         }
         #[cfg(target_arch = "wasm32")]
         {
-            use jxl_simd::SimdToken;
-            if let Some(token) = jxl_simd::Wasm128Token::summon() {
+            use archmage::SimdToken;
+            if let Some(token) = archmage::Wasm128Token::summon() {
                 return reconstruct_xyb_wasm128(
                     token,
                     quant_dc,
@@ -389,7 +389,7 @@ pub(crate) fn reconstruct_xyb(
 #[archmage::arcane]
 #[allow(clippy::too_many_arguments)]
 fn reconstruct_xyb_avx2(
-    _token: jxl_simd::X64V3Token,
+    _token: archmage::X64V3Token,
     quant_dc: &[Vec<Vec<i32>>; 3],
     quant_ac: &[Vec<Vec<[i32; DCT_BLOCK_SIZE]>>; 3],
     dc_grid: Option<&[Vec<f32>; 3]>,
@@ -425,7 +425,7 @@ fn reconstruct_xyb_avx2(
 #[archmage::arcane]
 #[allow(clippy::too_many_arguments)]
 fn reconstruct_xyb_neon(
-    _token: jxl_simd::NeonToken,
+    _token: archmage::NeonToken,
     quant_dc: &[Vec<Vec<i32>>; 3],
     quant_ac: &[Vec<Vec<[i32; DCT_BLOCK_SIZE]>>; 3],
     dc_grid: Option<&[Vec<f32>; 3]>,
@@ -461,7 +461,7 @@ fn reconstruct_xyb_neon(
 #[archmage::arcane]
 #[allow(clippy::too_many_arguments)]
 fn reconstruct_xyb_wasm128(
-    _token: jxl_simd::Wasm128Token,
+    _token: archmage::Wasm128Token,
     quant_dc: &[Vec<Vec<i32>>; 3],
     quant_ac: &[Vec<Vec<[i32; DCT_BLOCK_SIZE]>>; 3],
     dc_grid: Option<&[Vec<f32>; 3]>,

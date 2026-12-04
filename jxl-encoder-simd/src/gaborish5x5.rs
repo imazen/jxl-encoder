@@ -632,21 +632,6 @@ pub fn gaborish_5x5_channel_libjxl(
 // Backwards-compat suffixed re-exports
 // ============================================================================
 //
-// Older callers spelled the variants `gaborish_5x5_avx2` / `_neon`.
-// magetypes' tier names are `_v3` (AVX2) / `_neon` / `_wasm128`. Re-export
-// under the historical names so external API stays stable.
-
-#[cfg(target_arch = "x86_64")]
-pub use gaborish_5x5_impl_v3 as gaborish_5x5_avx2;
-
-#[cfg(target_arch = "aarch64")]
-pub use gaborish_5x5_impl_neon as gaborish_5x5_neon;
-
-// wasm128 is NEW (no pre-consolidation alias existed). Export under the
-// magetypes-generated name so wasm32 callers can reach it directly if needed.
-#[cfg(target_arch = "wasm32")]
-pub use gaborish_5x5_impl_wasm128 as gaborish_5x5_wasm128;
-
 #[cfg(test)]
 mod tests {
     use super::*;
