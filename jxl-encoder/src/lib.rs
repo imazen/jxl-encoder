@@ -114,6 +114,8 @@ pub mod convenience;
 
 #[cfg(feature = "__external_metric")]
 pub use loop_metric::{ExternalLoopMetric, ExternalMetric};
+#[cfg(feature = "psy-loop")]
+pub use loop_metric::{PsyLoopMetric, PsySteeringPolicy};
 pub use loop_trace::{LoopFrame, LoopTrace};
 /// Shared EXIF/JPEG XL display orientation from zenpixels.
 pub use zenpixels_convert::Orientation;
