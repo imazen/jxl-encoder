@@ -66,8 +66,11 @@ fn find_iso_gain_map<'a>(
             if payload.len() == 4 {
                 continue;
             }
-            ultrahdr_core::parse_iso21496_fmt(payload, ultrahdr_core::Iso21496Format::JxlJhgm)
-                .map_err(|e| invalid(format!("invalid gain-map ISO metadata: {e}")))?;
+            zenmeta::gainmap::parse_iso21496_metadata(
+                payload,
+                zenmeta::gainmap::Iso21496Format::JxlJhgm,
+            )
+            .map_err(|e| invalid(format!("invalid gain-map ISO metadata: {e}")))?;
             if metadata.replace(payload).is_some() {
                 return Err(invalid("duplicate ISO metadata in gain-map JPEG"));
             }
@@ -203,10 +206,10 @@ mod tests {
 
     #[test]
     fn iso_gain_map_parser_rejects_ambiguous_and_truncated_metadata() {
-        let metadata = ultrahdr_core::serialize_iso21496_fmt(
-            &ultrahdr_core::GainMapParams::sdr_to_hdr_stops(1.0)
+        let metadata = zenmeta::gainmap::serialize_iso21496_metadata(
+            &zenpixels_convert::GainMapMetadata::sdr_to_hdr_stops(1.0)
                 .expect("construct valid ISO gain-map metadata"),
-            ultrahdr_core::Iso21496Format::JxlJhgm,
+            zenmeta::gainmap::Iso21496Format::JxlJhgm,
         )
         .expect("serialize valid ISO gain-map metadata");
         let mut jpeg = vec![0xff, 0xd8];

@@ -214,9 +214,10 @@ fn partial_absolute_grid_bare_default_effort_and_recompression_callers() {
 #[test]
 fn partial_absolute_grid_embedded_gain_map_keeps_nonzero_samples_and_tail() {
     let root = directory();
-    let metadata = ultrahdr_core::serialize_iso21496_fmt(
-        &ultrahdr_core::GainMapParams::sdr_to_hdr_stops(1.0).expect("valid ISO gain-map metadata"),
-        ultrahdr_core::Iso21496Format::JxlJhgm,
+    let metadata = zenmeta::gainmap::serialize_iso21496_metadata(
+        &zenpixels_convert::GainMapMetadata::sdr_to_hdr_stops(1.0)
+            .expect("valid ISO gain-map metadata"),
+        zenmeta::gainmap::Iso21496Format::JxlJhgm,
     )
     .expect("serialize valid ISO gain-map metadata");
     let namespace = b"urn:iso:std:iso:ts:21496:-1\0";
