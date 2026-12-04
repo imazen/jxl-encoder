@@ -7,13 +7,10 @@
 use jxl_encoder::{LossyConfig, api::ExtraChannel};
 #[path = "support/jxl_signature.rs"]
 mod jxl_signature;
+use crate::decoded_extras;
+use crate::encoder_policies;
+use crate::pfm;
 use jxl_encoder::__pre_quantized::{DistanceParams, EncoderPrecomputed, VarDctEncoder};
-#[path = "support/decoded_extras.rs"]
-mod decoded_extras;
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
-#[path = "support/pfm.rs"]
-mod pfm;
 fn profile() -> Vec<u8> {
     include_str!("fixtures/ps_cmyk.hex")
         .split_whitespace()

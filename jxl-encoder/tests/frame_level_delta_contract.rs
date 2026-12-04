@@ -1,9 +1,8 @@
 //! Level accounting follows a winning full-canvas delta, rather than its crop alternative.
 #![cfg(feature = "__expert")]
+use crate::decoded_frames;
 use jxl_encoder::{AnimationFrame, AnimationParams, LosslessConfig, PixelLayout};
 use std::io::Write;
-#[path = "support/decoded_frames.rs"]
-mod decoded_frames;
 fn level(bytes: &[u8]) -> u8 {
     if bytes.starts_with(&[255, 10]) {
         return 5;

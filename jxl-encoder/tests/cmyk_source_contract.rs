@@ -1,13 +1,10 @@
 //! CMYK source codes, profile metadata and supported request routes.
 #![cfg(all(feature = "__expert", feature = "std"))]
+use crate::decoded_extras;
+use crate::encoder_policies;
+use crate::pfm;
 use jxl_encoder::{ImageMetadata, LosslessConfig, PixelLayout};
 use std::{io::Write, path::Path};
-#[path = "support/decoded_extras.rs"]
-mod decoded_extras;
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
-#[path = "support/pfm.rs"]
-mod pfm;
 fn profile() -> Vec<u8> {
     include_str!("fixtures/ps_cmyk.hex")
         .split_whitespace()

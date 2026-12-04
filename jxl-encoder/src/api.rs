@@ -8133,7 +8133,7 @@ impl<'a> EncodeRequest<'a> {
             return self.prepare_cmyk_pixels(pixels, w, h, budget);
         }
         #[cfg(not(feature = "std"))]
-        let _ = budget;
+        let _ = (budget, w, h);
         // Build linear f32 RGB and extract alpha from input layout.
         // Grayscale layouts are expanded to RGB (R=G=B) for VarDCT encoding.
         // When source_gamma is set, use gamma linearization instead of sRGB TF.

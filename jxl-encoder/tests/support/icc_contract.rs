@@ -1,9 +1,7 @@
 //! Shared retained-stream and profile controls for ICC admission.
-#[path = "pfm.rs"]
-mod pfm;
+use crate::decode;
+use crate::pfm;
 pub(crate) use pfm::read_pfm_samples;
-#[path = "../../examples/distance_targeting_probe/decode.rs"]
-mod decode;
 pub(crate) fn decode_pixels(bytes: &[u8], width: usize, height: usize) -> Vec<f32> {
     decode::verify_jxl_rs(bytes, width, height)
 }

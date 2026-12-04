@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 import subprocess
+from ci_test_harnesses import remap_test_command
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('manifest', type=Path)
@@ -33,9 +34,9 @@ else:
 try:
     source.write_text(changed)
     with a.log.open('x') as sink:
-        result = subprocess.run(['cargo', 'llvm-cov', '--locked', '--manifest-path', str(a.manifest),
+        result = subprocess.run(remap_test_command(['cargo', 'llvm-cov', '--locked', '--manifest-path', str(a.manifest),
             '-p', 'jxl-encoder', '--features', '__expert,jpeg-reencoding', '--test', 'request_cancellation',
-            '--no-report', '--', selection], stdout=sink, stderr=subprocess.STDOUT)
+            '--no-report', '--', selection]), stdout=sink, stderr=subprocess.STDOUT)
     text = a.log.read_text()
     assert result.returncode == 101 and 'test result: FAILED' in text
     expected = 'Decode(' if a.only == 'jpeg' else 'observed stop was lost'

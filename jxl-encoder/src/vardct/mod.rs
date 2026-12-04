@@ -181,9 +181,12 @@ pub(crate) mod quantize_wp;
 pub(crate) mod reconstruct;
 mod static_codes;
 pub(crate) mod transform;
+#[cfg(feature = "std")]
 pub(crate) mod w44_181_dump;
+#[cfg(feature = "std")]
 pub(crate) mod w44_182_dump;
 pub(crate) mod w44_76_dump;
+#[cfg(feature = "std")]
 pub(crate) mod w44_audit_8_p4_dump;
 pub(crate) mod xyb;
 

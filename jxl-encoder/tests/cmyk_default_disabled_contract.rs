@@ -3,6 +3,8 @@
 use jxl_encoder::{ImageMetadata, LosslessConfig, LossyConfig, PixelLayout};
 #[path = "support/decoded_extras.rs"]
 mod decoded_extras;
+#[path = "support/decoded_frames.rs"]
+mod decoded_frames;
 #[path = "support/encoder_policies.rs"]
 mod encoder_policies;
 #[path = "support/pfm.rs"]

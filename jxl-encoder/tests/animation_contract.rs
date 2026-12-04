@@ -1,5 +1,4 @@
-#[path = "support/decoder_level.rs"]
-mod decoder_level;
+use crate::decoder_level;
 use jxl_encoder::{
     AnimationFrame, AnimationParams, ImageMetadata, LosslessConfig, LossyConfig, PixelLayout,
 };

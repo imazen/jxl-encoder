@@ -1,15 +1,12 @@
 //! Configured lossless limits follow requests and legacy entry points.
 #![cfg(feature = "__expert")]
+use crate::decoded_frames;
+use crate::encoder_policies;
+use crate::pfm;
 use jxl_encoder::{
     AnimationFrame, AnimationParams, EncodeError, ImageMetadata, Limits, LosslessConfig,
     PixelLayout,
 };
-#[path = "support/decoded_frames.rs"]
-mod decoded_frames;
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
-#[path = "support/pfm.rs"]
-mod pfm;
 
 fn directory() -> std::path::PathBuf {
     let root = jxl_encoder::test_helpers::output_dir("lossless-config-limits-contract");

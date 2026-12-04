@@ -1,12 +1,9 @@
 //! Configured container policy through actual pixel output owners.
 #![cfg(feature = "__expert")]
+use crate::decoded_frames;
+use crate::encoder_policies as policies;
+use crate::frame_level_helpers as helpers;
 use jxl_encoder::{ContainerMode, LosslessConfig, LossyConfig, PixelLayout};
-#[path = "support/decoded_frames.rs"]
-mod decoded_frames;
-#[path = "support/frame_level_helpers.rs"]
-mod helpers;
-#[path = "support/encoder_policies.rs"]
-mod policies;
 
 fn directory() -> std::path::PathBuf {
     static ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();

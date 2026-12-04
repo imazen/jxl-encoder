@@ -1,13 +1,10 @@
 //! Animation alpha controls against independently encoded v0.13 alpha planes.
 #![cfg(feature = "__expert")]
+use crate::decoded_frames;
+use crate::encoder_policies as policies;
+use crate::pfm;
 use jxl_encoder::{AnimationFrame, AnimationParams, BlendMode, LossyConfig, PixelLayout};
 use std::path::{Path, PathBuf};
-#[path = "support/decoded_frames.rs"]
-mod decoded_frames;
-#[path = "support/pfm.rs"]
-mod pfm;
-#[path = "support/encoder_policies.rs"]
-mod policies;
 
 fn directory() -> PathBuf {
     let root = jxl_encoder::test_helpers::output_dir("animation-alpha-contract");
@@ -24,8 +21,7 @@ fn directory() -> PathBuf {
         .unwrap()
 }
 
-#[path = "support/alpha_samples.rs"]
-mod alpha_samples;
+use crate::alpha_samples;
 use alpha_samples::{native_alpha, source};
 
 fn check(root: &Path, label: &str, config: LossyConfig, layout: PixelLayout, dims: (usize, usize)) {

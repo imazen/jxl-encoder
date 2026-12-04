@@ -4,10 +4,8 @@ use jxl_encoder::{LosslessConfig, jpeg};
 use std::io::Write;
 #[path = "jpeg_sampling_contract/callers.rs"]
 mod callers;
-#[path = "support/decoded_frames.rs"]
-mod decoded_frames;
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
+use crate::decoded_frames;
+use crate::encoder_policies;
 
 // Same marker walk used by it/jbrd_spec_validity.rs; stop before entropy data.
 fn header_segments(data: &[u8]) -> Vec<(usize, u8, usize)> {

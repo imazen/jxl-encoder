@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+from ci_test_harnesses import remap_test_command
 
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('manifest',type=Path)
@@ -43,7 +44,7 @@ try:
  (a.output/'overlay.json').write_text(json.dumps(rows,indent=2)+'\n')
  commands=[['cargo','test','--locked','--manifest-path',str(a.manifest),'-p','jxl-encoder','--features','__expert,parallel,hdr-gainmap,brotli-metadata,jpeg-reencoding','--test','gain_map_duplicate_contract','--test','jpeg_sampling_contract','--','--test-threads=1'],['cargo','test','--locked','--manifest-path',str(a.manifest),'-p','jxl-encoder','--features','__expert,hdr-gainmap,jpeg-reencoding','--test','it','compat_surface_76','--','--test-threads=1']]
  for index,command in enumerate(commands):
-  with(a.output/f'check{index}.log').open('x')as out:subprocess.run(command,stdout=out,stderr=subprocess.STDOUT,check=True)
+  with(a.output/f'check{index}.log').open('x')as out:subprocess.run(remap_test_command(command),stdout=out,stderr=subprocess.STDOUT,check=True)
 finally:
  for path,content in original.items():
   if content is None:

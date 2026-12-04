@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 import subprocess
+from ci_test_harnesses import remap_test_command
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument("manifest", type=Path)
@@ -31,9 +32,9 @@ for label, source, test in mutations:
     try:
         header.write_text(source)
         with (a.logs / f"{label}.log").open("x") as log:
-            result = subprocess.run(["cargo", "test", "--locked", "--manifest-path", str(a.manifest),
+            result = subprocess.run(remap_test_command(["cargo", "test", "--locked", "--manifest-path", str(a.manifest),
                 "-p", "jxl-encoder", "--features", "__expert", "--test", "frame_header_contract",
-                test, "--", "--nocapture"], stdout=log, stderr=subprocess.STDOUT)
+                test, "--", "--nocapture"]), stdout=log, stderr=subprocess.STDOUT)
         if result.returncode != 101:
             raise RuntimeError(f"{label}: expected a failing regression, got {result.returncode}")
         text = (a.logs / f"{label}.log").read_text()

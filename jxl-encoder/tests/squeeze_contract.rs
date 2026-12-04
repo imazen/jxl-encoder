@@ -1,11 +1,9 @@
 //! Squeeze channel-count grammar and full pixel reconstruction.
 #![cfg(feature = "__expert")]
+use crate::decoded_extras;
+use crate::pfm;
 use jxl_encoder::api::{EncoderMode, EncoderStrategy, ExtraChannel};
 use jxl_encoder::{LosslessConfig, PixelLayout, RctType};
-#[path = "support/decoded_extras.rs"]
-mod decoded_extras;
-#[path = "support/pfm.rs"]
-mod pfm;
 
 fn save_input(directory: &std::path::Path, name: &str, bytes: &[u8]) {
     use sha2::{Digest, Sha256};

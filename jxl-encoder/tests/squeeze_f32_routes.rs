@@ -1,15 +1,12 @@
 //! Binary32 RCT/squeeze admission through the public lossless entry routes.
 #![cfg(feature = "__expert")]
+use crate::decoded_extras;
+use crate::encoder_policies;
+use crate::pfm;
 use jxl_encoder::api::{EncoderMode, EncoderStrategy};
 use jxl_encoder::{LosslessConfig, PixelLayout};
 use sha2::{Digest, Sha256};
 use std::{io::Write, path::Path};
-#[path = "support/decoded_extras.rs"]
-mod decoded_extras;
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
-#[path = "support/pfm.rs"]
-mod pfm;
 
 fn same(actual: &[f32], expected: &[u32], label: &str) {
     assert_eq!(actual.len(), expected.len(), "{label}: sample count");

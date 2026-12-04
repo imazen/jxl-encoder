@@ -4,8 +4,7 @@
 use jxl_encoder::{ExternalLoopMetric, ExternalMetric, LossyConfig, PixelLayout};
 use std::sync::{Arc, Mutex};
 
-#[path = "../examples/distance_targeting_probe/decode.rs"]
-mod decode;
+use crate::decode;
 
 #[derive(Default)]
 struct Samples {

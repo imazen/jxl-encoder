@@ -1,17 +1,13 @@
 //! Crops, references, identity deltas and metadata with selected alpha coding.
 #![cfg(feature = "__expert")]
+use crate::alpha_samples;
+use crate::decoded_frames;
+use crate::encoder_policies as policies;
+use crate::pfm;
 use jxl_encoder::{
     AnimationFrame, AnimationParams, BlendMode, ImageMetadata, Limits, LossyConfig, PixelLayout,
 };
 use std::path::{Path, PathBuf};
-#[path = "support/alpha_samples.rs"]
-mod alpha_samples;
-#[path = "support/decoded_frames.rs"]
-mod decoded_frames;
-#[path = "support/pfm.rs"]
-mod pfm;
-#[path = "support/encoder_policies.rs"]
-mod policies;
 
 fn directory() -> PathBuf {
     let base = jxl_encoder::test_helpers::output_dir("animation-alpha-layers-contract");

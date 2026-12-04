@@ -1,11 +1,9 @@
 //! Container levels from actual emitted dimensions.
 #![cfg(feature = "__expert")]
+use crate::decoded_extras;
+use crate::encoder_policies;
 use jxl_encoder::{LossyConfig, PixelLayout};
 use std::io::Write;
-#[path = "support/decoded_extras.rs"]
-mod decoded_extras;
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
 
 fn directory() -> std::path::PathBuf {
     let root = jxl_encoder::test_helpers::output_dir("animation-level-contract");

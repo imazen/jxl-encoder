@@ -1,11 +1,9 @@
 //! Actual selected full-frame deltas must add to the known saved canvas.
 #![cfg(feature = "__expert")]
+use crate::decoded_frames;
+use crate::encoder_policies;
 use jxl_encoder::{AnimationFrame, AnimationParams, LosslessConfig, PixelLayout};
 use std::io::Write;
-#[path = "support/decoded_frames.rs"]
-mod decoded_frames;
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
 fn directory() -> std::path::PathBuf {
     let root = jxl_encoder::test_helpers::output_dir("animation-delta-candidate-contract");
     std::fs::create_dir_all(&root).unwrap();

@@ -1,8 +1,7 @@
 //! Explicit HDR loop budgets must run the selected metric; defaults stay off.
 #![cfg(all(feature = "std", feature = "butteraugli-loop"))]
+use crate::decode;
 use jxl_encoder::{ColorEncoding, HdrLoss, LoopTrace, LossyConfig, PixelLayout};
-#[path = "../examples/distance_targeting_probe/decode.rs"]
-mod decode;
 
 #[test]
 fn explicit_vdp2_iterations_run_on_hdr_and_default_stays_off() {

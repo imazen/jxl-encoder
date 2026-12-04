@@ -1,9 +1,7 @@
 //! Private rate-control level transport and selected-stream byte preservation.
 use super::VarDctEncoder;
-#[path = "../../tests/support/decoded_frames.rs"]
-mod decoded_frames;
-#[path = "../../tests/support/pfm.rs"]
-mod pfm;
+use crate::contract_decoded_frames as decoded_frames;
+use crate::contract_pfm as pfm;
 
 #[test]
 fn rate_control_selected_level_covers_basic_header_and_frames() {

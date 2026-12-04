@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+from ci_test_harnesses import remap_test_command, resolve_test_target
 
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('manifest',type=Path);p.add_argument('output',type=Path);a=p.parse_args();a.output.mkdir(exist_ok=False)
@@ -25,11 +26,11 @@ try:
   out=a.output/label;out.mkdir();source=fixed[key].decode();assert source.count(before)==1,label;fault=source.replace(before,after)
   paths[key].write_text(fault);(out/'fixed.rs').write_bytes(fixed[key]);(out/'fault.rs').write_text(fault)
   command=['cargo','test','--locked','--manifest-path',str(a.manifest),'-p','jxl-encoder','--features','__expert,parallel,jpeg-reencoding','--test','jpeg_sampling_contract','--no-run','--message-format=json']
-  with(out/'build.jsonl').open('x')as log:subprocess.run(command,stdout=log,check=True)
+  with(out/'build.jsonl').open('x')as log:subprocess.run(remap_test_command(command),stdout=log,check=True)
   rows=[json.loads(l)for l in(out/'build.jsonl').read_text().splitlines()]
-  objects=[Path(r['executable'])for r in rows if r.get('reason')=='compiler-artifact'and r.get('executable')and r['target']['name']=='jpeg_sampling_contract'];assert len(objects)==1
+  objects=[Path(r['executable'])for r in rows if r.get('reason')=='compiler-artifact'and r.get('executable')and r['target']['name']==resolve_test_target('jpeg_sampling_contract',a.manifest)[0]];assert len(objects)==1
   shutil.copy2(objects[0],out/'test-binary')
-  with(out/'runtime.log').open('x')as log:r=subprocess.run([str(objects[0]),selection,'--nocapture','--test-threads=1'],stdout=log,stderr=subprocess.STDOUT)
+  with(out/'runtime.log').open('x')as log:r=subprocess.run([str(objects[0]),(resolve_test_target('jpeg_sampling_contract',a.manifest)[1] or '')+selection,'--nocapture','--test-threads=1'],stdout=log,stderr=subprocess.STDOUT)
   assert r.returncode==101 and 'test result: FAILED' in(out/'runtime.log').read_text(),label
   paths[key].write_bytes(fixed[key]);assert paths[key].read_bytes()==fixed[key]
   row={'fault':label,'selection':selection,'runtime_exit_code':r.returncode,'source_sha256':hashlib.sha256(fault.encode()).hexdigest(),'binary_sha256':hashlib.sha256((out/'test-binary').read_bytes()).hexdigest(),'restored_sha256':hashlib.sha256(fixed[key]).hexdigest()}

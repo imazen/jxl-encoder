@@ -1,13 +1,11 @@
 //! Annex M classification from actual serialized zero-duration frame areas.
 #![cfg(feature = "__expert")]
+use crate::decoded_frames as decoded_extras;
+use crate::encoder_policies;
 use jxl_encoder::{
     AnimationFrame, AnimationParams, BlendMode, LosslessConfig, LossyConfig, PixelLayout,
 };
 use std::io::Write;
-#[path = "support/decoded_frames.rs"]
-mod decoded_extras;
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
 
 fn level(bytes: &[u8]) -> u8 {
     if bytes.starts_with(&[0xff, 0x0a]) {

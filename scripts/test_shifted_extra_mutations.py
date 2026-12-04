@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 import subprocess
+from ci_test_harnesses import remap_test_command
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('manifest', type=Path)
@@ -64,7 +65,7 @@ for name, needle, replacement, *selection in mutations:
             if a.instrumented:
                 command.extend(['--no-report', '--'])
             command.extend(selection[n_selector:])
-            result = subprocess.run(command, stdout=sink, stderr=subprocess.STDOUT)
+            result = subprocess.run(remap_test_command(command), stdout=sink, stderr=subprocess.STDOUT)
         assert result.returncode == 101 and 'test result: FAILED' in log.read_text(), (name, result.returncode)
         print(name + ': regression detected', flush=True)
     finally:

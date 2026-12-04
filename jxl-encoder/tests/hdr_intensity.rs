@@ -3,8 +3,7 @@ use jxl_encoder::{
     AnimationFrame, AnimationParams, ColorEncoding, ImageMetadata, LossyConfig, PixelLayout,
 };
 
-#[path = "../examples/distance_targeting_probe/decode.rs"]
-mod decode;
+use crate::decode;
 
 #[test]
 fn pq_signal_is_independent_of_intensity_metadata() {

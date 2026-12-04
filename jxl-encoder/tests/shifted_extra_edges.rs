@@ -1,13 +1,10 @@
 //! Native shifted extra grids must survive partial final groups.
 #![cfg(feature = "__expert")]
+use crate::decoded_extras;
+use crate::encoder_policies;
+use crate::pfm;
 use jxl_encoder::api::{EncoderMode, EncoderStrategy, ExtraChannel, SectionedTrees};
 use jxl_encoder::{LosslessConfig, PixelLayout, RctType};
-#[path = "support/decoded_extras.rs"]
-mod decoded_extras;
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
-#[path = "support/pfm.rs"]
-mod pfm;
 
 fn directory() -> std::path::PathBuf {
     let root = jxl_encoder::test_helpers::output_dir("shifted-extra-edges");

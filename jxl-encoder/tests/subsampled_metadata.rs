@@ -4,8 +4,7 @@
 use jxl_encoder::{ChromaSubsampling, ColorEncoding, ImageMetadata, LossyConfig, PixelLayout};
 use std::path::{Path, PathBuf};
 
-#[path = "../examples/distance_targeting_probe/decode.rs"]
-mod decode;
+use crate::decode;
 
 const MODES: [ChromaSubsampling; 3] = [
     ChromaSubsampling::Sub420,

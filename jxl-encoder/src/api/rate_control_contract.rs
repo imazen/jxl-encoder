@@ -1,9 +1,7 @@
 //! Approved request/controller integration and source-bound refusal contracts.
 use super::*;
-#[path = "../../tests/support/decoded_frames.rs"]
-mod decoded_frames;
-#[path = "../../tests/support/pfm.rs"]
-mod pfm;
+use crate::contract_decoded_frames as decoded_frames;
+use crate::contract_pfm as pfm;
 mod policies {
     //! Offered policies for issue-144 production-path checks.
     use crate::api::{EncoderImprovementsCustom, EncoderMode, EncoderStrategy};

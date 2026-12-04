@@ -15,11 +15,14 @@ categories = ["multimedia::images", "multimedia::encoding"]
 # `readme` (../README.crates.md, the generated crates.io README) is always
 # packaged by cargo even though it lives at the workspace root, outside this
 # include whitelist. The GitHub README.md stays at the repo root only.
-include = ["/src/**", "/examples/*.rs", "/examples/distance_targeting_probe/decode.rs", "/examples/zensim_diffmap_rd/*.rs", "/tests/*.rs", "/tests/support/**", "/tests/*.txt", "/tests/fixtures/*.hex", "/tests/fixtures/CMYK_PROFILE.md", "/LICENSE*"]
+include = ["/src/**", "/examples/*.rs", "/examples/distance_targeting_probe/decode.rs", "/examples/zensim_diffmap_rd/*.rs", "/tests/*.rs", "/tests/it/**", "/tests/contracts/**", "/tests/alpha_contracts/**", "/tests/geometry_contracts/**", "/tests/color_contracts/**", "/tests/env_overrides/**", "/tests/support/**", "/tests/*.txt", "/tests/fixtures/*.hex", "/tests/fixtures/CMYK_PROFILE.md", "/LICENSE*"]
 # Disable example auto-discovery so internal-only tools (e.g. picker oracle
 # calibration harnesses with sibling-repo path deps) don't break out-of-tree
 # CI builds. Examples must be listed explicitly via [[example]] below.
 autoexamples = false
+# The files in tests/*.rs are module inputs to the harnesses below.
+# Only process-isolated and disabled-feature contracts remain individual targets.
+autotests = false
 
 [dependencies]
 # W44-231: learned qf-seed sub-band admission (4-feature logistic on
@@ -3424,3 +3427,81 @@ required-features = ["__expert"]
 [[example]]
 name = "modular_width_pixel_replay"
 required-features = ["__expert"]
+
+# Consolidated integration harnesses (autodiscovery is intentionally disabled).
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[[test]]
+name = "contracts"
+path = "tests/contracts/main.rs"
+
+[[test]]
+name = "geometry_contracts"
+path = "tests/geometry_contracts/main.rs"
+
+[[test]]
+name = "color_contracts"
+path = "tests/color_contracts/main.rs"
+
+[[test]]
+name = "cmyk_default_disabled_contract"
+path = "tests/cmyk_default_disabled_contract.rs"
+
+[[test]]
+name = "optional_icc_minimal_contract"
+path = "tests/optional_icc_minimal_contract.rs"
+
+[[test]]
+name = "rate_control_feature_contract"
+path = "tests/rate_control_feature_contract.rs"
+
+[[test]]
+name = "env_overrides"
+path = "tests/env_overrides/main.rs"
+
+[[test]]
+name = "external_metric"
+path = "tests/external_metric.rs"
+
+[[test]]
+name = "loop_fixpoint"
+path = "tests/loop_fixpoint.rs"
+
+[[test]]
+name = "reconstruction_decoder_parity"
+path = "tests/reconstruction_decoder_parity.rs"
+
+[[test]]
+name = "fuzz_regression"
+path = "tests/fuzz_regression.rs"
+
+[[test]]
+name = "w44_213_runtime_tuning_wiring"
+path = "tests/w44_213_runtime_tuning_wiring.rs"
+
+[[test]]
+name = "w44_221_tier2_knob_expander"
+path = "tests/w44_221_tier2_knob_expander.rs"
+
+[[test]]
+name = "w44_221_tier2_knob_nondefault"
+path = "tests/w44_221_tier2_knob_nondefault.rs"
+
+[[test]]
+name = "w44_222_decoder_roundtrip"
+path = "tests/w44_222_decoder_roundtrip.rs"
+
+[[test]]
+name = "w44_222_with_knobs_builder"
+path = "tests/w44_222_with_knobs_builder.rs"
+
+[[test]]
+name = "w44_228b_per_stratum_knobs"
+path = "tests/w44_228b_per_stratum_knobs.rs"
+
+
+[[test]]
+name = "alpha_contracts"
+path = "tests/alpha_contracts/main.rs"

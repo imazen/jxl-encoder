@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 import subprocess
+from ci_test_harnesses import remap_test_command
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument("manifest", type=Path)
@@ -44,7 +45,7 @@ for label, path, changed, kind, test in mutations:
             command.append("frame_header_contract")
         command += [test, "--", "--nocapture"]
         with (a.logs / f"{label}.log").open("x") as log:
-            result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)
+            result = subprocess.run(remap_test_command(command), stdout=log, stderr=subprocess.STDOUT)
         output = (a.logs / f"{label}.log").read_text()
         if result.returncode != 101 or "test result: FAILED" not in output:
             raise RuntimeError(f"{label}: expected regression failure, rc={result.returncode}")

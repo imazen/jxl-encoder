@@ -856,3 +856,17 @@ mod issue68_regression_tests;
 #[cfg(all(test, feature = "__expert"))]
 #[path = "effort_expert_tests.rs"]
 mod effort_expert_tests;
+
+// Unit contract observers shared across API, modular and VarDCT tests.
+#[cfg(all(
+    test,
+    any(feature = "rate-control", all(feature = "__expert", feature = "std"))
+))]
+#[path = "../tests/support/decoded_frames.rs"]
+pub(crate) mod contract_decoded_frames;
+#[cfg(all(
+    test,
+    any(feature = "rate-control", all(feature = "__expert", feature = "std"))
+))]
+#[path = "../tests/support/pfm.rs"]
+pub(crate) mod contract_pfm;

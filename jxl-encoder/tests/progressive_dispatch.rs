@@ -1,16 +1,13 @@
 //! An explicit progressive request must reach the emitted frame pass schedule.
 #![cfg(feature = "__expert")]
+use crate::decoded_extras;
+use crate::encoder_policies;
+use crate::pfm;
 use jxl_encoder::{LossyConfig, PixelLayout, ProgressiveMode};
 use std::{
     io::Write,
     path::{Path, PathBuf},
 };
-#[path = "support/decoded_extras.rs"]
-mod decoded_extras;
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
-#[path = "support/pfm.rs"]
-mod pfm;
 fn directory() -> PathBuf {
     let root = jxl_encoder::test_helpers::output_dir("progressive-dispatch");
     std::fs::create_dir_all(&root).unwrap();

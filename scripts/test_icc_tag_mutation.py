@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 import subprocess
+from ci_test_harnesses import remap_test_command
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('manifest', type=Path)
@@ -18,9 +19,9 @@ assert original.count(needle) == 1
 try:
     source.write_text(original.replace(needle, '    if pos + 4 <= size {', 1))
     with a.log.open('x') as log:
-        result = subprocess.run(['cargo', 'test', '--locked', '--manifest-path', str(a.manifest),
+        result = subprocess.run(remap_test_command(['cargo', 'test', '--locked', '--manifest-path', str(a.manifest),
             '-p', 'jxl-encoder', '--features', '__expert,jpeg-reencoding,chroma-subsampling',
-            '--test', 'icc_tag_contract'], stdout=log, stderr=subprocess.STDOUT)
+            '--test', 'icc_tag_contract']), stdout=log, stderr=subprocess.STDOUT)
     text = a.log.read_text()
     assert result.returncode == 101 and 'test result: FAILED' in text, result.returncode
     for test in ['truncated_icc_tag_table_uses_opaque_prediction',

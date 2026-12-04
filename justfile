@@ -2,7 +2,7 @@
 
 # Caller supplies an isolated pinned source closure and resource controls.
 frame-header-check manifest="Cargo.toml" features="__expert":
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features {{quote(features)}} --test frame_header_contract -- --nocapture
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features {{quote(features)}} --test geometry_contracts -- frame_header_contract:: --nocapture
 
 color-header-check manifest="Cargo.toml":
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --lib headers::color_encoding::tests
@@ -13,18 +13,18 @@ color-description-probe space output manifest="Cargo.toml":
 
 color-contract-check manifest="Cargo.toml":
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --lib
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test frame_header_contract
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts -- frame_header_contract::
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test it hash_lock
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test it strategy_libjxl
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals --test it divergence_table_drift
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --lib --test frame_header_contract --example color_description_probe -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --lib --test geometry_contracts --example color_description_probe -- -D warnings
     python3 -m unittest discover -s scripts -p 'test_jxl*.py'
 
 color-contract-feature-check manifest="Cargo.toml":
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert --test frame_header_contract
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert --lib --test frame_header_contract -- -D warnings
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling --test subsampled_metadata
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling --lib --test subsampled_metadata -- -D warnings
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert --test geometry_contracts -- frame_header_contract::
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert --lib --test geometry_contracts -- -D warnings
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling --test contracts -- subsampled_metadata::
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling --lib --test contracts -- -D warnings
 
 color-payload-controls rgb xyb unknown output:
     python3 scripts/check_color_description_payloads.py {{quote(rgb)}} {{quote(xyb)}} {{quote(unknown)}} {{quote(output)}}
@@ -37,14 +37,14 @@ color-header-mutations manifest logs:
 
 color-header-coverage manifest output:
     cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --lib --no-report -- headers::color_encoding::tests
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test frame_header_contract --no-report -- explicit_icc_flag
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- explicit_icc_flag
     cargo llvm-cov report --manifest-path {{quote(manifest)}} --json --output-path {{quote(output)}}
 
 color-header-oracle source build output:
     python3 scripts/frame_header_oracle.py --component color_header {{quote(source)}} {{quote(build)}} {{quote(output)}}
 
 frame-header-lint manifest="Cargo.toml":
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --lib --test frame_header_contract -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --lib --test geometry_contracts -- -D warnings
 
 frame-header-oracle source build output:
     python3 scripts/frame_header_oracle.py {{quote(source)}} {{quote(build)}} {{quote(output)}}
@@ -54,7 +54,7 @@ frame-header-mutations manifest logs:
 
 frame-header-coverage manifest output:
     cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --lib --no-report -- headers::frame_header::tests
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test frame_header_contract --no-report
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- frame_header_contract::
     cargo llvm-cov report --manifest-path {{quote(manifest)}} --json --output-path {{quote(output)}}
 
 reference-tools-check manifest="Cargo.toml":
@@ -69,22 +69,22 @@ icc-tag-mutation manifest log:
 
 icc-tag-coverage manifest output:
     cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --lib --no-report -- icc::tests
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test icc_tag_contract --no-report
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test color_contracts --no-report -- icc_tag_contract::
     cargo llvm-cov report --manifest-path {{quote(manifest)}} --json --output-path {{quote(output)}}
 
 icc-tag-check manifest="Cargo.toml":
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --lib
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test icc_tag_contract
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test color_contracts -- icc_tag_contract::
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test it icc_
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test it hash_lock
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test it strategy_libjxl
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals --test it divergence_table_drift
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --lib --test icc_tag_contract -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --lib --test color_contracts -- -D warnings
 
 icc-tag-feature-check manifest="Cargo.toml":
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert --test icc_tag_contract
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling --test icc_tag_contract
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling --lib --test icc_tag_contract -- -D warnings
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert --test color_contracts -- icc_tag_contract::
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling --test color_contracts -- icc_tag_contract::
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling --lib --test color_contracts -- -D warnings
 
 # Independent decoder controls require verified CJXL_PATH/DJXL_PATH on macOS.
 fixed-point-baseline manifest="Cargo.toml":
@@ -149,7 +149,7 @@ api-doc-check:
 
 # Explicit release matrix: natural input, pathological patterns, retained outputs.
 prepublish-matrix photo artifacts manifest="Cargo.toml" features="__expert,corpus-tests,parallel" *cargo_args:
-    TMPDIR="$HOME/tmp" CARGO_BUILD_JOBS=4 RAYON_NUM_THREADS=4 CARGO_TARGET_DIR="{{justfile_directory()}}/target" CJXL_PATH="{{justfile_directory()}}/.ci-libjxl/tools/cjxl" DJXL_PATH="{{justfile_directory()}}/.ci-libjxl/tools/djxl" JXL_AUDIT_PHOTO="{{photo}}" JXL_AUDIT_ARTIFACTS="{{artifacts}}" nice -n 19 cargo test --manifest-path "{{manifest}}" --locked -p jxl-encoder --features "{{features}}" {{cargo_args}} --test prepublish_matrix -- --test-threads=1 --nocapture
+    TMPDIR="$HOME/tmp" CARGO_BUILD_JOBS=4 RAYON_NUM_THREADS=4 CARGO_TARGET_DIR="{{justfile_directory()}}/target" CJXL_PATH="{{justfile_directory()}}/.ci-libjxl/tools/cjxl" DJXL_PATH="{{justfile_directory()}}/.ci-libjxl/tools/djxl" JXL_AUDIT_PHOTO="{{photo}}" JXL_AUDIT_ARTIFACTS="{{artifacts}}" nice -n 19 cargo test --manifest-path "{{manifest}}" --locked -p jxl-encoder --features "{{features}}" {{cargo_args}} --test contracts -- prepublish_matrix:: --nocapture
 
 # A selected compile permutation; callers record each feature list and exit status.
 prepublish-feature-check features manifest="Cargo.toml":
@@ -157,7 +157,7 @@ prepublish-feature-check features manifest="Cargo.toml":
 
 # Validate retained benchmark bitstreams outside the timed process.
 prepublish-perf-roundtrip tables manifest="Cargo.toml" side="both":
-    TMPDIR="$HOME/tmp" CARGO_BUILD_JOBS=4 RAYON_NUM_THREADS=4 CARGO_TARGET_DIR="{{justfile_directory()}}/target" DJXL_PATH="{{justfile_directory()}}/.ci-libjxl/tools/djxl" JXL_AUDIT_PERF_TSVS="{{tables}}" JXL_AUDIT_PERF_SIDE="{{side}}" nice -n 19 cargo test --locked --manifest-path "{{manifest}}" -p jxl-encoder --features corpus-tests --test prepublish_perf_roundtrip -- --nocapture
+    TMPDIR="$HOME/tmp" CARGO_BUILD_JOBS=4 RAYON_NUM_THREADS=4 CARGO_TARGET_DIR="{{justfile_directory()}}/target" DJXL_PATH="{{justfile_directory()}}/.ci-libjxl/tools/djxl" JXL_AUDIT_PERF_TSVS="{{tables}}" JXL_AUDIT_PERF_SIDE="{{side}}" nice -n 19 cargo test --locked --manifest-path "{{manifest}}" -p jxl-encoder --features corpus-tests --test contracts -- prepublish_perf_roundtrip:: --nocapture
 
 # Wide integer bounds, primary/reference decode and admission ordering.
 wide-integer-check manifest="Cargo.toml":
@@ -217,7 +217,7 @@ pq-ramp-quality djxl before after out:
     python3 scripts/compare_pq_dc_ramp.py {{quote(djxl)}} {{quote(before)}} {{quote(after)}} {{quote(out)}}
 
 pq-dc-contract manifest="Cargo.toml":
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --test animation_contract saturated_pq_keeps_dark_channels -- --nocapture
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --test geometry_contracts saturated_pq_keeps_dark_channels -- --nocapture
 
 # Caller supplies the frozen sibling closure, v0.12 tools, flock and run-heavy.
 pq-dc-validation manifest="Cargo.toml":
@@ -278,28 +278,29 @@ gain-map-bundle-check manifest="Cargo.toml":
     cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features hdr-gainmap,jpeg-reencoding --lib --test it -- -D warnings
 
 animation-hdr-loop-check manifest="Cargo.toml":
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features std,butteraugli-loop --test animation_contract
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --lib --test animation_contract -- -D warnings
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features std,butteraugli-loop --test geometry_contracts -- animation_contract::
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --lib --test geometry_contracts -- -D warnings
 
 hdr-loop-override-check manifest="Cargo.toml":
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --lib packed_reference_matches_strided_reconstruction
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features std,butteraugli-loop --test hdr_loop_override
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features std,butteraugli-loop --test contracts -- hdr_loop_override::
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features std,butteraugli-loop --test it hdr_vdp2
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --lib --test hdr_loop_override -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --lib --test contracts -- -D warnings
 
 hdr-intensity-check manifest="Cargo.toml":
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --test hdr_intensity --test hdr_metadata_validation -- --nocapture
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --test contracts -- hdr_intensity:: hdr_metadata_validation:: --nocapture
 
 # Caller supplies pinned siblings, v0.12 tools, flock and run-heavy controls.
 subsampled-metadata-check manifest="Cargo.toml":
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features jpeg-reencoding,chroma-subsampling --test subsampled_odd_shapes --test subsampled_metadata
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features jpeg-reencoding,chroma-subsampling --lib --test subsampled_odd_shapes --test subsampled_metadata -- -D warnings
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features jpeg-reencoding,chroma-subsampling --test contracts -- subsampled_odd_shapes:: subsampled_metadata::
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features jpeg-reencoding,chroma-subsampling --lib --test contracts -- -D warnings
 
 # backend is chroma-subsampling (MoxCMS) or cms-lcms (Rust Little CMS).
 rgb-icc-backend-check backend manifest="Cargo.toml":
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features "__expert,jpeg-reencoding,{{backend}}" --lib api::cms::
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features "__expert,jpeg-reencoding,{{backend}}" --test optional_icc_minimal_contract --test subsampled_odd_shapes --test subsampled_metadata
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features "__expert,jpeg-reencoding,{{backend}}" --test source_color_contract optional_icc:: -- --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features "__expert,jpeg-reencoding,{{backend}}" --test optional_icc_minimal_contract
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features "__expert,jpeg-reencoding,{{backend}}" --test contracts -- subsampled_odd_shapes:: subsampled_metadata::
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features "__expert,jpeg-reencoding,{{backend}}" --test color_contracts optional_icc::
 
 libjxl-cfl-dc-oracle source build out:
     c++ -std=c++17 -O1 -ffp-contract=off -no-pie -I{{quote(source)}} -I{{quote(build + "/lib/include")}} -I{{quote(source + "/third_party/highway")}} scripts/libjxl_cfl_dc.cc {{quote(build + "/lib/CMakeFiles/jxl_enc-obj.dir/jxl/enc_modular.cc.o")}} {{quote(build + "/lib/CMakeFiles/jxl_dec-obj.dir/jxl/quantizer.cc.o")}} {{quote(build + "/lib/CMakeFiles/jxl_dec-obj.dir/jxl/quant_weights.cc.o")}} {{quote(build + "/lib/CMakeFiles/jxl_dec-obj.dir/jxl/memory_manager_internal.cc.o")}} -Wl,--unresolved-symbols=ignore-all -o {{quote(out)}}
@@ -321,15 +322,16 @@ gradient-dc-check manifest="Cargo.toml":
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --lib gradient_dc_matches_unmodified_libjxl_object
 
 metric-domain-check manifest="Cargo.toml":
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __external_metric --test metric_color_domain --test external_metric
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __external_metric --test external_metric
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __external_metric --test color_contracts -- metric_color_domain::
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --lib
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals --test it hash_lock
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals --test it strategy_libjxl
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals --test it divergence_table_drift
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --test animation_contract
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --test geometry_contracts -- animation_contract::
 
 metric-domain-lint manifest="Cargo.toml":
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --lib --test metric_color_domain --features __external_metric,ssim2-loop,zensim-loop -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --lib --test color_contracts --features __external_metric,ssim2-loop,zensim-loop -- -D warnings
     cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience --lib -- -D warnings
 
 issue128-check manifest="Cargo.toml":
@@ -751,7 +753,7 @@ fuzz-seed manifest output:
     TMPDIR="$HOME/tmp" nice -n 19 uv run --with pillow python scripts/seed_encoder_fuzz.py {{manifest}} {{output}} --build-commit "$(jj log --no-graph -r @ -T commit_id)"
 
 production-resources manifest="Cargo.toml":
-    TMPDIR="$HOME/tmp" CARGO_TARGET_DIR="{{justfile_directory()}}/target" RAYON_NUM_THREADS=4 DJXL_PATH="{{justfile_directory()}}/.ci-libjxl/tools/djxl" CARGO_BUILD_JOBS=4 nice -n 19 cargo test --locked --manifest-path "{{manifest}}" -p jxl-encoder --features corpus-tests,parallel --test production_resources -- --test-threads=1 --nocapture
+    TMPDIR="$HOME/tmp" CARGO_TARGET_DIR="{{justfile_directory()}}/target" RAYON_NUM_THREADS=4 DJXL_PATH="{{justfile_directory()}}/.ci-libjxl/tools/djxl" CARGO_BUILD_JOBS=4 nice -n 19 cargo test --locked --manifest-path "{{manifest}}" -p jxl-encoder --features corpus-tests,parallel --test contracts -- production_resources:: --nocapture
 
 # Local release checks preserve the package error as a release blocker.
 release-semver *args:
@@ -1040,12 +1042,12 @@ gradient-float-check:
 
 # Uses the same locked source closure as CI; caller provides verified v0.12 tools.
 native-orientation-animation-check manifest="Cargo.toml":
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --test native_orientation animation_metadata_preserves_native_orientation
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --test contracts animation_metadata_preserves_native_orientation
 
 native-orientation-check manifest="Cargo.toml":
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features jpeg-reencoding,chroma-subsampling --test native_orientation
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features jpeg-reencoding,chroma-subsampling --test contracts -- native_orientation::
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features jpeg-reencoding --test it jpeg_gainmap::
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features jpeg-reencoding,chroma-subsampling --test native_orientation -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features jpeg-reencoding,chroma-subsampling --test contracts -- -D warnings
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder -- --check
 
 # Diagnostic v0.12 decoder with failure locations; caller supplies run-heavy controls.
@@ -1058,7 +1060,7 @@ libjxl-original-profile-oracle source build out:
     c++ -std=c++17 -O1 scripts/libjxl_original_profile.cc -I{{quote(source + "/lib/include")}} -I{{quote(build + "/lib/include")}} -L{{quote(build + "/lib")}} -Wl,-rpath,{{quote(build + "/lib")}} -ljxl -ljxl_cms -o {{quote(out)}}
 
 native-orientation-icc-check manifest oracle:
-    LIBJXL_ORIGINAL_PROFILE_ORACLE={{quote(oracle)}} cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features corpus-tests,butteraugli-loop --test native_orientation original_icc_orientation_control -- --exact
+    LIBJXL_ORIGINAL_PROFILE_ORACLE={{quote(oracle)}} cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features corpus-tests,butteraugli-loop --test contracts native_orientation::original_icc_orientation_control -- --exact
 
 # Preserve the pinned sibling graph while checking zero-allocation budgets.
 zeroed-alloc-check:
@@ -1103,20 +1105,20 @@ ci-iteration-regressions manifest="Cargo.toml":
 # Profile-model checks include refusal and valid/canonicalized producer controls.
 icc-model-check manifest="Cargo.toml":
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling --lib headers::file_header::tests
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling --test color_profile_contract --test icc_tag_contract --test frame_header_contract
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling --lib --test color_profile_contract --test icc_tag_contract --test frame_header_contract -- -D warnings
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling --test color_contracts --test geometry_contracts -- color_profile_contract:: icc_tag_contract:: frame_header_contract::
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling --lib --test color_contracts --test geometry_contracts -- -D warnings
 
 icc-model-feature-check manifest="Cargo.toml":
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert --test color_profile_contract
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling,__pre_quantized --test color_profile_contract
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling,__pre_quantized --lib --test color_profile_contract -- -D warnings
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert --test color_contracts -- color_profile_contract::
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling,__pre_quantized --test color_contracts -- color_profile_contract::
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling,__pre_quantized --lib --test color_contracts -- -D warnings
 
 icc-model-mutations manifest logs:
     python3 scripts/test_icc_model_mutations.py {{quote(manifest)}} {{quote(logs)}}
 
 icc-model-coverage manifest output:
     cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling,__pre_quantized --lib --no-report -- headers::file_header::tests
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling,__pre_quantized --test color_profile_contract --no-report
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling,__pre_quantized --test color_contracts --no-report -- color_profile_contract::
     cargo llvm-cov report --manifest-path {{quote(manifest)}} --json --output-path {{quote(output)}}
 
 icc-model-cli-check manifest="Cargo.toml":
@@ -1130,7 +1132,7 @@ extra-edge-unit manifest="Cargo.toml":
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --lib shifted_region_oracle_tests -- --nocapture
 
 extra-edge-check manifest="Cargo.toml":
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test shifted_extra_edges -- --nocapture
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts -- shifted_extra_edges:: --nocapture
 
 extra-edge-cli-check manifest="Cargo.toml":
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder-cli --test shifted_alpha -- --nocapture
@@ -1140,7 +1142,7 @@ extra-edge-validation manifest="Cargo.toml":
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals --test it hash_lock
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals --test it strategy_libjxl_byte_lock
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals --test it divergence_table_drift
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --lib --test shifted_extra_edges -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --lib --test geometry_contracts -- -D warnings
     cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder-cli --test shifted_alpha -- -D warnings
 
 extra-edge-mutations manifest logs:
@@ -1151,7 +1153,7 @@ extra-edge-mutation-cli manifest logs:
 
 extra-edge-coverage manifest output:
     cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --lib --no-report -- shifted_region_oracle_tests
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test shifted_extra_edges --no-report
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- shifted_extra_edges::
     cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder-cli --features jxl_encoder/__expert --test shifted_alpha --no-report
     cargo llvm-cov report --manifest-path {{quote(manifest)}} --json --output-path {{quote(output)}}
 
@@ -1190,7 +1192,7 @@ ans-cancellation-validation manifest:
     cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,parallel-tree-learning --lib --no-report -- cancellation_144
 
 squeeze-contract-check manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_contract --no-report -- --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- squeeze_contract:: --nocapture --test-threads=1
 
 squeeze-params-oracle source build output:
     python3 scripts/frame_header_oracle.py --component squeeze_params {{quote(source)}} {{quote(build)}} {{quote(output)}}
@@ -1207,9 +1209,9 @@ extra-edge-final-coverage manifest output:
     just extra-edge-coverage {{quote(manifest)}} {{quote(output)}}
 
 request-cancellation-check manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test request_cancellation --no-report
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,parallel-tree-learning --test request_cancellation --no-report
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding --test request_cancellation --no-report
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- request_cancellation::
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,parallel-tree-learning --test geometry_contracts --no-report -- request_cancellation::
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding --test geometry_contracts --no-report -- request_cancellation::
 
 request-cancellation-mutation manifest log only="still":
     python3 scripts/test_request_stop_mutation.py {{quote(manifest)}} {{quote(log)}} --only {{quote(only)}}
@@ -1222,20 +1224,20 @@ extra-edge-final-validation manifest:
     cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals --test it --no-report -- hash_lock
     cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals --test it --no-report -- strategy_libjxl_byte_lock
     cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals --test it --no-report -- divergence_table_drift
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --test shifted_extra_edges --no-report
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,parallel-tree-learning --test shifted_extra_edges --no-report -- threaded_shifted_routes
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --test geometry_contracts --no-report -- shifted_extra_edges::
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,parallel-tree-learning --test geometry_contracts --no-report -- threaded_shifted_routes
 
 animation-cancellation-check manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test request_cancellation --no-report -- animation_requests --nocapture
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- animation_requests --nocapture
 
 jpeg-cancellation-check manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding --test request_cancellation --no-report -- jpeg_ --nocapture
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding --test geometry_contracts --no-report -- jpeg_ --nocapture
 
 low-level-cancellation-check manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding --test request_cancellation --no-report -- low_level_jpeg_operations --nocapture
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding --test geometry_contracts --no-report -- low_level_jpeg_operations --nocapture
 
 request-cancellation-lint manifest coverage_env:
-    bash -c 'set -e; source "$1"; export CARGO_TARGET_DIR="$CARGO_LLVM_COV_TARGET_DIR"; cargo clippy --locked --manifest-path "$2" -p jxl-encoder --features __expert,jpeg-reencoding,parallel,parallel-tree-learning --lib --test request_cancellation --test shifted_extra_edges --example shifted_extra_cmyk -- -D warnings; cargo check --locked --manifest-path "$2" -p jxl-encoder --no-default-features --features std,convenience --lib' _ {{quote(coverage_env)}} {{quote(manifest)}}
+    bash -c 'set -e; source "$1"; export CARGO_TARGET_DIR="$CARGO_LLVM_COV_TARGET_DIR"; cargo clippy --locked --manifest-path "$2" -p jxl-encoder --features __expert,jpeg-reencoding,parallel,parallel-tree-learning --lib --test geometry_contracts --example shifted_extra_cmyk -- -D warnings; cargo check --locked --manifest-path "$2" -p jxl-encoder --no-default-features --features std,convenience --lib' _ {{quote(coverage_env)}} {{quote(manifest)}}
 
 request-cancellation-unit manifest:
     cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding --lib --no-report -- request_stop_tests
@@ -1244,10 +1246,10 @@ coverage-code-window report function suffix first last:
     python3 scripts/coverage_function_regions.py {{quote(report)}} {{quote(function)}} --file-suffix {{quote(suffix)}} --start-line {{first}} --end-line {{last}}
 
 squeeze-tall-contract-check manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_contract --no-report -- squeeze_bands --nocapture
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- squeeze_bands --nocapture
 
 squeeze-f32-contract-check manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_contract --no-report -- f32_squeeze_admission --nocapture
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- f32_squeeze_admission --nocapture
 
 extra-edge-cli-selected-check manifest coverage_env:
     cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder-cli --test shifted_alpha --no-report
@@ -1263,7 +1265,7 @@ squeeze-begin-fields oracle output:
     set -C; {{quote(oracle)}} --begin-fields > {{quote(output)}}
 
 squeeze-count-contract-check manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_contract --no-report -- twenty_channel --nocapture
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- twenty_channel --nocapture
 
 squeeze-wire-vectors oracle output:
     set -C; {{quote(oracle)}} --wire > {{quote(output)}}
@@ -1273,7 +1275,7 @@ squeeze-descriptor-unit manifest:
     cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --lib --no-report -- squeeze_field_tests
 
 squeeze-count-matrix manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_count_matrix --no-report -- every_policy --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- every_policy --nocapture --test-threads=1
 
 squeeze-no-debug-control manifest:
     python3 scripts/test_encoder_without_checks.py {{quote(manifest)}}
@@ -1282,14 +1284,14 @@ squeeze-no-debug-f32-control manifest:
     python3 scripts/test_encoder_without_checks.py {{quote(manifest)}} --include-f32
 
 squeeze-count-feature-controls manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,parallel-tree-learning --test squeeze_count_matrix --no-report -- larger_squeeze_defaults --nocapture --test-threads=1
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_count_matrix --no-report -- unsafe_implicit_dimensions --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,parallel-tree-learning --test geometry_contracts --no-report -- larger_squeeze_defaults --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- unsafe_implicit_dimensions --nocapture --test-threads=1
 
 squeeze-layout-controls manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_layouts --no-report -- --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- squeeze_layouts:: --nocapture --test-threads=1
 
 squeeze-lf-count-controls manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_lf_count --no-report -- --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- squeeze_lf_count:: --nocapture --test-threads=1
 
 lf-squeeze-color-oracle source build output:
     python3 scripts/frame_header_oracle.py --component lf_squeeze_color {{quote(source)}} {{quote(build)}} {{quote(output)}}
@@ -1304,26 +1306,26 @@ squeeze-descriptor-mutations manifest out:
 squeeze-descriptor-validation manifest:
     cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --lib --no-report -- default_squeeze_wire_tests --test-threads=1
     cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --lib --no-report -- squeeze_field_tests --test-threads=1
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_count_matrix --test squeeze_layouts --test squeeze_lf_count --no-report -- --test-threads=1
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_contract --no-report -- twenty_channel --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts   --no-report -- squeeze_count_matrix:: squeeze_layouts:: squeeze_lf_count:: --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- twenty_channel --test-threads=1
     cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --lib --no-report -- --test-threads=1
     cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals --test it --no-report -- hash_lock --test-threads=1
     cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals --test it --no-report -- strategy_libjxl_byte_lock --test-threads=1
     cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals --test it --no-report -- divergence_table_drift --test-threads=1
 
 squeeze-descriptor-minimal manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --test squeeze_count_matrix --test squeeze_layouts --test squeeze_lf_count --no-report -- --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --test geometry_contracts   --no-report -- squeeze_count_matrix:: squeeze_layouts:: squeeze_lf_count:: --test-threads=1
 
 squeeze-descriptor-lint manifest:
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,parallel-tree-learning --lib --test squeeze_contract --test squeeze_count_matrix --test squeeze_layouts --test squeeze_lf_count --test squeeze_reference --example shifted_extra_cmyk -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,parallel-tree-learning --lib --test geometry_contracts     --example shifted_extra_cmyk -- -D warnings
 
 squeeze-native-reference-controls manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_reference --no-report -- --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- squeeze_reference:: --nocapture --test-threads=1
 
 squeeze-descriptor-additional manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_reference --no-report -- --nocapture --test-threads=1
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_count_matrix --no-report -- maximum_admitted --nocapture --test-threads=1
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_lf_count --no-report -- --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- squeeze_reference:: --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- maximum_admitted --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- squeeze_lf_count:: --nocapture --test-threads=1
     cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --lib --no-report -- default_squeeze_wire_tests --test-threads=1
 
 
@@ -1336,14 +1338,14 @@ coverage-from-archive llvm_directory archive output:
     python3 scripts/coverage_from_archive.py {{quote(llvm_directory)}} {{quote(archive)}} {{quote(output)}}
 
 squeeze-f32-route-controls manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_f32_routes --no-report -- --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- squeeze_f32_routes:: --nocapture --test-threads=1
 
 squeeze-generator-edge-controls manifest:
     cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --lib --no-report -- default_squeeze_wire_tests --test-threads=1
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_count_matrix --no-report -- lower_count_one_axis --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- lower_count_one_axis --nocapture --test-threads=1
 
 squeeze-group-geometry-controls manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_group_geometry --no-report -- --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- squeeze_group_geometry:: --nocapture --test-threads=1
 
 squeeze-rct-isolated manifest revision output:
     python3 scripts/validate_squeeze_rct_isolated.py {{quote(manifest)}} {{quote(revision)}} {{quote(output)}}
@@ -1355,7 +1357,7 @@ squeeze-rct-unchecked manifest revision output:
     python3 scripts/validate_squeeze_rct_isolated.py {{quote(manifest)}} {{quote(revision)}} {{quote(output)}} --unchecked --end-before 1
 
 issue144-production-contracts manifest profile="test":
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --profile {{quote(profile)}} --features __expert,__internals,jpeg-reencoding,parallel,parallel-tree-learning --test frame_header_contract --test color_profile_contract --test icc_tag_contract --test request_cancellation --test shifted_extra_edges --test squeeze_reference --test squeeze_f32_routes -- --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --profile {{quote(profile)}} --features __expert,__internals,jpeg-reencoding,parallel,parallel-tree-learning --test geometry_contracts --test color_contracts      -- frame_header_contract:: color_profile_contract:: icc_tag_contract:: request_cancellation:: shifted_extra_edges:: squeeze_reference:: squeeze_f32_routes::
 
 squeeze-rct-isolated-contracts manifest revision output:
     python3 scripts/validate_squeeze_rct_isolated.py {{quote(manifest)}} {{quote(revision)}} {{quote(output)}} --contracts
@@ -1378,22 +1380,22 @@ squeeze-group-unit-controls manifest:
     cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --lib --no-report -- group_schedule_tests --test-threads=1
 
 squeeze-group-regressions manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_contract --test squeeze_group_geometry --no-report -- --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- squeeze_contract:: squeeze_group_geometry:: --nocapture --test-threads=1
 
 squeeze-group-policy-controls manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_group_geometry --no-report -- every_policy --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- every_policy --nocapture --test-threads=1
 
 squeeze-group-entry-controls manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_group_geometry --no-report -- supported_layouts --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- supported_layouts --nocapture --test-threads=1
 
 squeeze-group-size-controls manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_group_geometry --no-report -- all_group_sizes --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- all_group_sizes --nocapture --test-threads=1
 
 squeeze-gray-band-diagnostic manifest:
-    RUST_BACKTRACE=1 cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_group_geometry --no-report -- grayscale_global_band_diagnostic --nocapture --test-threads=1
+    RUST_BACKTRACE=1 cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- grayscale_global_band_diagnostic --nocapture --test-threads=1
 
 squeeze-gray-independent-controls manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_group_geometry --no-report -- grayscale_global_bands_in_independent_decoders --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- grayscale_global_bands_in_independent_decoders --nocapture --test-threads=1
 
 squeeze-gray-native-oracle source build output:
     python3 scripts/frame_header_oracle.py --component squeeze_gray_geometry {{quote(source)}} {{quote(build)}} {{quote(output)}}
@@ -1403,17 +1405,17 @@ squeeze-gray-native-controls manifest:
     just squeeze-gray-independent-controls {{quote(manifest)}}
 
 squeeze-gray-native-decoder manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_group_geometry --no-report -- native_decoder_grayscale_global_bands_diagnostic --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- native_decoder_grayscale_global_bands_diagnostic --nocapture --test-threads=1
 
 # Public CMS admission versus internal raw ICC storage, pinned v0.12 objects.
 icc-raw-policy-oracle source build output:
     python3 scripts/frame_header_oracle.py --component icc_policy {{quote(source)}} {{quote(build)}} {{quote(output)}}
 
 squeeze-native-decoder-controls manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_group_geometry --no-report -- native_decoder_grayscale --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- native_decoder_grayscale --nocapture --test-threads=1
 
 squeeze-group-animation-controls manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_group_geometry --no-report -- integer_animation_routes --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- integer_animation_routes --nocapture --test-threads=1
 
 squeeze-repaired-layout-animation-controls manifest:
     just squeeze-group-entry-controls {{quote(manifest)}}
@@ -1427,20 +1429,20 @@ decoder-pin-baseline manifest revision out:
     python3 scripts/validate_squeeze_rct_isolated.py {{quote(manifest)}} {{quote(revision)}} {{quote(out)}} --start-at 2
 
 squeeze-group-planar-controls manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_group_geometry --no-report -- planar_integer_entries --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- planar_integer_entries --nocapture --test-threads=1
 
 squeeze-group-final-callers manifest:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder
     just squeeze-group-animation-controls {{quote(manifest)}}
     just squeeze-group-planar-controls {{quote(manifest)}}
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_layouts --no-report -- grayscale_with_a_shifted_first_extra --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- grayscale_with_a_shifted_first_extra --nocapture --test-threads=1
 
 # Supply only completed profiles and their exact executable/source versions.
 preserve-test-evidence source_root output args:
     python3 scripts/preserve_test_evidence.py {{quote(source_root)}} {{quote(output)}} {{args}}
 
 squeeze-group-parallel-controls manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,parallel-tree-learning --test squeeze_group_geometry --no-report -- tall_group_routes_observe --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,parallel-tree-learning --test geometry_contracts --no-report -- tall_group_routes_observe --nocapture --test-threads=1
 
 squeeze-group-unit-evidence manifest output coverage_env:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder
@@ -1450,7 +1452,7 @@ squeeze-group-parallel-evidence manifest output coverage_env:
     bash -c 'set -e; source "$1"; export CARGO_TARGET_DIR="$CARGO_LLVM_COV_TARGET_DIR"; python3 scripts/run_selected_test_evidence.py "$2" "$3" tall_group_routes_observe --test-target squeeze_group_geometry --features __expert,parallel,parallel-tree-learning' _ {{quote(coverage_env)}} {{quote(manifest)}} {{quote(output)}}
 
 squeeze-group-final-lint manifest:
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,parallel-tree-learning --lib --test squeeze_contract --test squeeze_count_matrix --test squeeze_group_geometry --test squeeze_layouts --test squeeze_lf_count --test squeeze_reference --example shifted_extra_cmyk -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,parallel-tree-learning --lib --test geometry_contracts      --example shifted_extra_cmyk -- -D warnings
 
 squeeze-group-final-mechanics manifest parallel_output mutation_output unit_evidence unit_coverage coverage_env llvm_directory:
     just coverage-from-archive {{quote(llvm_directory)}} {{quote(unit_evidence)}} {{quote(unit_coverage)}}
@@ -1464,7 +1466,7 @@ squeeze-group-mechanics-resume manifest output mutation_output coverage_env:
     bash -c 'set -e; source "$1"; export CARGO_TARGET_DIR="$CARGO_LLVM_COV_TARGET_DIR"; just squeeze-group-final-lint "$2"' _ {{quote(coverage_env)}} {{quote(manifest)}}
 
 squeeze-group-one-axis-controls manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_group_geometry --no-report -- one_pixel_axes --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- one_pixel_axes --nocapture --test-threads=1
 
 squeeze-group-cutoff-mutation manifest out:
     python3 scripts/test_squeeze_mutation.py {{quote(manifest)}} {{quote(out)}} --case group-prefix-cutoff
@@ -1479,22 +1481,22 @@ squeeze-group-region-report report:
     python3 scripts/coverage_function_regions.py {{quote(report)}} default_squeeze_params_for_groups squeeze_geometry_step squeeze_group_geometry_fits --file-suffix modular/squeeze.rs
 
 squeeze-patch-caller-controls manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test squeeze_group_geometry --no-report -- winning_patch_hosts --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test geometry_contracts --no-report -- winning_patch_hosts --nocapture --test-threads=1
 
 squeeze-final-feature-check manifest:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder
     just squeeze-patch-caller-controls {{quote(manifest)}}
     python3 scripts/test_encoder_without_checks.py {{quote(manifest)}} --include-f32
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --test squeeze_contract --test squeeze_lf_count --no-report -- --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --test geometry_contracts --no-report -- squeeze_contract:: squeeze_lf_count:: --test-threads=1
     cargo check --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features
 
 alpha-squeeze-edge-regression manifest:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test alpha_squeeze_contract --no-report -- --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test alpha_contracts --no-report -- alpha_squeeze_contract:: --nocapture --test-threads=1
 
 squeeze-rust1100-lint manifest:
     cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} --workspace --all-targets -- -D warnings
-    cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,parallel,parallel-tree-learning --lib --test squeeze_contract --test squeeze_count_matrix --test squeeze_group_geometry --test squeeze_layouts --test squeeze_lf_count --test squeeze_reference --example shifted_extra_cmyk -- -D warnings
+    cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,parallel,parallel-tree-learning --lib --test geometry_contracts      --example shifted_extra_cmyk -- -D warnings
 
 
 squeeze-current-caller-evidence manifest no_rct_output axis_output coverage_env:
@@ -1505,18 +1507,18 @@ squeeze-scope-coverage-summary output *pairs:
 
 alpha-squeeze-layout-controls manifest:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test alpha_squeeze_matrix --no-report -- alpha_layouts --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test alpha_contracts --no-report -- alpha_layouts --nocapture --test-threads=1
 
 alpha-squeeze-caller-controls manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test alpha_squeeze_matrix --no-report -- policies_and_public buffering_and_lf --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test alpha_contracts --no-report -- policies_and_public buffering_and_lf --nocapture --test-threads=1
 
 alpha-squeeze-extra-callers manifest:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel --test alpha_squeeze_matrix --no-report -- precomputed_and alpha_shift_brackets alpha_band_writers --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel --test alpha_contracts --no-report -- precomputed_and alpha_shift_brackets alpha_band_writers --nocapture --test-threads=1
 
 alpha-squeeze-progressive-regression manifest:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test alpha_squeeze_progressive --no-report -- --nocapture --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test alpha_contracts --no-report -- alpha_squeeze_progressive:: --nocapture --test-threads=1
 
 alpha-squeeze-mutations manifest output coverage_env:
     bash -c 'set -e; source "$1"; export CARGO_TARGET_DIR="$CARGO_LLVM_COV_TARGET_DIR"; python3 scripts/test_alpha_squeeze_mutation.py "$2" "$3"' _ {{quote(coverage_env)}} {{quote(manifest)}} {{quote(output)}}
@@ -1526,12 +1528,12 @@ alpha-squeeze-broad-baseline manifest:
     cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals --test it --no-report -- hash_lock strategy_libjxl_byte_lock divergence_table_drift --test-threads=1
 
 alpha-squeeze-minimal-controls manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --test alpha_squeeze_contract --test alpha_squeeze_matrix --no-report -- --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --test alpha_contracts --no-report -- alpha_squeeze_contract:: alpha_squeeze_matrix:: --test-threads=1
     cargo check --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features
 
 alpha-squeeze-rust1100-lint manifest:
     cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} --workspace --all-targets -- -D warnings
-    cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel --lib --test alpha_squeeze_contract --test alpha_squeeze_matrix --test alpha_squeeze_progressive -- -D warnings
+    cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel --lib --test alpha_contracts   -- -D warnings
 
 alpha-squeeze-existing-controls manifest:
     cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test it --no-report -- alpha_squeeze --test-threads=1
@@ -1558,8 +1560,8 @@ progressive-alpha-additional-evidence manifest matrix_output core_output coverag
     bash -c 'set -e; source "$1"; export CARGO_TARGET_DIR="$CARGO_LLVM_COV_TARGET_DIR"; python3 scripts/run_selected_test_evidence.py "$2" "$3" progressive --test-target alpha_squeeze_matrix --features __expert,__internals,__pre_quantized,parallel --source jxl-encoder/src/vardct/bitstream.rs; python3 scripts/run_selected_test_evidence.py "$2" "$4" progressive --test-target alpha_squeeze_progressive --source jxl-encoder/src/vardct/bitstream.rs' _ {{quote(coverage_env)}} {{quote(manifest)}} {{quote(matrix_output)}} {{quote(core_output)}}
 
 progressive-alpha-minimal-controls manifest:
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --test alpha_squeeze_contract --test alpha_squeeze_progressive --no-report -- --test-threads=1
-    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --test alpha_squeeze_matrix --no-report -- alpha_layouts progressive canonicalized raw_lossless --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --test alpha_contracts --no-report -- alpha_squeeze_contract:: alpha_squeeze_progressive:: --test-threads=1
+    cargo llvm-cov --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --test alpha_contracts --no-report -- alpha_layouts progressive canonicalized raw_lossless --test-threads=1
     cargo check --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features
 
 progressive-alpha-header-controls controls output:
@@ -1622,7 +1624,7 @@ progressive-ac-caller-evidence manifest output coverage_env:
     bash -c 'set -e; source "$1"; export CARGO_TARGET_DIR="$CARGO_LLVM_COV_TARGET_DIR"; python3 scripts/run_selected_test_evidence.py "$2" "$3" progressive --test-target progressive_ac_contract --features __expert,parallel --source jxl-encoder/src/vardct/bitstream.rs --source jxl-encoder/src/vardct/ac_group.rs --source jxl-encoder/src/vardct/ac_strategy.rs --source jxl-encoder/src/vardct/ac_context.rs --source jxl-encoder/src/vardct/coeff_order.rs --source jxl-encoder/src/vardct/common.rs --source jxl-encoder/src/vardct/progressive_ac_v012.tsv --source jxl-encoder/tests/images/frymire.png' _ {{quote(coverage_env)}} {{quote(manifest)}} {{quote(output)}}
 
 progressive-ac-focused-lint manifest:
-    cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test progressive_ac_contract -- -D warnings
+    cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test geometry_contracts -- -D warnings
 
 progressive-ac-animation-evidence manifest output coverage_env:
     bash -c 'set -e; source "$1"; export CARGO_TARGET_DIR="$CARGO_LLVM_COV_TARGET_DIR"; python3 scripts/run_selected_test_evidence.py "$2" "$3" progressive_animation --test-target progressive_ac_contract --features __expert,parallel --source jxl-encoder/src/vardct/bitstream.rs --source jxl-encoder/src/vardct/ac_group.rs --source jxl-encoder/src/api/animate.rs --source jxl-encoder/src/vardct/progressive_ac_v012.tsv --source jxl-encoder/tests/images/frymire.png' _ {{quote(coverage_env)}} {{quote(manifest)}} {{quote(output)}}
@@ -1648,10 +1650,10 @@ progressive-ac-core-regions llvm artifact_root:
     python3 scripts/alpha_squeeze_coverage_summary.py {{quote(artifact_root)}}/progressive-ac-regions.json --scope ac --pair {{quote(artifact_root)}}/progressive-ac-unit-first-fix {{quote(artifact_root)}}/progressive-ac-unit-first-fix-ac-regions/selected.json --pair {{quote(artifact_root)}}/progressive-ac-callers-first-fix {{quote(artifact_root)}}/progressive-ac-callers-first-fix-ac-regions/selected.json --pair {{quote(artifact_root)}}/progressive-ac-animation-corrected {{quote(artifact_root)}}/progressive-ac-animation-corrected-ac-regions/selected.json --pair {{quote(artifact_root)}}/progressive-ac-engines-typed {{quote(artifact_root)}}/progressive-ac-engines-typed-ac-regions/selected.json
 
 progressive-ac-minimal-check manifest:
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --test progressive_ac_contract progressive_real_pixels -- --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --test geometry_contracts progressive_real_pixels
 
 progressive-ac-complete-lint manifest:
-    cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel --lib --test progressive_ac_contract -- -D warnings
+    cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel --lib --test geometry_contracts -- -D warnings
     cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder-cli --test progressive_ac -- -D warnings
 
 progressive-ac-original-count-replay manifest output coverage_env:
@@ -1667,7 +1669,7 @@ progressive-dispatch-evidence manifest output coverage_env:
     bash -c 'set -e; source "$1"; export CARGO_TARGET_DIR="$CARGO_LLVM_COV_TARGET_DIR"; python3 scripts/run_selected_test_evidence.py "$2" "$3" requested_progressive --test-target progressive_dispatch --features __expert,parallel --source jxl-encoder/src/vardct/encoder.rs --source jxl-encoder/src/vardct/bitstream.rs --source jxl-encoder/src/vardct/ac_group.rs --source jxl-encoder/tests/images/frymire.png' _ {{quote(coverage_env)}} {{quote(manifest)}} {{quote(output)}}
 
 progressive-dispatch-lint manifest:
-    cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel --lib --test progressive_ac_contract --test progressive_dispatch --example progressive_ac_cmyk -- -D warnings
+    cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel --lib --test geometry_contracts --example progressive_ac_cmyk -- -D warnings
 
 progressive-dispatch-original-replay manifest output coverage_env:
     bash -c 'set -e; source "$1"; export CARGO_TARGET_DIR="$CARGO_LLVM_COV_TARGET_DIR"; python3 scripts/test_alpha_squeeze_mutation.py "$2" "$3" --case static-progressive' _ {{quote(coverage_env)}} {{quote(manifest)}} {{quote(output)}}
@@ -1703,7 +1705,7 @@ progressive-ac-rate-cli-evidence manifest output coverage_env:
     bash -c 'set -e; source "$1"; export CARGO_TARGET_DIR="$CARGO_LLVM_COV_TARGET_DIR"; python3 scripts/run_selected_test_evidence.py "$2" "$3" cli_progressive_rate_control --package jxl-encoder-cli --test-target progressive_ac --features parallel,rate-control --source jxl-encoder-cli/src/main.rs --source jxl-encoder-cli/Cargo.toml --source jxl-encoder/src/vardct/bitstream.rs --source jxl-encoder/src/vardct/encoder.rs --source jxl-encoder/src/vardct/rate_control.rs --source jxl-encoder/tests/images/frymire.png' _ {{quote(coverage_env)}} {{quote(manifest)}} {{quote(output)}}
 
 progressive-reference-final-lint manifest:
-    cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,corpus-tests,rate-control --lib --test progressive_ac_contract --test progressive_dispatch --example progressive_ac_cmyk -- -D warnings
+    cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,corpus-tests,rate-control --lib --test geometry_contracts --example progressive_ac_cmyk -- -D warnings
     cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder-cli --features rate-control --all-targets -- -D warnings
 
 progressive-ac-final-regions llvm artifacts output:
@@ -1768,7 +1770,7 @@ animation-alpha-delta-evidence manifest output coverage_env:
 animation-alpha-final-evidence manifest artifacts coverage_env llvm lint_home lint_target:
     just animation-alpha-delta-evidence {{quote(manifest)}} {{quote(artifacts + "/animation-alpha-identical-delta")}} {{quote(coverage_env)}}
     just animation-alpha-combined-regions {{quote(llvm)}} {{quote(artifacts + "/animation-alpha-minimal")}} {{quote(artifacts + "/animation-alpha-still-registered-path")}} {{quote(artifacts + "/animation-alpha-region-report")}}
-    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,corpus-tests,rate-control --test progressive_ac_contract -- -D warnings
+    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,corpus-tests,rate-control --test geometry_contracts -- -D warnings
 
 source-color-before-evidence manifest output coverage_env:
     bash -c 'set -e; source "$1"; export CARGO_TARGET_DIR="$CARGO_LLVM_COV_TARGET_DIR"; python3 scripts/run_selected_test_evidence.py "$2" "$3" linear_p3_white_point --test-target source_color_contract --features __expert,parallel --source jxl-encoder/src/vardct/xyb.rs --source jxl-encoder/src/vardct/precomputed.rs --source jxl-encoder/src/vardct/encoder.rs --source jxl-encoder/src/api.rs --source jxl-encoder/src/headers/color_encoding.rs --source jxl-encoder/src/headers/file_header.rs --source jxl-encoder/src/vardct/color_matrices_v012.tsv' _ {{quote(coverage_env)}} {{quote(manifest)}} {{quote(output)}}
@@ -1801,7 +1803,7 @@ source-color-minimal-evidence manifest output coverage_env:
     bash -c 'set -e; source "$1"; export CARGO_TARGET_DIR="$CARGO_LLVM_COV_TARGET_DIR"; python3 scripts/run_selected_test_evidence.py "$2" "$3" source_white_public --test-target source_color_contract --no-default-features --features std,convenience,__expert --source jxl-encoder/src/vardct/xyb.rs --source jxl-encoder/src/vardct/source_white.rs --source jxl-encoder/src/color_math.rs --source jxl-encoder/src/headers/color_encoding.rs --source jxl-encoder/src/headers/file_header.rs --source jxl-encoder/src/vardct/precomputed.rs --source jxl-encoder/src/vardct/encoder.rs --source jxl-encoder/src/api.rs --source jxl-encoder/src/vardct/color_matrices_v012.tsv' _ {{quote(coverage_env)}} {{quote(manifest)}} {{quote(output)}}
 
 source-color-complete-lint manifest:
-    cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,__external_metric,parallel,corpus-tests,rate-control --lib --test source_color_contract --example progressive_ac_cmyk -- -D warnings
+    cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,__external_metric,parallel,corpus-tests,rate-control --lib --test color_contracts --example progressive_ac_cmyk -- -D warnings
     cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} --workspace --all-targets -- -D warnings
 
 source-color-validation manifest artifacts coverage_env lint_home lint_target:
@@ -1887,7 +1889,7 @@ explicit-blend-last-validation manifest artifacts coverage_env oracle lint_home 
     just explicit-blend-final-matrix {{quote(manifest)}} {{quote(artifacts + "/explicit-blend-final-wrappers")}} {{quote(coverage_env)}}
     just explicit-blend-plan-evidence {{quote(manifest)}} {{quote(artifacts + "/explicit-blend-plan-cancellation")}} {{quote(coverage_env)}}
     just explicit-blend-minimal-evidence {{quote(manifest)}} {{quote(artifacts + "/explicit-blend-minimal")}} {{quote(coverage_env)}} {{quote(oracle)}}
-    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,corpus-tests --lib --test frame_header_contract -- -D warnings
+    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,corpus-tests --lib --test geometry_contracts -- -D warnings
     env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} --workspace --all-targets -- -D warnings
     cargo check --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder --check
@@ -1896,7 +1898,7 @@ explicit-blend-regions llvm artifacts:
     python3 scripts/animation_blend_coverage.py {{quote(llvm)}} {{quote(artifacts + "/explicit-blend-region-report")}} {{quote(artifacts + "/explicit-blend-final-wrappers")}} {{quote(artifacts + "/explicit-blend-plan-cancellation")}} {{quote(artifacts + "/explicit-blend-minimal")}} {{quote(artifacts + "/explicit-blend-typed-alpha-profiles")}}
 
 explicit-blend-final-lint manifest lint_home lint_target:
-    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,corpus-tests --lib --test frame_header_contract -- -D warnings
+    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,corpus-tests --lib --test geometry_contracts -- -D warnings
     env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} --workspace --all-targets -- -D warnings
     cargo check --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder --check
@@ -2036,7 +2038,7 @@ color-admission-gamma-animation-evidence manifest output coverage_env oracle:
 
 color-admission-baseline-lint manifest lint_home lint_target:
     just alpha-squeeze-broad-baseline {{quote(manifest)}}
-    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,__external_metric,parallel,corpus-tests,rate-control,jpeg-reencoding,chroma-subsampling --lib --test source_color_contract -- -D warnings
+    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,__external_metric,parallel,corpus-tests,rate-control,jpeg-reencoding,chroma-subsampling --lib --test color_contracts -- -D warnings
     env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} --workspace --all-targets -- -D warnings
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder --check
 
@@ -2077,7 +2079,7 @@ color-admission-width-evidence manifest output coverage_env oracle:
     LIBJXL_ORIGINAL_PROFILE_ORACLE={{quote(oracle)}} bash -c 'set -e; source "$1"; export CARGO_TARGET_DIR="$CARGO_LLVM_COV_TARGET_DIR"; python3 scripts/run_selected_test_evidence.py "$2" "$3" color_admission_animation_width --test-target source_color_contract --features __expert,parallel,corpus-tests --source jxl-encoder/src/api.rs --source jxl-encoder/src/api/ingest.rs --source jxl-encoder/src/api/animate.rs --source jxl-encoder/src/headers/color_encoding.rs --source jxl-encoder/src/headers/file_header.rs --source jxl-encoder/src/color_math.rs --source jxl-encoder/src/vardct/xyb.rs --source jxl-encoder/src/vardct/source_white.rs --source jxl-encoder/src/vardct/precomputed.rs --source jxl-encoder/src/vardct/encoder.rs --source jxl-encoder/src/vardct/bitstream.rs --source scripts/check_animation_width_headers.py --source scripts/jxl_bitstream_diff.py --source scripts/jxl_container.py' _ {{quote(coverage_env)}} {{quote(manifest)}} {{quote(output)}}
 
 color-admission-focused-lint manifest lint_home lint_target:
-    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,__external_metric,parallel,corpus-tests,rate-control,jpeg-reencoding,chroma-subsampling --lib --test source_color_contract --example color_gamma_decode -- -D warnings
+    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,__external_metric,parallel,corpus-tests,rate-control,jpeg-reencoding,chroma-subsampling --lib --test color_contracts --example color_gamma_decode -- -D warnings
     env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder-cli --features jpeg-reencoding --test gamma_input -- -D warnings
     env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} --workspace --all-targets -- -D warnings
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder -p jxl-encoder-cli -p jxl-encoder-simd --check
@@ -2190,7 +2192,7 @@ extra-metadata-public-admission-evidence manifest output coverage_env:
 
 extra-metadata-broad-validation manifest lint_home lint_target:
     just alpha-squeeze-broad-baseline {{quote(manifest)}}
-    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel --lib --test extra_metadata_contract -- -D warnings
+    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel --lib --test geometry_contracts -- -D warnings
     env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} --workspace --all-targets -- -D warnings
     cargo check --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder -p jxl-encoder-cli -p jxl-encoder-simd --check
@@ -2248,9 +2250,9 @@ resampled-display-final-validation manifest artifacts coverage_env lint_home lin
     just resampled-optional-evidence {{quote(manifest)}} {{quote(artifacts + "/optional")}} {{quote(coverage_env)}}
     bash -c 'set -e; source "$1"; export CARGO_TARGET_DIR="$CARGO_LLVM_COV_TARGET_DIR"; python3 scripts/run_selected_test_evidence.py "$2" "$3/minimal" "" --test-target animation_level_contract --no-default-features --features std,convenience,__expert --source jxl-encoder/src/api.rs --source jxl-encoder/src/headers/file_header.rs' _ {{quote(coverage_env)}} {{quote(manifest)}} {{quote(artifacts)}}
     just alpha-squeeze-broad-baseline {{quote(manifest)}}
-    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test animation_level_contract -- -D warnings
+    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test geometry_contracts -- -D warnings
     env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} --workspace --all-targets -- -D warnings
-    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,chroma-subsampling,jpeg-reencoding --lib --test animation_level_contract -- -D warnings
+    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,chroma-subsampling,jpeg-reencoding --lib --test geometry_contracts -- -D warnings
     cargo check --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder -p jxl-encoder-cli -p jxl-encoder-simd --check
 
@@ -2268,9 +2270,9 @@ resampled-display-last-controls manifest artifacts coverage_env:
     bash -c 'set -e; source "$1"; export CARGO_TARGET_DIR="$CARGO_LLVM_COV_TARGET_DIR"; python3 scripts/run_selected_test_evidence.py "$2" "$3/canonicalized" already_downsampled_canonicalized --test-target animation_level_contract --features __expert,parallel --source jxl-encoder/src/api.rs --source jxl-encoder/src/headers/file_header.rs' _ {{quote(coverage_env)}} {{quote(manifest)}} {{quote(artifacts)}}
 
 resampled-display-lint-continuation manifest lint_home lint_target:
-    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test animation_level_contract -- -D warnings
+    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test geometry_contracts -- -D warnings
     env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} --workspace --all-targets -- -D warnings
-    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,chroma-subsampling,jpeg-reencoding --lib --test animation_level_contract -- -D warnings
+    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,chroma-subsampling,jpeg-reencoding --lib --test geometry_contracts -- -D warnings
     cargo check --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder -p jxl-encoder-cli -p jxl-encoder-simd --check
 
@@ -2331,7 +2333,7 @@ animation-state-source-windows manifest artifacts coverage_env:
 
 animation-state-broad-validation manifest lint_home lint_target:
     just alpha-squeeze-broad-baseline {{quote(manifest)}}
-    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test animation_clock_contract --test animation_resampling_contract --test animation_crop_reference_contract -- -D warnings
+    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test geometry_contracts   -- -D warnings
     env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} --workspace --all-targets -- -D warnings
     cargo check --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder -p jxl-encoder-cli -p jxl-encoder-simd --check
@@ -2342,7 +2344,7 @@ animation-state-final-validation manifest artifacts coverage_env llvm lint_home 
     just animation-state-broad-validation {{quote(manifest)}} {{quote(lint_home)}} {{quote(lint_target)}}
 
 animation-state-lint-continuation manifest lint_home lint_target:
-    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test animation_clock_contract --test animation_resampling_contract --test animation_crop_reference_contract -- -D warnings
+    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test geometry_contracts   -- -D warnings
     env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} --workspace --all-targets -- -D warnings
     cargo check --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder -p jxl-encoder-cli -p jxl-encoder-simd --check
@@ -2361,7 +2363,7 @@ animation-crop-existing-contracts manifest artifacts coverage_env corpus oracle:
 
 animation-crop-patch-continuation manifest output coverage_env corpus oracle lint_home lint_target:
     LIBJXL_ORIGINAL_PROFILE_ORACLE={{quote(oracle)}} CODEC_CORPUS_DIR={{quote(corpus)}} bash -c 'set -e; source "$1"; export CARGO_TARGET_DIR="$CARGO_LLVM_COV_TARGET_DIR"; python3 scripts/run_selected_test_evidence.py "$2" "$3" color_source_three_policies_and_partial_crops --test-target frame_header_contract --features __expert,parallel,corpus-tests --source jxl-encoder/src/api/animate.rs --source jxl-encoder/tests/frame_header_contract/patch_slots.rs --source scripts/check_explicit_blend_headers.py --source scripts/jxl_bitstream_diff.py --source scripts/jxl_container.py' _ {{quote(coverage_env)}} {{quote(manifest)}} {{quote(output)}}
-    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,corpus-tests --lib --test frame_header_contract -- -D warnings
+    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,corpus-tests --lib --test geometry_contracts -- -D warnings
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder --check
 
 animation-zero-area-native source build oracle output:
@@ -2382,7 +2384,7 @@ animation-delta-isolated-validation manifest artifacts coverage_env lint_home li
     just animation-selected-delta-evidence {{quote(manifest)}} {{quote(artifacts + "/offered")}} {{quote(coverage_env)}} ""
     bash -c 'set -e; source "$1"; export CARGO_TARGET_DIR="$CARGO_LLVM_COV_TARGET_DIR"; python3 scripts/run_selected_test_evidence.py "$2" "$3/regions-input" strict_ --test-target animation_delta_candidate_contract --features __expert,parallel --source jxl-encoder/tests/animation_delta_candidate_contract/layouts.rs --source jxl-encoder/tests/animation_delta_candidate_contract/profiles.rs --source jxl-encoder/src/api/animate.rs --source scripts/check_explicit_blend_headers.py --source scripts/jxl_bitstream_diff.py --source scripts/jxl_container.py; python3 scripts/run_selected_test_evidence.py "$2" "$3/minimal" "" --test-target animation_delta_candidate_contract --no-default-features --features std,convenience,__expert --source jxl-encoder/tests/animation_delta_candidate_contract/layouts.rs --source jxl-encoder/tests/animation_delta_candidate_contract/profiles.rs --source jxl-encoder/src/api/animate.rs --source scripts/check_explicit_blend_headers.py --source scripts/jxl_bitstream_diff.py --source scripts/jxl_container.py; python3 scripts/test_alpha_squeeze_mutation.py "$2" "$3/fault" --case anim-selected-delta-source' _ {{quote(coverage_env)}} {{quote(manifest)}} {{quote(artifacts)}}
     just alpha-squeeze-broad-baseline {{quote(manifest)}}
-    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test animation_delta_candidate_contract -- -D warnings
+    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test geometry_contracts -- -D warnings
     cargo check --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder --check
 
@@ -2391,7 +2393,7 @@ animation-delta-final-continuation manifest artifacts coverage_env lint_home lin
     mkdir {{quote(artifacts)}}
     just animation-selected-delta-evidence {{quote(manifest)}} {{quote(artifacts + "/offered")}} {{quote(coverage_env)}} ""
     bash -c 'set -e; source "$1"; export CARGO_TARGET_DIR="$CARGO_LLVM_COV_TARGET_DIR"; python3 scripts/run_selected_test_evidence.py "$2" "$3/regions-input" strict_ --test-target animation_delta_candidate_contract --features __expert,parallel --source jxl-encoder/tests/animation_delta_candidate_contract/layouts.rs --source jxl-encoder/tests/animation_delta_candidate_contract/profiles.rs --source jxl-encoder/src/api/animate.rs --source scripts/check_explicit_blend_headers.py --source scripts/jxl_bitstream_diff.py --source scripts/jxl_container.py; python3 scripts/run_selected_test_evidence.py "$2" "$3/minimal" "" --test-target animation_delta_candidate_contract --no-default-features --features std,convenience,__expert --source jxl-encoder/tests/animation_delta_candidate_contract/layouts.rs --source jxl-encoder/tests/animation_delta_candidate_contract/profiles.rs --source jxl-encoder/src/api/animate.rs --source scripts/check_explicit_blend_headers.py --source scripts/jxl_bitstream_diff.py --source scripts/jxl_container.py' _ {{quote(coverage_env)}} {{quote(manifest)}} {{quote(artifacts)}}
-    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test animation_delta_candidate_contract -- -D warnings
+    env CARGO_HOME={{quote(lint_home)}} CARGO_TARGET_DIR={{quote(lint_target)}} cargo +1.100.0 clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test geometry_contracts -- -D warnings
     cargo check --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder --check
 
@@ -2460,18 +2462,18 @@ modular-width-pixel-replay manifest pairs output:
     cargo run --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding --example modular_width_pixel_replay -- {{quote(pairs)}} {{quote(output)}}
 
 modular-width-strict-check manifest:
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding --test modular_width_level_contract strict_source_and_extra_precision -- --nocapture --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding --test geometry_contracts strict_source_and_extra_precision -- --nocapture
 
 modular-width-offered-check manifest:
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding --test modular_width_level_contract every_offered_policy -- --nocapture --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding --test geometry_contracts every_offered_policy -- --nocapture
 
 modular-width-focused manifest:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder
     just modular-width-strict-check {{quote(manifest)}}
     just modular-width-offered-check {{quote(manifest)}}
     just modular-width-lock-control {{quote(manifest)}}
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding --test animation_contract -- --test-threads=1
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding --lib --test animation_contract --test modular_width_level_contract --test it --example modular_width_pixel_replay -- -D warnings
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding --test geometry_contracts -- animation_contract::
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding --lib --test geometry_contracts --test it --example modular_width_pixel_replay -- -D warnings
 
 modular-width-coverage manifest output coverage_env:
     bash -c 'set -e; source "$1"; export CARGO_TARGET_DIR="$CARGO_LLVM_COV_TARGET_DIR"; python3 scripts/run_selected_test_evidence.py "$2" "$3" "" --test-target modular_width_level_contract --features __expert,jpeg-reencoding --source jxl-encoder/src/vardct/encoder.rs --source jxl-encoder/src/api.rs --source jxl-encoder/src/headers/file_header.rs' _ {{quote(coverage_env)}} {{quote(manifest)}} {{quote(output)}}
@@ -2483,8 +2485,8 @@ modular-width-regions llvm output archive reference_root:
     python3 scripts/color_admission_coverage.py {{quote(llvm)}} {{quote(output)}} {{quote(archive)}} --modular-width-levels --reference-root {{quote(reference_root)}}
 
 modular-width-minimal manifest:
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --test modular_width_level_contract -- --test-threads=1
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --lib --test modular_width_level_contract -- -D warnings
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --test geometry_contracts -- modular_width_level_contract::
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --lib --test geometry_contracts -- -D warnings
     cargo check --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features
 
 modular-width-header-coverage manifest output coverage_env:
@@ -2511,9 +2513,9 @@ modular-width-cli-fault manifest output coverage_env:
     bash -c 'set -e; source "$1"; export CARGO_TARGET_DIR="$CARGO_LLVM_COV_TARGET_DIR"; python3 scripts/test_alpha_squeeze_mutation.py "$2" "$3" --case width-cli-output' _ {{quote(coverage_env)}} {{quote(manifest)}} {{quote(output)}}
 
 modular-width-final-locks manifest:
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,jpeg-reencoding,parallel,parallel-tree-learning --test modular_width_level_contract --test animation_contract -- --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,jpeg-reencoding,parallel,parallel-tree-learning --test geometry_contracts -- modular_width_level_contract:: animation_contract::
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals --test it -- strategy_libjxl_byte_lock divergence_table_drift --test-threads=1
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel --test alpha_squeeze_matrix precomputed_and_prequantized -- --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel --test alpha_contracts precomputed_and_prequantized
 
 modular-width-jpeg-fixtures manifest root_file:
     cargo run --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features jpeg-reencoding --example jpeg_fixture_setup -- {{quote(root_file)}}
@@ -2601,8 +2603,8 @@ color-optional-icc-regions llvm output units public minimal reference_root:
 color-optional-icc-broad manifest:
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,jpeg-reencoding,chroma-subsampling --lib
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,jpeg-reencoding,chroma-subsampling --test it -- hash_lock strategy_libjxl_byte_lock divergence_table_drift --test-threads=1
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling --test subsampled_metadata --test subsampled_odd_shapes --test source_color_contract -- --test-threads=1
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling --lib --test source_color_contract --test subsampled_metadata --test subsampled_odd_shapes -- -D warnings
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling --test contracts --test color_contracts -- subsampled_metadata:: subsampled_odd_shapes:: source_color_contract::
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling --lib --test color_contracts --test contracts -- -D warnings
     cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features __expert,jpeg-reencoding,chroma-subsampling --lib --test optional_icc_minimal_contract -- -D warnings
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder -- --check
 
@@ -2610,7 +2612,7 @@ color-optional-icc-broad manifest:
 color-optional-icc-runtime-controls-check manifest:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder
     just color-optional-icc-all-candidate {{quote(manifest)}}
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding,chroma-subsampling --test source_color_contract -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding,chroma-subsampling --test color_contracts -- -D warnings
 
 cmyk-raw-frame-oracle-build build output:
     c++ -std=c++17 -O2 -I{{quote(build + "/lib/include")}} scripts/cmyk_raw_frame_oracle.cc -L{{quote(build + "/lib")}} -Wl,-rpath,{{quote(build + "/lib")}} -ljxl -ljxl_cms -o {{quote(output)}}
@@ -2627,18 +2629,18 @@ cmyk-source-regions llvm archive reference output:
 cmyk-final-selected manifest:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib cmyk -- --test-threads=1
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test cmyk_source_contract cmyk_precision_and_admission -- --test-threads=1
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test cmyk_animation_layers_contract cmyk_lossless_animation -- --test-threads=1
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test cmyk_source_contract --test cmyk_animation_layers_contract --test black_profile_contract -- -D warnings
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test color_contracts cmyk_precision_and_admission
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test color_contracts cmyk_lossless_animation
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test color_contracts   -- -D warnings
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features __expert,convenience --lib cmyk -- --test-threads=1
 
 cmyk-prepared-check manifest:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,rate-control --test cmyk_prepared_contract -- --test-threads=1
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,rate-control --test cmyk_prepared_contract -- -D warnings
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,rate-control --test color_contracts -- cmyk_prepared_contract::
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,rate-control --test color_contracts -- -D warnings
 
 cmyk-independent-precision-check manifest:
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test cmyk_source_contract independent_black_precision -- --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test color_contracts independent_black_precision
 
 cmyk-relative-native oracle profile output original:
     {{quote(oracle)}} {{quote(profile)}} {{quote(output)}}
@@ -2646,13 +2648,13 @@ cmyk-relative-native oracle profile output original:
 
 cmyk-source-boundary-check manifest:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test cmyk_source_contract -- cmyk_relative_and_fallback floating_cmy --test-threads=1
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test cmyk_source_contract -- -D warnings
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test color_contracts -- cmyk_relative_and_fallback floating_cmy
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test color_contracts -- -D warnings
 
 cmyk-float-source-check manifest:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test cmyk_source_contract -- floating_cmy tagged_hdr_float --test-threads=1
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test cmyk_source_contract -- -D warnings
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test color_contracts -- floating_cmy tagged_hdr_float
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test color_contracts -- -D warnings
 
 cmyk-runtime-faults manifest output coverage_env:
     bash -c 'set -e; source "$1"; python3 scripts/test_cmyk_mutations.py "$2" "$3"' -- {{quote(coverage_env)}} {{quote(manifest)}} {{quote(output)}}
@@ -2662,15 +2664,15 @@ cmyk-delta-profile-fault manifest output coverage_env:
 
 cmyk-cli-optional-check manifest:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder -p jxl-encoder-cli
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding,chroma-subsampling --test black_profile_contract -- --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding,chroma-subsampling --test color_contracts -- black_profile_contract::
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder-cli --test icc_model cmyk_icc -- --test-threads=1
     cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder-cli --test icc_model -- -D warnings
 
 cmyk-shift-minimal-check manifest:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test cmyk_source_contract shifted_black_storage -- --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test color_contracts shifted_black_storage
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features __expert,convenience --test cmyk_default_disabled_contract -- --test-threads=1
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test cmyk_source_contract -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test color_contracts -- -D warnings
 
 cmyk-final-production-evidence manifest output coverage_env:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder
@@ -2689,7 +2691,7 @@ cmyk-broad-locked-check manifest:
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test cmyk_default_disabled_contract -- --test-threads=1
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features __expert,convenience --test cmyk_default_disabled_contract --lib -- cmyk --test-threads=1
     cargo clippy --locked --manifest-path {{quote(manifest)}} --workspace --all-targets -- -D warnings
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,rate-control,jpeg-reencoding,chroma-subsampling --lib --test black_profile_contract --test cmyk_source_contract --test cmyk_prepared_contract --test cmyk_animation_layers_contract --test cmyk_default_disabled_contract -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,rate-control,jpeg-reencoding,chroma-subsampling --lib --test color_contracts    --test cmyk_default_disabled_contract -- -D warnings
     cargo check --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience
     cargo check --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,ssim2-loop,zensim-loop --lib
 
@@ -2704,8 +2706,8 @@ cmyk-opaque-selector-evidence manifest output coverage_env:
 cmyk-new-boundary-check manifest:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib cmyk_rows -- --test-threads=1
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test cmyk_source_contract -- reduced_cmyk cmyk_opaque_icc --test-threads=1
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test cmyk_source_contract --test cmyk_default_disabled_contract -- -D warnings
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test color_contracts -- reduced_cmyk cmyk_opaque_icc
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test color_contracts --test cmyk_default_disabled_contract -- -D warnings
 
 cmyk-final-defensive-units manifest output coverage_env:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder
@@ -2721,40 +2723,40 @@ cmyk-gap-controls manifest output coverage_env:
     just cmyk-final-defensive-units {{quote(manifest)}} {{quote(output + "/units")}} {{quote(coverage_env)}}
     bash -c 'set -e; source "$1"; python3 scripts/run_selected_test_evidence.py "$2" "$3/animation" cmyk_animation_limits --test-target cmyk_animation_layers_contract --features __expert,__internals,__pre_quantized,parallel --source jxl-encoder/src/api.rs --source jxl-encoder/src/api/cmyk.rs --source jxl-encoder/src/api/animate.rs --source jxl-encoder/src/api/validate.rs --source jxl-encoder/src/headers/file_header.rs' -- {{quote(coverage_env)}} {{quote(manifest)}} {{quote(output)}}
     bash -c 'set -e; source "$1"; python3 scripts/run_selected_test_evidence.py "$2" "$3/model" black_requires --test-target black_profile_contract --features __expert,__internals,__pre_quantized,parallel --source jxl-encoder/src/api.rs --source jxl-encoder/src/api/cmyk.rs --source jxl-encoder/src/api/animate.rs --source jxl-encoder/src/api/validate.rs --source jxl-encoder/src/headers/file_header.rs' -- {{quote(coverage_env)}} {{quote(manifest)}} {{quote(output)}}
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test black_profile_contract --test cmyk_animation_layers_contract -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test color_contracts -- -D warnings
 
 cmyk-broad-lint-and-features manifest:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder -p jxl-encoder-cli -- --check
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib cmyk -- --test-threads=1
     cargo clippy --locked --manifest-path {{quote(manifest)}} --workspace --all-targets -- -D warnings
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,rate-control,jpeg-reencoding,chroma-subsampling --lib --test black_profile_contract --test cmyk_source_contract --test cmyk_prepared_contract --test cmyk_animation_layers_contract --test cmyk_default_disabled_contract -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,rate-control,jpeg-reencoding,chroma-subsampling --lib --test color_contracts    --test cmyk_default_disabled_contract -- -D warnings
     cargo check --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience
     cargo check --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,ssim2-loop,zensim-loop --lib
 
 cmyk-jpeg-model-check manifest:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling --test black_profile_contract rgb_jpeg_with_a_cmyk -- --test-threads=1
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling --test black_profile_contract -- -D warnings
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling --test color_contracts rgb_jpeg_with_a_cmyk
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,jpeg-reencoding,chroma-subsampling --test color_contracts -- -D warnings
 
 cmyk-reference-edge-check manifest:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test cmyk_animation_layers_contract cmyk_reference_only_and_edge -- --test-threads=1
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test cmyk_animation_layers_contract -- -D warnings
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test color_contracts cmyk_reference_only_and_edge
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test color_contracts -- -D warnings
 
 cmyk-explicit-add-check manifest:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test cmyk_animation_layers_contract cmyk_explicit_add -- --test-threads=1
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test cmyk_animation_layers_contract -- -D warnings
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test color_contracts cmyk_explicit_add
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test color_contracts -- -D warnings
 
 cmyk-auxiliary-final-check manifest:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test cmyk_animation_layers_contract -- -D warnings
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test cmyk_animation_layers_contract -- --test-threads=1
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --test cmyk_animation_layers_contract -- cmyk_reference_only cmyk_explicit_add --test-threads=1
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test color_contracts -- -D warnings
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test color_contracts -- cmyk_animation_layers_contract::
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --test color_contracts -- cmyk_reference_only cmyk_explicit_add
 
 jpeg-prefix-metadata-check manifest:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test jpeg_sampling_contract metadata -- --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test color_contracts metadata
 
 jpeg-metadata-production-evidence manifest output coverage_env:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder -p jxl-encoder-cli
@@ -2762,7 +2764,7 @@ jpeg-metadata-production-evidence manifest output coverage_env:
 
 jpeg-metadata-callers-check manifest:
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder-cli --features jpeg-reencoding --test jpeg_sampling -- --test-threads=1
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --lib --test jpeg_sampling_contract -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --lib --test color_contracts -- -D warnings
     cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder-cli --features jpeg-reencoding --test jpeg_sampling -- -D warnings
 
 jpeg-metadata-regions llvm archive reference output:
@@ -2780,7 +2782,7 @@ jpeg-metadata-final-validation manifest output coverage_env llvm:
     just jpeg-metadata-callers-check {{quote(manifest)}}
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --lib -- --test-threads=1
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,jpeg-reencoding --test it -- hash_lock strategy_libjxl_byte_lock divergence_table_drift jbrd_roundtrip_conformance jbrd_spec_validity compat_surface_76 --test-threads=1
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert,jpeg-reencoding --test jpeg_sampling_contract -- --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert,jpeg-reencoding --test color_contracts -- jpeg_sampling_contract::
     just subsampled-metadata-check {{quote(manifest)}}
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --doc
     cargo clippy --locked --manifest-path {{quote(manifest)}} --workspace --all-targets -- -D warnings
@@ -2788,25 +2790,25 @@ jpeg-metadata-final-validation manifest output coverage_env llvm:
 
 c6-grayscale-final-check manifest:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test jpeg_sampling_contract -- --test-threads=1
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test jpeg_sampling_contract -- -D warnings
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test color_contracts -- jpeg_sampling_contract::
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test color_contracts -- -D warnings
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --lib -- --test-threads=1
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals --test it -- hash_lock strategy_libjxl_byte_lock divergence_table_drift --test-threads=1
     cargo check --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,jpeg-reencoding
 
 c6-grayscale-callers-check manifest llvm archive output:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder -p jxl-encoder-cli
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test jpeg_sampling_contract -- --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test color_contracts -- jpeg_sampling_contract::
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder-cli --features jpeg-reencoding --test jpeg_sampling -- --test-threads=1
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test jpeg_sampling_contract -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test color_contracts -- -D warnings
     cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder-cli --features jpeg-reencoding --test jpeg_sampling -- -D warnings
     python3 scripts/color_admission_coverage.py {{quote(llvm)}} {{quote(output)}} {{quote(archive)}} --jpeg-sampling --reference-root {{quote(manifest)}}/..
 
 
 jpeg-dht-callers-check manifest:
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test jpeg_sampling_contract dht:: -- --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test color_contracts dht::
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder-cli --features jpeg-reencoding --test jpeg_sampling dht:: -- --test-threads=1
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test jpeg_sampling_contract -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test color_contracts -- -D warnings
     cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder-cli --features jpeg-reencoding --test jpeg_sampling -- -D warnings
 
 jpeg-dht-production-evidence manifest output coverage_env:
@@ -2825,7 +2827,7 @@ jpeg-dht-final-validation manifest output coverage_env llvm:
     just jpeg-dht-callers-check {{quote(manifest)}}
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --lib -- --test-threads=1
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,jpeg-reencoding --test it -- hash_lock strategy_libjxl_byte_lock divergence_table_drift jbrd_spec_validity jbrd_roundtrip_conformance compat_surface_76 --test-threads=1
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert,jpeg-reencoding --test jpeg_sampling_contract -- --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert,jpeg-reencoding --test color_contracts -- jpeg_sampling_contract::
     just subsampled-metadata-check {{quote(manifest)}}
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --doc
     cargo clippy --locked --manifest-path {{quote(manifest)}} --workspace --all-targets -- -D warnings
@@ -2833,31 +2835,31 @@ jpeg-dht-final-validation manifest output coverage_env llvm:
 jpeg-dht-gap-check manifest output coverage_env llvm:
     just jpeg-dht-production-evidence {{quote(manifest)}} {{quote(output + "/restored")}} {{quote(coverage_env)}}
     just jpeg-dht-regions {{quote(llvm)}} {{quote(output + "/restored")}} {{quote(parent_directory(manifest))}} {{quote(output + "/regions")}}
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert,jpeg-reencoding --test jpeg_sampling_contract dht:: -- --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert,jpeg-reencoding --test color_contracts dht::
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,jpeg-reencoding --test it -- jbrd_roundtrip_conformance compat_surface_76 --test-threads=1
     just subsampled-metadata-check {{quote(manifest)}}
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test jpeg_sampling_contract -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test color_contracts -- -D warnings
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder -p jxl-encoder-cli --check
 
 jpeg-dht-restored-check manifest output coverage_env llvm:
     mkdir {{quote(output)}}
     just jpeg-dht-production-evidence {{quote(manifest)}} {{quote(output + "/restored")}} {{quote(coverage_env)}}
     just jpeg-dht-regions {{quote(llvm)}} {{quote(output + "/restored")}} {{quote(parent_directory(manifest))}} {{quote(output + "/regions")}}
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert,jpeg-reencoding --test jpeg_sampling_contract dht:: -- --test-threads=1
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test jpeg_sampling_contract -- -D warnings
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert,jpeg-reencoding --test color_contracts dht::
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test color_contracts -- -D warnings
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder -p jxl-encoder-cli --check
 
 jpeg-scan-grid-core-check manifest:
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test jpeg_sampling_contract -- --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test color_contracts -- jpeg_sampling_contract::
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --lib -- --test-threads=1
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,jpeg-reencoding --test it -- hash_lock strategy_libjxl_byte_lock divergence_table_drift jbrd_roundtrip_conformance jbrd_spec_validity compat_surface_76 --test-threads=1
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert,jpeg-reencoding --test jpeg_sampling_contract -- --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert,jpeg-reencoding --test color_contracts -- jpeg_sampling_contract::
     just subsampled-metadata-check {{quote(manifest)}}
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --doc
     cargo clippy --locked --manifest-path {{quote(manifest)}} --workspace --all-targets -- -D warnings
 
 jpeg-scan-grid-callers-check manifest:
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test jpeg_sampling_contract grid_callers:: -- --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test color_contracts grid_callers::
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder-cli --features jpeg-reencoding --test jpeg_sampling grid:: -- --test-threads=1
 
 jpeg-scan-grid-production-evidence manifest output coverage_env:
@@ -2874,13 +2876,13 @@ jpeg-scan-grid-normal-check manifest:
     rustc -vV
     just jpeg-scan-grid-core-check {{quote(manifest)}}
     just jpeg-scan-grid-callers-check {{quote(manifest)}}
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --lib --test jpeg_sampling_contract -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --lib --test color_contracts -- -D warnings
     cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder-cli --features jpeg-reencoding --test jpeg_sampling -- -D warnings
 
 jpeg-scan-grid-focused-check manifest:
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test jpeg_sampling_contract -- common_grid:: scans:: grid_callers:: --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test color_contracts -- common_grid:: scans:: grid_callers::
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder-cli --features jpeg-reencoding --test jpeg_sampling grid:: -- --test-threads=1
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --lib --test jpeg_sampling_contract -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --lib --test color_contracts -- -D warnings
     cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder-cli --features jpeg-reencoding --test jpeg_sampling -- -D warnings
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder -p jxl-encoder-cli --check
 
@@ -2897,9 +2899,9 @@ jpeg-app0-source-oracle djpeg output fixture="jxl-encoder/tests/fixtures/jbrd/rg
     python3 scripts/jpeg_app0_source_oracle.py {{quote(fixture)}} {{quote(djpeg)}} {{quote(output)}}
 
 jpeg-color-callers-check manifest:
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test jpeg_sampling_contract -- app0:: unusual:: --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test color_contracts -- app0:: unusual::
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder-cli --features jpeg-reencoding --test jpeg_sampling color:: -- --test-threads=1
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test jpeg_sampling_contract -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,jpeg-reencoding --test color_contracts -- -D warnings
     cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder-cli --features jpeg-reencoding --test jpeg_sampling -- -D warnings
 
 jpeg-color-evidence manifest output coverage_env:
@@ -2918,7 +2920,7 @@ jpeg-color-runtime-faults manifest output coverage_env:
     bash -c 'set -e; source "$1"; python3 scripts/test_jpeg_color_mutations.py "$2" "$3"' _ {{quote(coverage_env)}} {{quote(manifest)}} {{quote(output)}}
 
 jpeg-color-minimal-check manifest:
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert,jpeg-reencoding --test jpeg_sampling_contract -- app0:: unusual:: --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert,jpeg-reencoding --test color_contracts -- app0:: unusual::
 
 jpeg-companion-pin-check manifest producer decoder output:
     python3 scripts/check_jpeg_companion_pins.py {{quote(manifest)}} {{quote(producer)}} {{quote(decoder)}} {{quote(output)}}
@@ -2973,9 +2975,9 @@ qualify-selected-reference-property manifest selection base output:
 
 gain-map-duplicate-check manifest:
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,hdr-gainmap,brotli-metadata --test gain_map_duplicate_contract -- --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,hdr-gainmap,brotli-metadata --test color_contracts -- gain_map_duplicate_contract::
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features hdr-gainmap --lib -- append_gain_map gain_map_append hdr::bundle --test-threads=1
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,hdr-gainmap,brotli-metadata --test gain_map_duplicate_contract -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,hdr-gainmap,brotli-metadata --test color_contracts -- -D warnings
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --lib -- append_gain_map gain_map_append --test-threads=1
 
 gain-map-production-evidence manifest output coverage_env:
@@ -2992,7 +2994,7 @@ gain-map-final-validation manifest output coverage_env llvm:
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,hdr-gainmap,brotli-metadata --test it -- hash_lock strategy_libjxl_byte_lock divergence_table_drift compat_surface_76 --test-threads=1
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --doc
     cargo clippy --locked --manifest-path {{quote(manifest)}} --workspace --all-targets -- -D warnings
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,hdr-gainmap,brotli-metadata --test gain_map_duplicate_contract -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,hdr-gainmap,brotli-metadata --test color_contracts -- -D warnings
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --lib -- append_gain_map gain_map_append --test-threads=1
 
 
@@ -3060,15 +3062,15 @@ spline-native-quantization source build output:
     python3 scripts/frame_header_oracle.py --component spline_quantization {{quote(source)}} {{quote(build)}} {{quote(output)}}
 
 spline-isolated-check manifest:
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,chroma-subsampling,jpeg-reencoding --test spline_admission_contract --lib -- spline --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,chroma-subsampling,jpeg-reencoding --test geometry_contracts --lib -- spline --test-threads=1
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,parallel-tree-learning --lib
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals --test it -- hash_lock strategy_libjxl_byte_lock divergence_table_drift --test-threads=1
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --test it auto_splines -- --test-threads=1
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert,__internals,__pre_quantized --test spline_admission_contract --lib -- spline --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert,__internals,__pre_quantized --test geometry_contracts --lib -- spline --test-threads=1
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --doc
     cargo check --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --lib
     cargo clippy --locked --manifest-path {{quote(manifest)}} --workspace --all-targets -- -D warnings
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,chroma-subsampling,jpeg-reencoding --lib --test spline_admission_contract -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,chroma-subsampling,jpeg-reencoding --lib --test geometry_contracts -- -D warnings
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder --check
 
 spline-remaining-faults manifest output coverage_env:
@@ -3095,19 +3097,19 @@ spline-final-repaired-check llvm manifest selection base output coverage_env cal
     just qualify-selected-spline {{quote(manifest)}} {{quote(selection)}} {{quote(base)}} {{quote(output + "/source")}}
 
 spline-continuation-check manifest:
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,chroma-subsampling,jpeg-reencoding --test spline_admission_contract --lib -- spline --test-threads=1
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert,__internals,__pre_quantized --test spline_admission_contract --lib -- spline --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,chroma-subsampling,jpeg-reencoding --test geometry_contracts --lib -- spline --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert,__internals,__pre_quantized --test geometry_contracts --lib -- spline --test-threads=1
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert --doc
     cargo check --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --lib
     cargo clippy --locked --manifest-path {{quote(manifest)}} --workspace --all-targets -- -D warnings
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,chroma-subsampling,jpeg-reencoding --lib --test spline_admission_contract -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,chroma-subsampling,jpeg-reencoding --lib --test geometry_contracts -- -D warnings
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder --check
 
 qualify-selected-spline-continuation manifest selection base output:
     python3 scripts/qualify_selected_modular_source.py {{quote(manifest)}} {{quote(selection)}} {{quote(base)}} {{quote(output)}} --spline-admission --continue-spline-checks
 
 spline-lint-final-check manifest:
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,chroma-subsampling,jpeg-reencoding --test spline_admission_contract -- manual_spline_admission --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,chroma-subsampling,jpeg-reencoding --test geometry_contracts -- manual_spline_admission
     cargo clippy --locked --manifest-path {{quote(manifest)}} --workspace --all-targets -- -D warnings
     cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,chroma-subsampling,jpeg-reencoding --lib --tests -- -D warnings
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder --check
@@ -3130,10 +3132,10 @@ tc17-relative-physical-evidence manifest output coverage_env:
 
 
 tc17-contract-isolated-check manifest:
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test tc17_normalization_contract -- --test-threads=1
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --test tc17_normalization_contract -- --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test color_contracts -- tc17_normalization_contract::
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --test color_contracts -- tc17_normalization_contract::
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --lib from_cicp -- --test-threads=1
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test tc17_normalization_contract -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test color_contracts -- -D warnings
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder --check
 
 
@@ -3200,8 +3202,8 @@ progressive-cmyk-current-source-check manifest artifacts coverage_env:
     mkdir {{quote(artifacts)}}
     bash -c 'set -e; source "$1"; python3 scripts/run_selected_test_evidence.py "$2" "$3/default" "" --test-target progressive_cmyk_contract --features __expert,__internals,__pre_quantized,parallel --source jxl-encoder/tests/progressive_cmyk_contract/prepared.rs --source jxl-encoder/tests/progressive_cmyk_contract/separated.rs --source jxl-encoder/src/api/cmyk.rs --source jxl-encoder/src/api/animate.rs --source jxl-encoder/src/vardct/encoder.rs --source jxl-encoder/src/vardct/bitstream.rs --source jxl-encoder/src/vardct/ac_group.rs --source jxl-encoder/tests/fixtures/ps_cmyk.hex --source jxl-encoder/tests/fixtures/cmyk_lcms_swatches.hex --source scripts/cmyk_raw_frame_oracle.cc; python3 scripts/run_selected_test_evidence.py "$2" "$3/minimal" "" --no-default-features --test-target progressive_cmyk_contract --features std,convenience,__expert,__internals,__pre_quantized --source jxl-encoder/tests/progressive_cmyk_contract/prepared.rs --source jxl-encoder/tests/progressive_cmyk_contract/separated.rs --source jxl-encoder/src/api/cmyk.rs --source jxl-encoder/src/api/animate.rs --source jxl-encoder/src/vardct/encoder.rs --source jxl-encoder/src/vardct/bitstream.rs --source jxl-encoder/src/vardct/ac_group.rs --source jxl-encoder/tests/fixtures/ps_cmyk.hex --source jxl-encoder/tests/fixtures/cmyk_lcms_swatches.hex --source scripts/cmyk_raw_frame_oracle.cc' _ {{quote(coverage_env)}} {{quote(manifest)}} {{quote(artifacts)}}
     just alpha-squeeze-broad-baseline {{quote(manifest)}}
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel --lib --test progressive_cmyk_contract -- -D warnings
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert,__internals,__pre_quantized --lib --test progressive_cmyk_contract -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel --lib --test color_contracts -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert,__internals,__pre_quantized --lib --test color_contracts -- -D warnings
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder --check
 
 
@@ -3210,13 +3212,13 @@ progressive-cmyk-final-check manifest artifacts coverage_env:
     just progressive-cmyk-evidence {{quote(manifest)}} {{quote(artifacts + "/strict")}} {{quote(coverage_env)}} strict_cmyk_progressive
     just progressive-cmyk-flat-prefix-fault {{quote(manifest)}} {{quote(artifacts + "/fault")}} {{quote(coverage_env)}}
     bash -c 'set -e; source "$1"; python3 scripts/run_selected_test_evidence.py "$2" "$3/prepared-std-feature-disabled" prepared_black_engines --no-default-features --features convenience,__expert,__internals,__pre_quantized --test-target progressive_cmyk_contract --source jxl-encoder/tests/progressive_cmyk_contract/prepared.rs --source jxl-encoder/tests/progressive_cmyk_contract/separated.rs --source jxl-encoder/src/vardct/encoder.rs --source jxl-encoder/src/vardct/bitstream.rs --source jxl-encoder/src/vardct/ac_group.rs --source jxl-encoder/tests/fixtures/ps_cmyk.hex --source jxl-encoder/tests/fixtures/cmyk_lcms_swatches.hex --source scripts/cmyk_raw_frame_oracle.cc' _ {{quote(coverage_env)}} {{quote(manifest)}} {{quote(artifacts)}}
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel --lib --test progressive_cmyk_contract -- -D warnings
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert,__internals,__pre_quantized --lib --test progressive_cmyk_contract -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel --lib --test color_contracts -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert,__internals,__pre_quantized --lib --test color_contracts -- -D warnings
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder --check
 
 
 progressive-cmyk-std-feature-disabled-lint manifest:
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features convenience,__expert,__internals,__pre_quantized --lib --test progressive_cmyk_contract -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features convenience,__expert,__internals,__pre_quantized --lib --test color_contracts -- -D warnings
 
 
 # Preserve configured limits through still and animation request adapters.
@@ -3226,10 +3228,10 @@ lossless-config-limits-before-check manifest artifacts coverage_env:
 lossless-config-limits-after-check manifest artifacts coverage_env:
     mkdir {{quote(artifacts)}}
     just lossless-config-limits-before-check {{quote(manifest)}} {{quote(artifacts + "/runtime")}} {{quote(coverage_env)}}
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert --test lossless_config_limits_contract -- --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert --test geometry_contracts -- lossless_config_limits_contract::
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --lib -- --test-threads=1
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals --test it -- hash_lock strategy_libjxl_byte_lock divergence_table_drift --test-threads=1
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test lossless_config_limits_contract -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test geometry_contracts -- -D warnings
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder --check
     bash -c 'set -e; source "$1"; python3 scripts/test_prepared_payload_mutations.py "$2" "$3/mutations" --lossless-limits' _ {{quote(coverage_env)}} {{quote(manifest)}} {{quote(artifacts)}}
 
@@ -3239,7 +3241,7 @@ request-limits-loop-before-check manifest artifacts coverage_env:
 request-limits-supplement-check manifest artifacts coverage_env:
     mkdir {{quote(artifacts)}}
     bash -c 'set -e; source "$1"; python3 scripts/run_selected_test_evidence.py "$2" "$3/runtime" inherited_lossless_limits_ --also-filter animation_explicit_ --test-target lossless_config_limits_contract --features __expert,parallel --source jxl-encoder/src/api.rs --source jxl-encoder/src/api/limits.rs' _ {{quote(coverage_env)}} {{quote(manifest)}} {{quote(artifacts)}}
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test lossless_config_limits_contract -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test geometry_contracts -- -D warnings
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder --check
 
 request-limits-existing-animation-check manifest:
@@ -3247,8 +3249,8 @@ request-limits-existing-animation-check manifest:
 
 request-limits-display-extents-check manifest artifacts coverage_env:
     bash -c 'set -e; source "$1"; python3 scripts/run_selected_test_evidence.py "$2" "$3" animation_invalid_display_extents_ --test-target lossless_config_limits_contract --features __expert,parallel --source jxl-encoder/src/api.rs --source jxl-encoder/src/api/limits.rs' _ {{quote(coverage_env)}} {{quote(manifest)}} {{quote(artifacts)}}
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert --test lossless_config_limits_contract animation_invalid_display_extents_ -- --test-threads=1
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test lossless_config_limits_contract -- -D warnings
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert --test geometry_contracts animation_invalid_display_extents_
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test geometry_contracts -- -D warnings
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder --check
 
 
@@ -3291,12 +3293,12 @@ archive-inactive-cargo source output:
 
 container-policy-boxes-supplement-check manifest artifacts coverage_env:
     bash -c 'set -e; source "$1"; python3 scripts/run_selected_test_evidence.py "$2" "$3" configured_optional_boxes_and_animation_profile_branches --also-filter configured_policy_reaches_every_pixel_output_wrapper --test-target container_policy_contract --features __expert,parallel --source jxl-encoder/src/api.rs --source jxl-encoder/src/api/ingest.rs --source jxl-encoder/src/api/container.rs --source jxl-encoder/src/container.rs --source jxl-encoder/tests/fixtures/ps_cmyk.hex' _ {{quote(coverage_env)}} {{quote(manifest)}} {{quote(artifacts)}}
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test container_policy_contract -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test geometry_contracts -- -D warnings
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder --check
 
 
 container-policy-minimal-check manifest:
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --test container_policy_contract -- --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --test geometry_contracts -- container_policy_contract::
 
 # Retain selected members without downloading a multi-gigabyte CI ZIP.
 ci-artifact-members repository artifact output pattern:
@@ -3304,10 +3306,10 @@ ci-artifact-members repository artifact output pattern:
 
 # Caller provides CODEC_CORPUS_DIR and guarded v0.12 tools; run through run-heavy.
 request-controller-dictionary-check manifest:
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,rate-control,corpus-tests --test request_rate_control_patch_contract -- --test-threads=1
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert,rate-control,corpus-tests --test request_rate_control_patch_contract -- --test-threads=1
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,rate-control,corpus-tests --test request_rate_control_patch_contract -- -D warnings
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert,rate-control,corpus-tests --test request_rate_control_patch_contract -- -D warnings
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,rate-control,corpus-tests --test color_contracts -- request_rate_control_patch_contract::
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert,rate-control,corpus-tests --test color_contracts -- request_rate_control_patch_contract::
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,rate-control,corpus-tests --test color_contracts -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,__expert,rate-control,corpus-tests --test color_contracts -- -D warnings
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder --check
 
 # Compare only complete named dictionary matrices and preserve individual hashes.
@@ -3316,21 +3318,21 @@ request-dictionary-replay-identity baseline candidate output:
 
 # Caller provides guarded v0.12 tools and uses run-heavy for local execution.
 alpha-large-multiplier-check manifest:
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test alpha_squeeze_matrix high_precision_alpha_large_quantizers -- --test-threads=1
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,rate-control --test alpha_large_multiplier_contract -- --test-threads=1
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert,rate-control --test alpha_squeeze_matrix high_precision_alpha_large_quantizers -- --test-threads=1
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert,rate-control --test alpha_large_multiplier_contract -- --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test alpha_contracts high_precision_alpha_large_quantizers
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel,rate-control --test alpha_contracts -- alpha_large_multiplier_contract::
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert,rate-control --test alpha_contracts high_precision_alpha_large_quantizers
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert,rate-control --test alpha_contracts -- alpha_large_multiplier_contract::
 
 alpha-tree-regions output llvm +archives:
     python3 scripts/color_admission_coverage.py {{quote(llvm)}} {{quote(output)}} {{archives}} --alpha-tree
 
 # Requires the caller-selected guarded v0.12 original-profile observer.
 animation-alpha-options-check manifest:
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test animation_alpha_contract --test animation_alpha_layers_contract -- --test-threads=1
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --test animation_alpha_contract --test animation_alpha_layers_contract -- --test-threads=1
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,parallel --test animation_contract --test it -- animation hash_lock strategy_libjxl_byte_lock divergence_table_drift --test-threads=1
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test animation_alpha_contract --test animation_alpha_layers_contract -- -D warnings
-    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --lib --test animation_alpha_contract --test animation_alpha_layers_contract -- -D warnings
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test alpha_contracts -- animation_alpha_contract:: animation_alpha_layers_contract::
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --test alpha_contracts -- animation_alpha_contract:: animation_alpha_layers_contract::
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,parallel --test geometry_contracts --test it -- animation hash_lock strategy_libjxl_byte_lock divergence_table_drift
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --lib --test alpha_contracts -- -D warnings
+    cargo clippy --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --lib --test alpha_contracts -- -D warnings
     cargo fmt --manifest-path {{quote(manifest)}} -p jxl-encoder --check
 
 alpha-coding-faults manifest output coverage_env:
@@ -3340,9 +3342,9 @@ animation-alpha-forward-regions output llvm +archives:
     python3 scripts/color_admission_coverage.py {{quote(llvm)}} {{quote(output)}} {{archives}} --animation-alpha-forward
 
 animation-alpha-compatibility-check manifest:
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test progressive_ac_contract animation_ -- --test-threads=1
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --test progressive_ac_contract animation_ -- --test-threads=1
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test cmyk_animation_layers_contract -- --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test geometry_contracts animation_
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert --test geometry_contracts animation_
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,parallel --test color_contracts -- cmyk_animation_layers_contract::
 
 # Native syntax range and Level 10 input admission are separate observations.
 extra-count-native source build output:
@@ -3350,8 +3352,8 @@ extra-count-native source build output:
     {{quote(output)}} --counts
 
 extra-count-check manifest:
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,rate-control --test extra_metadata_contract -- --test-threads=1
-    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert,__internals,__pre_quantized,rate-control --test extra_metadata_contract -- --test-threads=1
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,rate-control --test geometry_contracts -- extra_metadata_contract::
+    cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --no-default-features --features std,convenience,__expert,__internals,__pre_quantized,rate-control --test geometry_contracts -- extra_metadata_contract::
     cargo test --locked --manifest-path {{quote(manifest)}} -p jxl-encoder --lib extra_channel_count_wire_bound_precedes_header_writes
 
 extra-count-faults manifest output coverage_env:

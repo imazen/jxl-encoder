@@ -1,18 +1,15 @@
 //! Independent composition of native-decoded CMYK crop layers.
 #![cfg(all(feature = "__expert", feature = "std"))]
+use crate::decoded_frames;
 use jxl_encoder::{
     AnimationFrame, AnimationParams, ImageMetadata, LosslessConfig, LossyConfig, PixelLayout,
     ProgressiveMode,
 };
 use std::{io::Write, path::Path};
-#[path = "support/decoded_frames.rs"]
-mod decoded_frames;
 #[path = "support/decoded_frames_u16.rs"]
 mod decoded_frames_u16;
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
-#[path = "support/pfm.rs"]
-mod pfm;
+use crate::encoder_policies;
+use crate::pfm;
 fn profile() -> Vec<u8> {
     include_str!("fixtures/ps_cmyk.hex")
         .split_whitespace()

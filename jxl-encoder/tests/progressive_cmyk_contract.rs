@@ -6,18 +6,15 @@
         all(feature = "__internals", feature = "__pre_quantized")
     )
 ))]
+use crate::decoded_frames;
+use crate::encoder_policies;
+use crate::pfm;
 #[cfg(feature = "std")]
 use jxl_encoder::{AnimationFrame, AnimationParams, BlendMode, ImageMetadata, PixelLayout};
 use jxl_encoder::{LossyConfig, ProgressiveMode};
 #[cfg(feature = "std")]
 use std::io::Write;
 use std::path::Path;
-#[path = "support/decoded_frames.rs"]
-mod decoded_frames;
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
-#[path = "support/pfm.rs"]
-mod pfm;
 
 type Planes = Vec<(Vec<u32>, Vec<u32>)>;
 const SWATCHES: [[u8; 4]; 6] = [

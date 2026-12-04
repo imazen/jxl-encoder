@@ -1,14 +1,12 @@
 //! Progressive alpha-band placement, isolated from multiblock color transforms.
 #![cfg(feature = "__expert")]
+use crate::decoded_extras;
 use jxl_encoder::api::{EncoderMode, EncoderStrategy};
 use jxl_encoder::{LossyConfig, PixelLayout, ProgressiveMode};
 use sha2::{Digest, Sha256};
-#[path = "support/decoded_extras.rs"]
-mod decoded_extras;
 #[path = "support/native_planes.rs"]
 mod native_planes;
-#[path = "support/pfm.rs"]
-mod pfm;
+use crate::pfm;
 
 fn fresh_directory() -> std::path::PathBuf {
     let root = jxl_encoder::test_helpers::output_dir("alpha-squeeze-progressive");

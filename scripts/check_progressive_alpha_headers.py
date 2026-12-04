@@ -9,9 +9,16 @@ from jxl_bitstream_diff import parse_file
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('controls', type=Path)
 p.add_argument('output', type=Path)
+p.add_argument('--find-run', action='store_true',
+               help='find the unique complete control run below controls (parallel tests)')
 a = p.parse_args()
 if a.output.exists():
     p.error('refusing existing result')
+if a.find_run:
+    runs = [run for run in a.controls.glob('run-*')
+            if len(list(run.glob('strict-*'))) == 9]
+    assert len(runs) == 1, ('requires exactly one complete nine-cell control run', runs)
+    a.controls = runs[0]
 cells = sorted(a.controls.glob('strict-*'))
 assert len(cells) == 9, ('requires the complete three-size/three-mode control', cells)
 expected = {

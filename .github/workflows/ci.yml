@@ -34,20 +34,21 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CI: true
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+  RUST_TEST_THREADS: "4"
+  RAYON_NUM_THREADS: "2"
+  # Additive native test closure; GPU/CMS alternatives and process-global hooks
+  # stay opt-in. Disabled-feature contracts use their own small closures.
+  CI_FEATURES: jxl-encoder/__expert,jxl-encoder/__internals,jxl-encoder/__pre_quantized,jxl-encoder/__external_metric,jxl-encoder/convenience,jxl-encoder/tuning-override,jxl-encoder/parallel,jxl-encoder/parallel-tree-learning,jxl-encoder/rate-control,jxl-encoder/jpeg-reencoding,jxl-encoder/chroma-subsampling
+  CI_WORKSPACE_FEATURES: jxl-encoder/__expert,jxl-encoder/__internals,jxl-encoder/__pre_quantized,jxl-encoder/__external_metric,jxl-encoder/convenience,jxl-encoder/tuning-override,jxl-encoder/parallel,jxl-encoder/parallel-tree-learning,jxl-encoder/rate-control,jxl-encoder/jpeg-reencoding,jxl-encoder/chroma-subsampling,jxl-encoder-cli/rate-control,jxl-encoder-cli/jpeg-reencoding,jxl-encoder-cli/brotli-metadata
 
 jobs:
-  # ==========================================================================
-  # Native x64 testing (full features, full test suite)
-  # ==========================================================================
+  # Native jobs share one release feature closure for all runtime tests.
   build-x64:
     if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
-    # Native matrices build both release and optional debug feature closures.
-    # Keep debug symbols out of artifacts to fit the hosted runner's disk.
-    env:
-      CARGO_INCREMENTAL: "0"
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_PROFILE_TEST_DEBUG: "0"
-      CARGO_PROFILE_RELEASE_DEBUG: "0"
     name: Build x64 (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -59,316 +60,94 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || '' }}
-
       - name: Clone sibling path-dep repos
         uses: ./.github/actions/clone-siblings
-
       - name: Set up libjxl v0.13 reference tools
         uses: ./.github/actions/setup-libjxl
-
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
-
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: v2-native-no-debug
+          prefix-key: v3-unified-release
 
-      - name: Build workspace
-        run: cargo build --locked --workspace --release
-
-      - name: Run tests
-        run: cargo test --locked --workspace --release
-
-      - name: CMYK source, Black precision and animation contracts
+      - name: Workspace unit tests and SIMD parity
+        run: cargo test --locked --workspace --release --features "${{ env.CI_WORKSPACE_FEATURES }}" --lib --bins
+      - name: Core roundtrips, native paths and subsampled geometry
         run: >-
-          cargo test --locked --release -p jxl-encoder
-          --features __expert,__internals,__pre_quantized,parallel,rate-control,jpeg-reencoding,chroma-subsampling
-          --test black_profile_contract --test cmyk_source_contract
-          --test cmyk_prepared_contract --test cmyk_animation_layers_contract
-          --test progressive_cmyk_contract
-          -- --test-threads=1
-
-      - name: CMYK storage with the std Cargo feature disabled
+          cargo test --locked --release -p jxl-encoder --features "${{ env.CI_FEATURES }}"
+          --test it --test contracts -- ans_roundtrip:: lossy_alpha_roundtrip::
+          high_bit_depth_int:: hash_lock_features:: native_orientation:: subsampled_odd_shapes::
+      - name: Remaining default and process-isolated contracts (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: >-
+          cargo test --locked --release -p jxl-encoder --features "${{ env.CI_FEATURES }}"
+          --test contracts --test env_overrides --test external_metric --test loop_fixpoint
+          --test reconstruction_decoder_parity --test fuzz_regression --test rate_control_feature_contract
+          --test cmyk_default_disabled_contract --test optional_icc_minimal_contract
+          --test w44_213_runtime_tuning_wiring --test w44_221_tier2_knob_expander
+          --test w44_221_tier2_knob_nondefault --test w44_222_decoder_roundtrip
+          --test w44_222_with_knobs_builder --test w44_228b_per_stratum_knobs
+      # Compile minimal configurations; execute only their disabled-feature contracts.
+      - name: Minimal feature graph checks (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          cargo check --locked -p jxl-encoder --no-default-features
+          cargo check --locked -p jxl-encoder --no-default-features --features std,convenience,__expert,__internals,__pre_quantized
+          cargo check --locked -p jxl-encoder --no-default-features --features std,jpeg-reencoding
+          cargo check --locked -p jxl-encoder --no-default-features --features rate-control
+      - name: CMYK with the root std feature disabled (Linux)
+        if: matrix.os == 'ubuntu-latest'
         run: >-
           cargo test --locked --release -p jxl-encoder --no-default-features
           --features __expert,convenience --test cmyk_default_disabled_contract
-          -- --test-threads=1
-
-      - name: Progressive prepared Black with the std Cargo feature disabled
+      - name: Default-disabled optional ICC and row conversion (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          cargo test --locked --release -p jxl-encoder --no-default-features --features __expert,jpeg-reencoding,chroma-subsampling --test optional_icc_minimal_contract
+          cargo test --locked --release -p jxl-encoder --no-default-features --features __expert,jpeg-reencoding,chroma-subsampling --lib api::cms::
+      - name: Rate control without buttloop (Linux)
+        if: matrix.os == 'ubuntu-latest'
         run: >-
           cargo test --locked --release -p jxl-encoder --no-default-features
-          --features convenience,__expert,__internals,__pre_quantized
-          --test progressive_cmyk_contract prepared_black_engines
-          -- --test-threads=1
+          --features std,rate-control,__expert --test rate_control_feature_contract
 
-      - name: Check minimal JPEG transcode feature combination
-        if: matrix.os == 'ubuntu-latest'
-        run: cargo check --locked -p jxl-encoder --no-default-features --features std,jpeg-reencoding
-
-      - name: Test JPEG reconstruction contract
-        if: matrix.os == 'ubuntu-latest'
-        run: cargo test --locked -p jxl-encoder --features jpeg-reencoding --test it -- jbrd_roundtrip_conformance jbrd_spec_validity
-
-      - name: Subsampled RGB8 geometry, HDR and ICC metadata
-        if: matrix.os == 'ubuntu-latest'
-        run: >-
-          cargo test --locked -p jxl-encoder --features jpeg-reencoding,chroma-subsampling
-          --test subsampled_odd_shapes --test subsampled_metadata
-
-      - name: Optional source-to-ICC conversion and raw storage
-        if: matrix.os == 'ubuntu-latest'
-        run: >-
-          cargo test --locked -p jxl-encoder
-          --features __expert,jpeg-reencoding,chroma-subsampling
-          --test source_color_contract optional_icc:: -- --test-threads=1
-
-      - name: Default-disabled optional ICC feature graph and row conversion
-        run: |
-          cargo test --locked -p jxl-encoder --no-default-features --features __expert,jpeg-reencoding,chroma-subsampling --test optional_icc_minimal_contract
-          cargo test --locked -p jxl-encoder --no-default-features --features __expert,jpeg-reencoding,chroma-subsampling --lib api::cms::
-
-      - name: Test the external loop metric (__external_metric)
-        if: matrix.os == 'ubuntu-latest'
-        run: cargo test --locked --release -p jxl-encoder --features __external_metric --test it -- external_metric loop_trace
-
-      - name: Verify perceptual metric color domains against both decoders
-        if: matrix.os == 'ubuntu-latest'
-        run: cargo test --locked --release -p jxl-encoder --features __external_metric --test metric_color_domain
-
-      - name: Provision legacy JPEG reconstruction fixtures
-        if: matrix.os == 'ubuntu-latest'
-        shell: bash
-        run: |
-          sudo apt-get install -y libjpeg-turbo-progs
-          mkdir -p "$HOME/tmp/jpeg-legacy"
-          export JXL_ENCODER_OUTPUT_DIR="$HOME/tmp/jpeg-legacy/encoder"
-          cargo run --locked -p jxl-encoder --features jpeg-reencoding --example jpeg_fixture_setup -- "$HOME/tmp/jpeg-legacy/corpus-root"
-          echo "JXL_ENCODER_OUTPUT_DIR=$JXL_ENCODER_OUTPUT_DIR" >> "$GITHUB_ENV"
-          echo "CODEC_CORPUS_DIR=$(cat "$HOME/tmp/jpeg-legacy/corpus-root")" >> "$GITHUB_ENV"
-
-      - name: JPEG reconstruction, orientation, subsampling and restart markers
-        if: matrix.os == 'ubuntu-latest'
-        run: >-
-          cargo test --locked -p jxl-encoder --features jpeg-reencoding --test it jpeg_reencoding:: -- --test-threads=1
-
-      - name: JPEG gain-map metadata, pixels and reconstruction
-        if: matrix.os == 'ubuntu-latest'
-        run: >-
-          cargo test --locked -p jxl-encoder --features jpeg-reencoding --test it jpeg_gainmap::
-
-      - name: Subsampled native orientation and conflicting metadata
-        if: matrix.os == 'ubuntu-latest'
-        run: >-
-          cargo test --locked -p jxl-encoder --features jpeg-reencoding,chroma-subsampling
-          --test native_orientation subsampled_
-
-      - name: JPEG orientation metadata and exact reconstruction
-        if: matrix.os == 'ubuntu-latest'
-        run: cargo test --locked -p jxl-encoder --features jpeg-reencoding --test native_orientation jpeg_exif_xmp_combinations_preserve_original_bytes -- --exact
-
-      - name: Gain-map primary and secondary orientation combinations
-        if: matrix.os == 'ubuntu-latest'
-        run: cargo test --locked -p jxl-encoder --features jpeg-reencoding --test it jpeg_gainmap::iso_gain_map_follows
-
-      - name: JPEG CfL reference pixels at color tile boundaries
-        if: matrix.os == 'ubuntu-latest'
-        run: >-
-          cargo test --locked -p jxl-encoder --features jpeg-reencoding --test it jpeg_cfl_reference::
-
-      # Belt-and-suspenders: ensure the no_std + alloc path keeps
-      # compiling. `jxl-encoder-simd` is `#![no_std]` unconditionally
-      # and depends on `libm` for `f32` math (closes #38). Without
-      # this CI step a future change reintroducing an inherent
-      # `f32::method()` call would silently break wasm / embedded
-      # downstream builds.
-      - name: Build (no-std, no-default-features)
-        if: matrix.os == 'ubuntu-latest'
-        run: cargo build --locked -p jxl-encoder --no-default-features
-
-  # ==========================================================================
-  # Native ARM64 testing (macOS Intel disabled by owner on 2026-09-08).
-  # ==========================================================================
+  # Native ARM64: retain SIMD, core roundtrips and OS/path contracts.
+  # Platform-independent production matrices run in the Ubuntu expert shards.
   build-native:
     if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
-    env:
-      CARGO_INCREMENTAL: "0"
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_PROFILE_TEST_DEBUG: "0"
-      CARGO_PROFILE_RELEASE_DEBUG: "0"
     name: Build native (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04-arm, name: Linux, run_tests: true }
-          - { os: macos-latest, name: macOS, run_tests: true }
-          - { os: windows-11-arm, name: "Windows ARM", run_tests: true }
+          - { os: ubuntu-24.04-arm, name: Linux }
+          - { os: macos-latest, name: macOS }
+          - { os: windows-11-arm, name: "Windows ARM" }
 
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || '' }}
-
       - name: Clone sibling path-dep repos
         uses: ./.github/actions/clone-siblings
-
       - name: Set up libjxl v0.13 reference tools
         uses: ./.github/actions/setup-libjxl
-
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
-
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: v2-native-no-debug
+          prefix-key: v3-unified-release
 
-      - name: Build workspace
-        run: cargo build --locked --workspace --release
-
-      - name: Run tests
-        if: matrix.run_tests
-        run: cargo test --locked --workspace --release
-
-      - name: CMYK source, Black precision and animation contracts
+      - name: Workspace unit tests and SIMD parity
+        run: cargo test --locked --workspace --release --features "${{ env.CI_WORKSPACE_FEATURES }}" --lib --bins
+      - name: Core roundtrips, native paths and subsampled geometry
         run: >-
-          cargo test --locked --release -p jxl-encoder
-          --features __expert,__internals,__pre_quantized,parallel,rate-control,jpeg-reencoding,chroma-subsampling
-          --test black_profile_contract --test cmyk_source_contract
-          --test cmyk_prepared_contract --test cmyk_animation_layers_contract
-          --test progressive_cmyk_contract
-          -- --test-threads=1
-
-      - name: CMYK storage with the std Cargo feature disabled
-        run: >-
-          cargo test --locked --release -p jxl-encoder --no-default-features
-          --features __expert,convenience --test cmyk_default_disabled_contract
-          -- --test-threads=1
-
-      - name: Progressive prepared Black with the std Cargo feature disabled
-        run: >-
-          cargo test --locked --release -p jxl-encoder --no-default-features
-          --features convenience,__expert,__internals,__pre_quantized
-          --test progressive_cmyk_contract prepared_black_engines
-          -- --test-threads=1
-
-      - name: Check rate-control without the optional buttloop
-        run: >-
-          cargo check --locked -p jxl-encoder --no-default-features
-          --features std,rate-control,__expert --lib
-
-      - name: Test rate-control with and without the optional buttloop
-        env:
-          JXL_ENCODER_OUTPUT_DIR: ${{ runner.temp }}/issue144-contracts
-        run: |
-          cargo test --locked -p jxl-encoder --release --no-default-features --features std,rate-control,__expert --test rate_control_feature_contract -- --test-threads=1
-          cargo test --locked -p jxl-encoder --release --features __expert,parallel,rate-control --test rate_control_feature_contract -- --test-threads=1
-          cargo test --locked -p jxl-encoder --release --no-default-features --features std,rate-control,__expert --lib vardct::rate_control::direction_tests:: -- --test-threads=1
-          cargo test --locked -p jxl-encoder --release --features __expert,parallel,rate-control --lib vardct::rate_control::direction_tests:: -- --test-threads=1
-
-      - name: Check request controller with the root std feature disabled
-        run: >-
-          cargo check --locked -p jxl-encoder --no-default-features
-          --features rate-control --lib
-
-      - name: Test request rate-control source and destination contracts
-        env:
-          JXL_ENCODER_OUTPUT_DIR: ${{ runner.temp }}/issue144-contracts
-        run: |
-          cargo test --locked --release -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,rate-control,jpeg-reencoding,chroma-subsampling,__external_metric --lib request_rate_control_ -- --test-threads=1
-          cargo test --locked --release -p jxl-encoder --no-default-features --features std,convenience,__expert,rate-control --lib request_rate_control_ -- --test-threads=1
-          cargo test --locked --release -p jxl-encoder-cli --features rate-control,jpeg-reencoding,brotli-metadata --test rate_control_request -- --test-threads=1
-
-      - name: Test rate-control metric peak and reservation lifetimes
-        run: >-
-          cargo test --locked -p jxl-encoder --release
-          --features __expert,parallel,rate-control --lib
-          vardct::tile_distmap:: -- --test-threads=1
-
-      - name: Test inherited limits and animation admission
-        env:
-          JXL_ENCODER_OUTPUT_DIR: ${{ runner.temp }}/issue144-contracts
-        run: |
-          cargo test --locked -p jxl-encoder --release --features __expert,parallel --test lossless_config_limits_contract -- --test-threads=1
-          cargo test --locked -p jxl-encoder --release --no-default-features --features std,__expert --test lossless_config_limits_contract -- --test-threads=1
-
-      - name: Optional ICC row conversion and default-disabled feature graph
-        run: |
-          cargo test --locked --release -p jxl-encoder --no-default-features --features __expert,jpeg-reencoding,chroma-subsampling --lib api::cms::
-          cargo test --locked --release -p jxl-encoder --no-default-features --features __expert,jpeg-reencoding,chroma-subsampling --test optional_icc_minimal_contract
-
-      - name: Test prepared LF payload and raw geometry admission
-        run: >-
-          cargo test --locked --release -p jxl-encoder
-          --features __expert,__internals,__pre_quantized,parallel
-          --test lf_caller_contract -- --test-threads=1
-
-      - name: Test high-precision alpha tree coding in both feature builds
-        env:
-          JXL_ENCODER_OUTPUT_DIR: ${{ runner.temp }}/issue144-contracts
-        run: |
-          cargo test --locked --release -p jxl-encoder --features __expert,parallel --test alpha_large_multiplier_contract alpha_large_multiplier_still_writer -- --test-threads=1
-          cargo test --locked --release -p jxl-encoder --no-default-features --features std,convenience,__expert --test alpha_large_multiplier_contract alpha_large_multiplier_still_writer -- --test-threads=1
-
-      - name: Test animation alpha settings and layer callers in both feature builds
-        env:
-          JXL_ENCODER_OUTPUT_DIR: ${{ runner.temp }}/issue144-contracts
-        run: |
-          cargo test --locked --release -p jxl-encoder --features __expert,parallel --test animation_alpha_contract --test animation_alpha_layers_contract -- --test-threads=1
-          cargo test --locked --release -p jxl-encoder --no-default-features --features std,convenience,__expert --test animation_alpha_contract --test animation_alpha_layers_contract -- --test-threads=1
-
-      - name: Test configured pixel container policies
-        env:
-          JXL_ENCODER_OUTPUT_DIR: ${{ runner.temp }}/issue144-contracts
-        run: |
-          cargo test --locked --release -p jxl-encoder --features __expert,parallel --test container_policy_contract -- --test-threads=1
-          cargo test --locked --release -p jxl-encoder --no-default-features --features std,convenience,__expert --test container_policy_contract -- --test-threads=1
-
-      - name: Test small still and streaming frame-level finalization
-        env:
-          JXL_ENCODER_OUTPUT_DIR: ${{ runner.temp }}/issue144-contracts
-        run: |
-          cargo test --locked --release -p jxl-encoder --features __expert,parallel --test frame_level_auxiliary_contract small_frames_ -- --test-threads=1
-          cargo test --locked --release -p jxl-encoder --no-default-features --features std,__expert --test frame_level_auxiliary_contract small_frames_ -- --test-threads=1
-
-      - name: Test gain-map source preparation and transfer fixtures
-        run: >-
-          cargo test --locked --release -p jxl-encoder
-          --features __expert,hdr-gainmap --lib color_prepare -- --test-threads=1
-
-      - name: Optional ICC native source and original-profile samples
-        if: matrix.name == 'Linux'
-        run: >-
-          cargo test --locked --release -p jxl-encoder
-          --features __expert,jpeg-reencoding,chroma-subsampling
-          --test source_color_contract optional_icc:: -- --test-threads=1
-
-      - name: Verify orientation in the original ICC color space
-        if: matrix.name == 'Linux'
-        run: cargo test --locked --release -p jxl-encoder --features corpus-tests --test native_orientation original_icc_orientation_control -- --exact
-
-      - name: Verify source-white animation in original parametric color space
-        if: matrix.name == 'Linux'
-        run: >-
-          cargo test --locked --release -p jxl-encoder
-          --features __expert,parallel,corpus-tests
-          --test source_color_contract -- source_white_animation color_admission_xyz_animation color_admission_gamma_white_animation color_admission_animation_width --test-threads=1
-
-      - name: Verify explicit blends in original source profiles
-        if: matrix.name == 'Linux'
-        run: >-
-          cargo test --locked --release -p jxl-encoder
-          --features __expert,parallel,corpus-tests
-          --test frame_header_contract accepted_blend_layouts -- --test-threads=1
-
-      - name: Verify blends in the original ICC profile
-        if: matrix.name == 'Linux'
-        run: >-
-          cargo test --locked --release -p jxl-encoder
-          --features __expert,parallel,corpus-tests
-          --test frame_header_contract original_icc_addition -- --test-threads=1
+          cargo test --locked --release -p jxl-encoder --features "${{ env.CI_FEATURES }}"
+          --test it --test contracts -- ans_roundtrip:: lossy_alpha_roundtrip::
+          high_bit_depth_int:: hash_lock_features:: native_orientation:: subsampled_odd_shapes::
 
   # ==========================================================================
   # Cross-compiled testing with QEMU emulation (32-bit targets)
@@ -439,8 +218,8 @@ jobs:
           CROSS_CONTAINER_OPTS: --security-opt seccomp=unconfined
         run: >-
           cross test --locked -p jxl-encoder --release --no-default-features
-          --features std,convenience,__expert --test alpha_large_multiplier_contract
-          --target ${{ matrix.target }} alpha_large_multiplier_still_writer -- --test-threads=1
+          --features std,convenience,__expert --test alpha_contracts
+          --target ${{ matrix.target }} alpha_large_multiplier_contract::alpha_large_multiplier_still_writer
 
       - name: Optional ICC rows and default-disabled feature graph (cross/i686)
         if: matrix.run_tests
@@ -562,21 +341,22 @@ jobs:
   # other jobs do not cover them.
   # ==========================================================================
   expert-tests:
-    name: Expert tests (__expert)
+    name: Expert tests (${{ matrix.shard }})
     if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
     runs-on: ubuntu-latest
-    env:
-      CARGO_INCREMENTAL: "0"
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_PROFILE_TEST_DEBUG: "0"
-      CARGO_PROFILE_RELEASE_DEBUG: "0"
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [core, alpha, geometry, color]
+    # Each shard has a single runtime feature closure. Corpus-dependent
+    # geometry/color tests get fixtures before execution; the core's large
+    # resource probes remain the caller-controlled nightly workload.
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || '' }}
       - name: Clone sibling path-dep repos
         uses: ./.github/actions/clone-siblings
-
       - name: Set up libjxl v0.13 reference tools
         uses: ./.github/actions/setup-libjxl
       - name: Install Rust
@@ -584,156 +364,76 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: v1-rust
-      - name: Test (__expert __internals)
-        run: cargo test --locked -p jxl-encoder --features "__expert __internals" --release --lib --test it
-      - name: Test issue 144 production contracts
-        env:
-          JXL_ENCODER_OUTPUT_DIR: ${{ runner.temp }}/issue144-contracts
-        run: >-
-          cargo test --locked -p jxl-encoder --release
-          --features "__expert,__internals,jpeg-reencoding,parallel,parallel-tree-learning"
-          --test frame_header_contract --test color_profile_contract --test icc_tag_contract
-          --test request_cancellation --test shifted_extra_edges
-          --test squeeze_reference --test squeeze_f32_routes --test squeeze_contract
-          --test squeeze_count_matrix --test squeeze_layouts --test squeeze_lf_count
-          --test squeeze_group_geometry --test alpha_squeeze_contract
-          --test alpha_squeeze_matrix --test alpha_squeeze_progressive
-          --test progressive_ac_contract --test progressive_dispatch --test source_color_contract
-          --test extra_metadata_contract --test animation_level_contract
-          --test animation_resampling_contract --test animation_clock_contract
-          --test animation_crop_reference_contract --test animation_delta_candidate_contract
-          --test animation_zero_area_contract --test frame_level_delta_contract
-          --test modular_width_level_contract --test animation_contract
-          --test jpeg_sampling_contract
-          -- --test-threads=1
-      - name: Test large alpha multipliers through request control and minimal features
-        env:
-          JXL_ENCODER_OUTPUT_DIR: ${{ runner.temp }}/issue144-contracts
-        run: |
-          cargo test --locked --release -p jxl-encoder --features __expert,parallel,rate-control --test alpha_large_multiplier_contract -- --test-threads=1
-          cargo test --locked --release -p jxl-encoder --no-default-features --features std,convenience,__expert,rate-control --test alpha_squeeze_matrix high_precision_alpha_large_quantizers -- --test-threads=1
-          cargo test --locked --release -p jxl-encoder --no-default-features --features std,convenience,__expert,rate-control --test alpha_large_multiplier_contract -- --test-threads=1
+          prefix-key: v3-unified-release
 
-      - name: Selected modular and decoder reconstruction contracts
-        env:
-          JXL_ENCODER_OUTPUT_DIR: ${{ runner.temp }}/issue144-contracts
+      - name: Select shard feature closure
+        shell: bash
+        run: |
+          echo "TEST_FEATURES=${{ env.CI_FEATURES }}${{ (matrix.shard == 'geometry' || matrix.shard == 'color') && ',jxl-encoder/corpus-tests' || '' }}" >> "$GITHUB_ENV"
+          echo "JXL_ENCODER_OUTPUT_DIR=${{ runner.temp }}/issue144-contracts" >> "$GITHUB_ENV"
+      - name: Provision legacy JPEG reconstruction fixtures
+        if: matrix.shard == 'core'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libjpeg-turbo-progs
+          cargo run --locked --release -p jxl-encoder --features "${{ env.TEST_FEATURES }}" --example jpeg_fixture_setup -- "$RUNNER_TEMP/jpeg-corpus-root"
+          echo "CODEC_CORPUS_DIR=$(cat "$RUNNER_TEMP/jpeg-corpus-root")" >> "$GITHUB_ENV"
+      - name: Provision real prepared-frame patch witnesses
+        if: matrix.shard == 'geometry' || matrix.shard == 'color'
+        shell: bash
+        run: |
+          cargo run --locked --release -p jxl-encoder --features "${{ env.TEST_FEATURES }}" --example prepared_frame_fixture_setup -- "$RUNNER_TEMP/prepared-corpus-root"
+          echo "CODEC_CORPUS_DIR=$(cat "$RUNNER_TEMP/prepared-corpus-root")" >> "$GITHUB_ENV"
+      - name: Core library and complete it suite
+        if: matrix.shard == 'core'
+        run: cargo test --locked --release -p jxl-encoder --features "${{ env.TEST_FEATURES }}" --lib --test it
+      - name: Selected modular and decoder reconstruction observers
+        if: matrix.shard == 'core'
+        # These observers capture/override process-global modular state.
         run: >-
-          cargo test --locked -p jxl-encoder --release
-          --features "__expert,__internals,parallel,parallel-tree-learning" --lib
-          -- reference_property_contract delta_palette_contract
-          internal_2x_border_model reconstruction_model_routes
+          cargo test --locked --release -p jxl-encoder --features "${{ env.TEST_FEATURES }}" --lib
+          -- reference_property_contract delta_palette_contract internal_2x_border_model reconstruction_model_routes
           --include-ignored --test-threads=1
-      - name: Manual spline admission and supported callers
-        env:
-          JXL_ENCODER_OUTPUT_DIR: ${{ runner.temp }}/issue144-contracts
-        run: >-
-          cargo test --locked -p jxl-encoder --release
-          --features "__expert,__internals,__pre_quantized,parallel,chroma-subsampling,jpeg-reencoding"
-          --test spline_admission_contract --lib -- spline --test-threads=1
-      - name: TC17 relative transfer and physical white controls
-        env:
-          JXL_ENCODER_OUTPUT_DIR: ${{ runner.temp }}/issue144-contracts
-        run: >-
-          cargo test --locked -p jxl-encoder --release
-          --features "__expert,parallel" --test tc17_normalization_contract
-          -- --test-threads=1
-      - name: Delta palette CLI callers
-        env:
-          JXL_ENCODER_OUTPUT_DIR: ${{ runner.temp }}/issue144-contracts
-        run: cargo test --locked -p jxl-encoder-cli --release --test delta_palette -- --test-threads=1
-      - name: Test JPEG reconstruction CLI routes
-        env:
-          JXL_ENCODER_OUTPUT_DIR: ${{ runner.temp }}/issue144-contracts
-        run: cargo test --locked -p jxl-encoder-cli --release --features jpeg-reencoding --test jpeg_sampling -- --test-threads=1
-      - name: Test gain-map duplicate and container-boundary admission
-        env:
-          JXL_ENCODER_OUTPUT_DIR: ${{ runner.temp }}/issue144-contracts
-        run: >-
-          cargo test --locked -p jxl-encoder --release
-          --features "__expert,parallel,hdr-gainmap,brotli-metadata"
-          --test gain_map_duplicate_contract -- --test-threads=1
-      - name: Test real prepared patch dictionaries with LF and alpha
-        env:
-          JXL_ENCODER_OUTPUT_DIR: ${{ runner.temp }}/issue144-contracts
-        run: |
-          cargo run --locked --release -p jxl-encoder --features corpus-tests --example prepared_frame_fixture_setup -- "$RUNNER_TEMP/prepared-corpus-root"
-          export CODEC_CORPUS_DIR="$(cat "$RUNNER_TEMP/prepared-corpus-root")"
-          cargo test --locked --release -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,corpus-tests --test lf_caller_contract -- --test-threads=1
-          cargo test --locked --release -p jxl-encoder --no-default-features --features std,__expert,__internals,__pre_quantized,corpus-tests --test lf_caller_contract -- --test-threads=1
-          cargo test --locked --release -p jxl-encoder --features __expert,parallel,rate-control,corpus-tests --test request_rate_control_patch_contract -- --test-threads=1
-          cargo test --locked --release -p jxl-encoder --no-default-features --features std,__expert,rate-control,corpus-tests --test request_rate_control_patch_contract -- --test-threads=1
-      - name: Test HDR pair gamut, alpha and absolute-light contract
-        env:
-          JXL_ENCODER_OUTPUT_DIR: ${{ runner.temp }}/issue144-contracts
-        run: |
-          cargo test --locked -p jxl-encoder --release --features __expert,parallel,hdr-gainmap --test gain_map_color_contract -- --test-threads=1
-          cargo test --locked -p jxl-encoder --release --no-default-features --features std,convenience,__expert,hdr-gainmap --test gain_map_color_contract -- --test-threads=1
-      - name: Test optional subsampling resampling admission
-        env:
-          JXL_ENCODER_OUTPUT_DIR: ${{ runner.temp }}/issue144-contracts
-        run: >-
-          cargo test --locked -p jxl-encoder --release
-          --features "__expert,parallel,jpeg-reencoding,chroma-subsampling"
-          --test animation_level_contract optional_subsampling_refuses -- --test-threads=1
+      - name: Lossless oracle artifact roundtrips
+        if: matrix.shard == 'core'
+        run: cargo test --locked --release -p jxl-encoder --features "${{ env.TEST_FEATURES }}" --example lossless_pareto_calibrate
+      - name: Alpha precision, multipliers and progressive bands
+        if: matrix.shard == 'alpha'
+        run: cargo test --locked --release -p jxl-encoder --features "${{ env.TEST_FEATURES }}" --test alpha_contracts
+      - name: Geometry, squeeze, animation and frame headers
+        if: matrix.shard == 'geometry'
+        run: cargo test --locked --release -p jxl-encoder --features "${{ env.TEST_FEATURES }}" --test geometry_contracts
       - name: Check progressive alpha wire controls
+        if: matrix.shard == 'alpha'
         run: >-
           python3 scripts/check_progressive_alpha_headers.py
-          "${{ runner.temp }}/issue144-contracts/alpha-squeeze-progressive/run-0"
-          "${{ runner.temp }}/issue144-contracts/progressive-alpha-headers.json"
-      - name: Test precomputed squeezed alpha callers
-        env:
-          JXL_ENCODER_OUTPUT_DIR: ${{ runner.temp }}/issue144-contracts
+          "${{ runner.temp }}/issue144-contracts/alpha-squeeze-progressive"
+          "${{ runner.temp }}/issue144-contracts/progressive-alpha-headers.json" --find-run
+      - name: Color profiles, CMYK, source interpretation and JPEG callers
+        if: matrix.shard == 'color'
+        run: cargo test --locked --release -p jxl-encoder --features "${{ env.TEST_FEATURES }}" --test color_contracts
+      - name: Orientation in original ICC color space
+        if: matrix.shard == 'color'
         run: >-
-          cargo test --locked -p jxl-encoder --release
-          --features "__expert,__internals,__pre_quantized,parallel"
-          --test alpha_squeeze_matrix precomputed_and -- --test-threads=1
-      - name: Test progressive AC prepared callers
-        env:
-          JXL_ENCODER_OUTPUT_DIR: ${{ runner.temp }}/issue144-contracts
+          cargo test --locked --release -p jxl-encoder --features "${{ env.TEST_FEATURES }}"
+          --test contracts native_orientation::original_icc_orientation_control -- --exact
+      - name: CLI and macro integration contracts
+        if: matrix.shard == 'color'
         run: >-
-          cargo test --locked -p jxl-encoder --release
-          --features "__expert,__internals,__pre_quantized,parallel"
-          --test progressive_ac_contract progressive_prepared -- --test-threads=1
-      - name: Test extra metadata prepared entries
-        env:
-          JXL_ENCODER_OUTPUT_DIR: ${{ runner.temp }}/issue144-contracts
-        run: >-
-          cargo test --locked -p jxl-encoder --release
-          --features "__expert,__internals,__pre_quantized,parallel"
-          --test extra_metadata_contract extra_metadata_prepared -- --test-threads=1
-      - name: Test extra-channel count boundaries through request rate control
-        env:
-          JXL_ENCODER_OUTPUT_DIR: ${{ runner.temp }}/issue144-contracts
-        run: >-
-          cargo test --locked -p jxl-encoder --release
-          --features "__expert,__pre_quantized,parallel,rate-control"
-          --test extra_metadata_contract extra_metadata_count_request_controller -- --test-threads=1
-      - name: Test progressive AC rate-control callers
-        env:
-          JXL_ENCODER_OUTPUT_DIR: ${{ runner.temp }}/issue144-contracts
-        run: |
-          cargo test --locked -p jxl-encoder --release --features "__expert,__pre_quantized,parallel,rate-control" --test progressive_ac_contract progressive_rate_control -- --test-threads=1
-          cargo test --locked -p jxl-encoder-cli --release --features rate-control --test progressive_ac cli_progressive_rate_control -- --test-threads=1
-      - name: Test source-white prepared and rate-control callers
-        run: |
-          cargo test --locked --release -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,rate-control --test source_color_contract source_white_prepared -- --test-threads=1
-          cargo test --locked --release -p jxl-encoder --features __expert,__internals,__pre_quantized,parallel,rate-control --test source_color_contract color_admission_prepared -- --test-threads=1
-          cargo test --locked --release -p jxl-encoder --features __expert,parallel,rate-control --lib rate_control_color_ -- --test-threads=1
-      - name: Test source-white metric callback domain
-        run: >-
-          cargo test --locked --release -p jxl-encoder
-          --features __expert,__external_metric,parallel
-          --test source_color_contract source_white_metric -- --test-threads=1
-      - name: Retain failed issue 144 streams and diagnostics
+          cargo test --locked --workspace --release
+          --features "${{ env.CI_WORKSPACE_FEATURES }},jxl-encoder/corpus-tests"
+          --test cli_passthrough_smoke --test delta_palette --test gamma_input --test icc_model
+          --test jpeg_sampling --test modular_width --test progressive_ac --test rate_control_gaborish_gate
+          --test rate_control_request --test shifted_alpha --test strategy_flag --test streaming_input_output
+          --test trybuild
+      - name: Retain failed production streams and diagnostics
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: issue144-contracts
+          name: issue144-contracts-${{ matrix.shard }}
           path: ${{ runner.temp }}/issue144-contracts
           if-no-files-found: warn
-      - name: Test lossless oracle artifact roundtrips
-        run: cargo test --locked -p jxl-encoder --features "__expert,parallel,learned-admission" --release --example lossless_pareto_calibrate
 
   clippy:
     name: Clippy (${{ matrix.name }})
@@ -767,6 +467,14 @@ jobs:
       - name: Clippy (default features)
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
+      # These two misuse guards are cfg(debug_assertions); keep them strict
+      # even though the full runtime suites use release builds.
+      - name: Debug assertion misuse contracts
+        if: matrix.name == 'x64'
+        run: >-
+          cargo test --locked -p jxl-encoder --lib --
+          skip_props_swap_with_property_key_panics_in_debug rejects_sentinel_index_on_insert
+
       - name: Check optional rate-control expert callers
         run: |
           cargo check --locked -p jxl-encoder --features __expert,parallel,rate-control --example bench_buffering_rss_rate_control
@@ -778,7 +486,7 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets --features zensim-loop -- -D warnings
 
       - name: Zensim attribution and candidate binding
-        run: cargo test --locked -p jxl-encoder --features zensim-loop,parallel --test zensim_attr_smoke --test zensim_h_arms_smoke
+        run: cargo test --release --locked -p jxl-encoder --features zensim-loop,parallel --test zensim_attr_smoke --test zensim_h_arms_smoke -- --test-threads=1
 
       # `__expert` is not in either clippy lane above, and that is why the 19
       # examples importing `jxl_encoder::effort::{EntropyMulTable,
@@ -820,6 +528,10 @@ jobs:
       # repos (the cloned siblings), which both fails on their layout
       # quirks and gates our CI on their formatting state. Scope to this
       # workspace's own members.
+      - name: Verify workflow and recipe test targets
+        run: |
+          python3 scripts/check_ci_test_targets.py
+          python3 -m unittest discover -s scripts -p test_ci_test_harnesses.py
       - name: Format check
         run: >-
           cargo fmt

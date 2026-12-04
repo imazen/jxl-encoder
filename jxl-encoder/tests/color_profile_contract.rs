@@ -1,13 +1,11 @@
 //! ICC channel-model admission, Part 1 E.2.
 #![cfg(feature = "__expert")]
+use crate::encoder_policies;
+use crate::icc_contract;
+use icc_contract::{new_directory, profiles, retain_and_decode_stream};
 use jxl_encoder::{
     AnimationFrame, AnimationParams, ImageMetadata, LosslessConfig, LossyConfig, PixelLayout,
 };
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
-#[path = "support/icc_contract.rs"]
-mod icc_contract;
-use icc_contract::{new_directory, profiles, retain_and_decode_stream};
 
 #[test]
 fn mismatched_icc_channel_models_are_refused() {

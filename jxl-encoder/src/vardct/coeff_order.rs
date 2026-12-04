@@ -1266,8 +1266,10 @@ pub fn build_and_write_coeff_orders(
             );
         }
     }
+    #[cfg(feature = "std")]
     let lz_header_bits = writer.bits_written();
     crate::entropy_coding::lz77::write_lz77_header(lz_params, writer)?;
+    #[cfg(feature = "std")]
     let pre_code_bits = writer.bits_written();
 
     if use_ans {
@@ -1305,6 +1307,7 @@ pub fn build_and_write_coeff_orders(
                 code.histograms.len()
             );
         }
+        #[cfg(feature = "std")]
         let pre_tok = writer.bits_written();
         write_tokens_ans(lz_tokens, &code, lz_params, writer)?;
         #[cfg(feature = "std")]

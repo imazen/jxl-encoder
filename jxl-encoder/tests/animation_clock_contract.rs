@@ -1,11 +1,9 @@
 //! SMPTE clock order at public animation entries.
 #![cfg(feature = "__expert")]
+use crate::decoded_frames as decoded_extras;
+use crate::encoder_policies;
 use jxl_encoder::{AnimationFrame, AnimationParams, LosslessConfig, LossyConfig, PixelLayout};
 use std::io::Write;
-#[path = "support/decoded_frames.rs"]
-mod decoded_extras;
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
 fn directory() -> std::path::PathBuf {
     let root = jxl_encoder::test_helpers::output_dir("animation-clock-contract");
     std::fs::create_dir_all(&root).unwrap();

@@ -1,15 +1,11 @@
 //! File-level admission follows the actual source/extra-channel precision promise.
 #![cfg(feature = "__expert")]
+use crate::decoded_frames;
+use crate::decoder_level;
+use crate::encoder_policies;
+use crate::pfm;
 use jxl_encoder::{LossyConfig, PixelLayout};
 use std::io::Write;
-#[path = "support/decoded_frames.rs"]
-mod decoded_frames;
-#[path = "support/decoder_level.rs"]
-mod decoder_level;
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
-#[path = "support/pfm.rs"]
-mod pfm;
 
 type Policy = (
     String,

@@ -94,8 +94,7 @@ fn positive_peak_must_remain_positive_in_binary16() {
     assert!(result.is_err(), "positive peak was serialized as zero");
 }
 
-#[path = "../examples/distance_targeting_probe/decode.rs"]
-mod decode;
+use crate::decode;
 
 #[test]
 fn valid_defaults_and_effective_overrides_still_decode() {

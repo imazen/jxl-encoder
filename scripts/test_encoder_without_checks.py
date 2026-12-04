@@ -8,6 +8,7 @@ import argparse
 import hashlib
 from pathlib import Path
 import subprocess
+from ci_test_harnesses import remap_test_command
 import sys
 import tomllib
 
@@ -46,7 +47,7 @@ try:
         command = ['cargo', 'llvm-cov', '--locked', '--manifest-path', str(a.manifest),
                    '-p', 'jxl-encoder', '--features', a.features, *targets,
                    '--no-report', '-vv', '--', selection, '--nocapture']
-        result = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        result = subprocess.run(remap_test_command(command), text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         print(result.stdout, end='', flush=True)
         if result.returncode:
             raise SystemExit(result.returncode)

@@ -587,7 +587,7 @@ mod planar_parity {
                             let image = &fixture;
                             move |x| {
                                 let pixel = image.get_pixel((x + 333) as u32, (y + 135) as u32);
-                                pixel.0.map(|v| butteraugli::srgb_to_linear(v))
+                                pixel.0.map(butteraugli::srgb_to_linear)
                             }
                         })
                     })

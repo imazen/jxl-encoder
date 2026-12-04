@@ -1,5 +1,17 @@
 # JPEG XL Encoder (Rust) - Claude Code Instructions
 
+## CI test harnesses and release feature closure (2026-12-04)
+
+[CI test layout](docs/CI_TESTS.md): `autotests = false` registers 21 integration
+targets. Existing top-level sources remain module inputs to four shared
+harnesses; use module-qualified filters and run `scripts/check_ci_test_targets.py`
+after changing targets or recipes. Process-global overrides and single-install
+tuning tests retain separate processes. Native runtime commands share the release
+feature closure, including the tuning runner's `tuning-override`; disabled-feature
+contracts retain small separate closures. Four expert shards divide core, alpha,
+geometry, and prepared/color/CLI work. Parallel alpha validation discovers the
+complete nine-cell artifact run rather than assuming `run-0`.
+
 ## September 15: candidate tiles consume max refinement
 
 [Contract and validation](docs/ZENSIM_REFINEMENT_2026-09-15.md): candidate tile

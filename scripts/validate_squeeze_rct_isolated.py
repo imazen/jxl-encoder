@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+from ci_test_harnesses import remap_test_command
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('manifest', type=Path)
@@ -93,9 +94,9 @@ try:
         commands = [['--test', 'squeeze_f32_routes', '--', 'planar_integer']]
     if a.lint:
         with (a.output / 'lint.log').open('x') as log:
-            result = subprocess.run(['cargo', 'clippy', '--locked', '--manifest-path', str(a.manifest),
+            result = subprocess.run(remap_test_command(['cargo', 'clippy', '--locked', '--manifest-path', str(a.manifest),
                 '-p', 'jxl-encoder', '--features', '__expert,__internals,jpeg-reencoding,parallel,parallel-tree-learning',
-                '--lib', '--test', 'squeeze_reference', '--test', 'squeeze_f32_routes', '--', '-D', 'warnings'],
+                '--lib', '--test', 'squeeze_reference', '--test', 'squeeze_f32_routes', '--', '-D', 'warnings']),
                 stdout=log, stderr=subprocess.STDOUT)
         print('isolated library and regression lint: ' + str(result.returncode), flush=True)
         if result.returncode: raise SystemExit(result.returncode)
@@ -109,7 +110,7 @@ try:
             command += ['--test', target]
         command += ['--', '--test-threads=1']
         with (a.output / 'contracts.log').open('x') as log:
-            result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)
+            result = subprocess.run(remap_test_command(command), stdout=log, stderr=subprocess.STDOUT)
         print('CI contract target selection: ' + str(result.returncode), flush=True)
         if result.returncode: raise SystemExit(result.returncode)
         commands = []
@@ -119,7 +120,7 @@ try:
                    '-p', 'jxl-encoder', '--features', '__expert,__internals', '--no-report', *target]
         command += ['--test-threads=1'] if '--' in command else ['--', '--test-threads=1']
         with (a.output / f'{index:02}.log').open('x') as log:
-            result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)
+            result = subprocess.run(remap_test_command(command), stdout=log, stderr=subprocess.STDOUT)
         print(str(index) + ': ' + str(result.returncode), flush=True)
         if result.returncode:
             raise SystemExit(result.returncode)

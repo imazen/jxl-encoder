@@ -4,12 +4,10 @@
     feature = "brotli-metadata",
     feature = "__expert"
 ))]
+use crate::decoded_frames;
+use crate::encoder_policies;
 use jxl_encoder::{EncodeError, LosslessConfig, LossyConfig, PixelLayout};
 use std::io::Write;
-#[path = "support/decoded_frames.rs"]
-mod decoded_frames;
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
 
 // Exercise the approved fallible low-level entry alongside the typed bundle.
 fn append_raw(input: &[u8], payload: &[u8]) -> Result<Vec<u8>, EncodeError> {

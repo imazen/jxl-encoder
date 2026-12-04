@@ -1,13 +1,10 @@
 //! Observe relative JXL DCI separately from CICP17 physical normalization.
 #![cfg(feature = "__expert")]
+use crate::decoded_extras;
+use crate::encoder_policies;
+use crate::pfm;
 use jxl_encoder::{ColorEncoding, LosslessConfig, LossyConfig, PixelLayout};
 use std::io::Write;
-#[path = "support/decoded_extras.rs"]
-mod decoded_extras;
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
-#[path = "support/pfm.rs"]
-mod pfm;
 
 #[test]
 fn strict_tc17_relative_mapping_and_physical_white_control() {

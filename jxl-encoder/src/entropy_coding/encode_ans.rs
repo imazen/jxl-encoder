@@ -1878,8 +1878,10 @@ fn build_ctxmap_ans_candidate(
     scratch.write(1, 0)?; // is_simple = 0
     scratch.write(1, if use_mtf { 1 } else { 0 })?; // use_mtf
 
+    #[cfg(feature = "std")]
     let bits_at_entry = scratch.bits_written();
     super::lz77::write_lz77_header(lz77_params.as_ref(), &mut scratch)?;
+    #[cfg(feature = "std")]
     let bits_after_lzhdr = scratch.bits_written();
 
     // Inner context map: ONLY when decoder will actually read it.
@@ -1887,6 +1889,7 @@ fn build_ctxmap_ans_candidate(
     if inner_num_contexts > 1 {
         write_context_map_for_ans(&code, &mut scratch)?;
     }
+    #[cfg(feature = "std")]
     let bits_after_ctxmap = scratch.bits_written();
 
     if use_prefix_code {
@@ -1899,6 +1902,7 @@ fn build_ctxmap_ans_candidate(
         for _ in &code.histograms {
             write_hybrid_uint_config_value(15, &new_config, &mut scratch)?;
         }
+        #[cfg(feature = "std")]
         let bits_after_cfgs = scratch.bits_written();
 
         // Trimmed alphabet sizes first (libjxl writes all of them before
@@ -1936,6 +1940,7 @@ fn build_ctxmap_ans_candidate(
             emit_depths.push(depths.to_vec());
             emit_bits.push(bits.to_vec());
         }
+        #[cfg(feature = "std")]
         let bits_after_hists = scratch.bits_written();
 
         // Tokens: `depth` bits of the prefix symbol, then the hybrid-uint
@@ -1988,12 +1993,14 @@ fn build_ctxmap_ans_candidate(
         let cfg = code.uint_configs.get(i).copied().unwrap_or_default();
         write_hybrid_uint_config_value(las, &cfg, &mut scratch)?;
     }
+    #[cfg(feature = "std")]
     let bits_after_cfgs = scratch.bits_written();
 
     // ANS distributions.
     for h in &code.histograms {
         h.write(&mut scratch)?;
     }
+    #[cfg(feature = "std")]
     let bits_after_hists = scratch.bits_written();
 
     // Tokens.

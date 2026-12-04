@@ -2,11 +2,9 @@
 use super::*;
 use jxl_encoder::BlendMode;
 
-#[path = "../support/decoded_extras.rs"]
-mod decoded_extras;
-#[path = "../support/pfm.rs"]
-mod pfm;
 use super::encoder_policies as policies;
+use crate::decoded_extras;
+use crate::pfm;
 #[cfg(feature = "corpus-tests")]
 #[path = "../support/source_colors.rs"]
 mod source_colors;

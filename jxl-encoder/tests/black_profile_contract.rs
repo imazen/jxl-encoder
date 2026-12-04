@@ -1,18 +1,15 @@
 //! Black-channel presence and ICC channel-model admission.
 #![cfg(feature = "__expert")]
+#[cfg(feature = "jpeg-reencoding")]
+use crate::decoded_extras;
+use crate::encoder_policies;
+#[cfg(feature = "jpeg-reencoding")]
+use crate::pfm;
 use jxl_encoder::api::ExtraChannel;
 use jxl_encoder::{
     AnimationFrame, AnimationParams, ImageMetadata, LosslessConfig, LossyConfig, PixelLayout,
 };
 use std::io::Write;
-#[cfg(feature = "jpeg-reencoding")]
-#[path = "support/decoded_extras.rs"]
-mod decoded_extras;
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
-#[cfg(feature = "jpeg-reencoding")]
-#[path = "support/pfm.rs"]
-mod pfm;
 
 #[test]
 fn black_requires_a_cmyk_profile_and_a_cmyk_profile_requires_black() {

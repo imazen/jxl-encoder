@@ -1,11 +1,9 @@
 //! Reject unrepresentable manual geometry while preserving legal rounded points.
 #![cfg(feature = "__expert")]
+use crate::decoded_frames;
+use crate::encoder_policies;
 use jxl_encoder::{AnimationFrame, AnimationParams, LossyConfig, PixelLayout, Spline, SplinePoint};
 use std::io::Write;
-#[path = "support/decoded_frames.rs"]
-mod decoded_frames;
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
 fn spline(points: Vec<SplinePoint>) -> Spline {
     let mut color_dct = [[0.0; 32]; 3];
     color_dct[1][0] = 0.03;
@@ -509,8 +507,7 @@ fn strict_prepared_manual_splines_refuse_unsupported_payload() {
     );
 }
 
-#[path = "support/pfm.rs"]
-mod pfm;
+use crate::pfm;
 
 #[test]
 fn all_offered_spline_precision_and_group_edges() {

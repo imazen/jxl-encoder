@@ -1,10 +1,8 @@
 //! Pinned v0.12 production controls for the geometry and finite-float triggers.
 #![cfg(feature = "__expert")]
+use crate::decoded_extras;
+use crate::pfm;
 use sha2::{Digest, Sha256};
-#[path = "support/decoded_extras.rs"]
-mod decoded_extras;
-#[path = "support/pfm.rs"]
-mod pfm;
 
 #[test]
 fn pinned_responsive_controls_preserve_geometry_and_float_trigger_bits() {

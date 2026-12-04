@@ -1,12 +1,10 @@
 //! Automatic crops must use a reference matching the full-canvas source model.
 #![cfg(feature = "__expert")]
+use crate::decoded_frames as decoded_extras;
+use crate::encoder_policies;
 use jxl_encoder::{
     AnimationFrame, AnimationParams, BlendMode, LosslessConfig, LossyConfig, PixelLayout,
 };
-#[path = "support/decoded_frames.rs"]
-mod decoded_extras;
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
 
 fn directory() -> std::path::PathBuf {
     let root = jxl_encoder::test_helpers::output_dir("animation-crop-reference-contract");

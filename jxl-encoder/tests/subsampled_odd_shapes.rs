@@ -3,8 +3,7 @@
 
 use jxl_encoder::{ChromaSubsampling, LossyConfig, PixelLayout};
 
-#[path = "../examples/distance_targeting_probe/decode.rs"]
-mod decode;
+use crate::decode;
 
 #[test]
 fn subsampled_partial_mcu_shapes_decode_and_preserve_stride() {

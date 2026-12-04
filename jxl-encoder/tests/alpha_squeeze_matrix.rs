@@ -1,5 +1,8 @@
 //! Alpha-band samples against independently encoded pinned libjxl controls.
 #![cfg(feature = "__expert")]
+use crate::decoded_extras;
+use crate::encoder_policies;
+use crate::pfm;
 use jxl_encoder::api::{EncoderMode, EncoderStrategy};
 use jxl_encoder::{Buffering, LossyConfig, PixelLayout, ProgressiveMode};
 use sha2::{Digest, Sha256};
@@ -8,12 +11,6 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
-#[path = "support/decoded_extras.rs"]
-mod decoded_extras;
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
-#[path = "support/pfm.rs"]
-mod pfm;
 
 fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes)

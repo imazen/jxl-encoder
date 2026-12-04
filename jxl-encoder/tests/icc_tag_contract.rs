@@ -1,13 +1,11 @@
 //! ICC tag-count admission, Part 1 E.4.4.
 #![cfg(feature = "__expert")]
+use crate::encoder_policies;
+use crate::icc_contract;
+use icc_contract::{new_directory, profiles, retain_and_decode_stream};
 use jxl_encoder::{
     AnimationFrame, AnimationParams, ImageMetadata, LosslessConfig, LossyConfig, PixelLayout,
 };
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
-#[path = "support/icc_contract.rs"]
-mod icc_contract;
-use icc_contract::{new_directory, profiles, retain_and_decode_stream};
 
 fn verify_opaque(
     bytes: &[u8],

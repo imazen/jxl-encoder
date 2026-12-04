@@ -3,8 +3,7 @@
 use jxl_encoder::{EncodeError, Limits, LosslessConfig, LossyConfig, PixelLayout};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-#[path = "../examples/distance_targeting_probe/decode.rs"]
-mod decode;
+use crate::decode;
 
 struct CancelAfter {
     allowed: usize,

@@ -33,13 +33,6 @@ pub(crate) fn accurate_ans_cost_enabled() -> bool {
     ACCURATE_ANS_COST.with(|c| c.get())
 }
 
-/// no_std stub: accurate cost is std-only (thread-local + the JPEG path that
-/// uses it are both std-gated).
-#[cfg(not(feature = "std"))]
-pub(crate) fn accurate_ans_cost_enabled() -> bool {
-    false
-}
-
 /// RAII guard enabling accurate ANS population cost on the current thread for
 /// its lifetime. Used by the JPEG transcode encoder around its DC + AC
 /// entropy-code builds (the clustering runs synchronously on the calling

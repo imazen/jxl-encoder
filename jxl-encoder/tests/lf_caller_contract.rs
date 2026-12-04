@@ -1,12 +1,9 @@
 //! LF payload admission at animation and prepared coefficient callers.
 #![cfg(feature = "__expert")]
+use crate::decoded_frames;
+use crate::encoder_policies;
+use crate::pfm;
 use jxl_encoder::{AnimationFrame, AnimationParams, LossyConfig, PixelLayout};
-#[path = "support/decoded_frames.rs"]
-mod decoded_frames;
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
-#[path = "support/pfm.rs"]
-mod pfm;
 
 fn directory() -> std::path::PathBuf {
     let base = jxl_encoder::test_helpers::output_dir("lf-caller-contract");

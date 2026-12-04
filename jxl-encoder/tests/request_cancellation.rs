@@ -1,12 +1,10 @@
 //! Public request cancellation retains every observed Stop error.
 #![cfg(feature = "__expert")]
+use crate::decoded_extras;
+use crate::encoder_policies;
 use jxl_encoder::api::{EncoderMode, EncoderStrategy, ExtraChannel, SectionedTrees};
 use jxl_encoder::{LosslessConfig, LossyConfig, PixelLayout, RctType};
 use std::sync::atomic::{AtomicUsize, Ordering};
-#[path = "support/decoded_extras.rs"]
-mod decoded_extras;
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
 
 struct StopAt {
     at: usize,
@@ -207,9 +205,8 @@ fn ordinary_lossless_and_lossy_requests_preserve_output_at_every_observed_stop()
 
 #[test]
 fn animation_requests_retain_every_observed_stop() {
+    use crate::pfm;
     use jxl_encoder::{AnimationFrame, AnimationParams};
-    #[path = "support/pfm.rs"]
-    mod pfm;
     let root = jxl_encoder::test_helpers::output_dir("animation-request-cancellation");
     std::fs::create_dir_all(&root).unwrap();
     let out = (0..)

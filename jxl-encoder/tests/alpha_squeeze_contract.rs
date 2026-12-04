@@ -1,12 +1,10 @@
 //! Edge-tile alpha quantizer selection and complete decoded sample checks.
 #![cfg(feature = "__expert")]
+use crate::decoded_extras;
+use crate::pfm;
 use jxl_encoder::api::{EncoderMode, EncoderStrategy};
 use jxl_encoder::{LossyConfig, PixelLayout};
 use sha2::{Digest, Sha256};
-#[path = "support/decoded_extras.rs"]
-mod decoded_extras;
-#[path = "support/pfm.rs"]
-mod pfm;
 
 fn fresh_directory() -> std::path::PathBuf {
     let root = jxl_encoder::test_helpers::output_dir("alpha-squeeze-contract");

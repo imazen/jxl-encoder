@@ -1,12 +1,10 @@
 //! Independent source-white interpretation against retained native CMS vectors.
 #![cfg(feature = "__expert")]
+use crate::decoded_extras;
+use crate::pfm;
 use jxl_encoder::api::EncoderStrategy;
 use jxl_encoder::{ColorEncoding, LossyConfig, PixelLayout};
 use std::{io::Write, path::PathBuf};
-#[path = "support/decoded_extras.rs"]
-mod decoded_extras;
-#[path = "support/pfm.rs"]
-mod pfm;
 fn directory() -> PathBuf {
     let root = jxl_encoder::test_helpers::output_dir("source-color-contract");
     std::fs::create_dir_all(&root).unwrap();
@@ -103,8 +101,7 @@ fn linear_p3_white_point_matches_native_source_interpretation() {
     );
 }
 
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
+use crate::encoder_policies;
 #[path = "support/source_colors.rs"]
 mod source_colors;
 

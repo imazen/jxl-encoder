@@ -1,19 +1,16 @@
 //! Pixel-area accounting for actual auxiliary frames and spatial reconstruction.
 #![cfg(feature = "__expert")]
+use crate::decoded_frames;
+use crate::encoder_policies;
 use jxl_encoder::{LossyConfig, PixelLayout};
 use std::io::Write;
-#[path = "support/decoded_frames.rs"]
-mod decoded_frames;
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
 type FramePolicy = (
     String,
     jxl_encoder::api::EncoderStrategy,
     jxl_encoder::EncoderMode,
 );
 
-#[path = "support/frame_level_helpers.rs"]
-mod helpers;
+use crate::frame_level_helpers as helpers;
 use helpers::{directory, level};
 
 fn check_upsampled((policy, strategy, mode): FramePolicy) {

@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+from ci_test_harnesses import remap_test_command
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('manifest', type=Path)
@@ -81,9 +82,9 @@ try:
     subprocess.run(['just', 'alpha-squeeze-broad-baseline', str(a.manifest)],
                    cwd=repo, check=True)
     env = dict(os.environ, CARGO_HOME=str(a.lint_home), CARGO_TARGET_DIR=str(a.lint_target))
-    subprocess.run(['cargo', '+1.100.0', 'clippy', '--locked', '--manifest-path',
+    subprocess.run(remap_test_command(['cargo', '+1.100.0', 'clippy', '--locked', '--manifest-path',
                     str(a.manifest), '-p', 'jxl-encoder', '--features', '__expert,parallel',
-                    '--lib', '--test', 'source_color_contract', '--', '-D', 'warnings'],
+                    '--lib', '--test', 'source_color_contract', '--', '-D', 'warnings']),
                    cwd=repo, env=env, check=True)
     subprocess.run(['cargo', 'check', '--locked', '--manifest-path', str(a.manifest),
                     '-p', 'jxl-encoder', '--no-default-features'], cwd=repo, env=env, check=True)

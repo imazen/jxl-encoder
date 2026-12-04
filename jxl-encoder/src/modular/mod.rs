@@ -66,9 +66,7 @@ mod delta_palette_contract;
 mod lz77_keep_best_tests;
 
 #[cfg(all(test, feature = "__expert", feature = "std"))]
-#[path = "../../tests/support/decoded_frames.rs"]
-pub(crate) mod contract_decoded_frames;
+pub(crate) use crate::contract_decoded_frames;
 
 #[cfg(all(test, feature = "__expert", feature = "std"))]
-#[path = "../../tests/support/pfm.rs"]
-mod contract_pfm;
+use crate::contract_pfm;

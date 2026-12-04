@@ -1,15 +1,12 @@
 //! Remaining-channel tile geometry for explicit and implicit squeeze schedules.
 #![cfg(feature = "__expert")]
+use crate::decoded_extras;
+use crate::encoder_policies;
+use crate::pfm;
 use jxl_encoder::api::{EncoderMode, EncoderStrategy, ExtraChannel, SectionedTrees};
 use jxl_encoder::{LosslessConfig, PixelLayout};
 use sha2::{Digest, Sha256};
 use std::{io::Write, path::Path};
-#[path = "support/decoded_extras.rs"]
-mod decoded_extras;
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
-#[path = "support/pfm.rs"]
-mod pfm;
 
 fn directory() -> std::path::PathBuf {
     let root = jxl_encoder::test_helpers::output_dir("squeeze-group-geometry");

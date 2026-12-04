@@ -1,10 +1,9 @@
 //! Extra-channel syntax limits and their public request admission.
 #![cfg(feature = "__expert")]
+use crate::encoder_policies;
 use jxl_encoder::api::ExtraChannel;
 use jxl_encoder::{LosslessConfig, LossyConfig, PixelLayout};
 use std::io::Write;
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
 
 fn directory() -> std::path::PathBuf {
     let root = jxl_encoder::test_helpers::output_dir("extra-metadata-contract");
@@ -124,10 +123,8 @@ fn extra_metadata_invalid_public_requests_refuse_before_output() {
     );
 }
 
-#[path = "support/decoded_extras.rs"]
-mod decoded_extras;
-#[path = "support/pfm.rs"]
-mod pfm;
+use crate::decoded_extras;
+use crate::pfm;
 
 #[test]
 fn extra_metadata_legal_boundaries_render_in_both_decoders() {

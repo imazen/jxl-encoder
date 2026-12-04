@@ -1,15 +1,13 @@
 //! Final progressive color must preserve the single-pass quantized coefficients.
 #![cfg(feature = "__expert")]
+use crate::decoded_extras;
+use crate::pfm;
 use jxl_encoder::api::EncoderStrategy;
 use jxl_encoder::{LossyConfig, PixelLayout, ProgressiveMode};
 use std::{
     io::Write,
     path::{Path, PathBuf},
 };
-#[path = "support/decoded_extras.rs"]
-mod decoded_extras;
-#[path = "support/pfm.rs"]
-mod pfm;
 
 fn directory() -> PathBuf {
     let root = jxl_encoder::test_helpers::output_dir("progressive-ac-contract");
@@ -249,8 +247,7 @@ fn check_config(out: &Path, config: LossyConfig, case: PixelCase<'_>) {
     }
     assert!(failures.is_empty(), "{} {failures:?}", out.display());
 }
-#[path = "support/encoder_policies.rs"]
-mod encoder_policies;
+use crate::encoder_policies;
 
 #[test]
 fn offered_progressive_policies_and_public_entries_preserve_final_pixels() {

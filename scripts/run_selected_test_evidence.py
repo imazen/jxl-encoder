@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from ci_test_harnesses import resolve_test_target, select_test_names
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('manifest', type=Path)
@@ -30,6 +31,14 @@ p.add_argument('--no-default-features', action='store_true')
 p.add_argument('--source', action='append', default=[], type=Path,
                help='additional source file relative to the exported workspace')
 a = p.parse_args()
+# Former standalone targets retain their source paths and selection semantics
+# after consolidation. Resolve them before choosing the instrumented crate.
+module_prefix = None
+if a.test_target:
+    original_target = a.test_target
+    a.test_target, module_prefix = resolve_test_target(a.test_target, a.manifest, a.package)
+    if module_prefix:
+        a.source.append(Path('jxl-encoder/tests') / (original_target + '.rs'))
 a.output.mkdir(exist_ok=False)
 root = a.manifest.resolve().parent
 if (root / '.git').exists() or not (root.parent.parent / 'provenance.json').is_file():
@@ -119,16 +128,18 @@ assert hashlib.sha256(executable.read_bytes()).hexdigest() == digest
 # Verify the profiling runtime before spending time on the actual cells.
 probe = (a.output / 'probe.profraw').resolve()
 with (a.output / 'probe.log').open('x') as log:
-    subprocess.run([str(executable), a.filter, *a.also_filter, '--list'] + (['--include-ignored'] if a.include_ignored else []),
+    probe_filters = [module_prefix] if module_prefix else [a.filter, *a.also_filter]
+    subprocess.run([str(executable), *probe_filters, '--list'] + (['--include-ignored'] if a.include_ignored else []),
                    env=dict(os.environ, LLVM_PROFILE_FILE=str(probe)),
                    stdout=log, stderr=subprocess.STDOUT, check=True)
 assert probe.is_file(), 'test target has no profiling runtime; refresh the coverage crate list'
 listed = [line.removesuffix(': test') for line in (a.output / 'probe.log').read_text().splitlines()
           if line.endswith(': test')]
-assert all(any(selection in name for name in listed) for selection in [a.filter, *a.also_filter]), 'every explicit filter must select a test'
+listed = select_test_names(listed, module_prefix, [a.filter, *a.also_filter])
 if a.build_only:
     assert re.search(r': test\n', (a.output / 'probe.log').read_text()), 'filter must name a test'
     identity = dict(command=command, executable=str(executable), binary_sha256=digest,
+                    module_prefix=module_prefix, selected_tests=listed,
                     filter=a.filter, filters=[a.filter, *a.also_filter], include_ignored=a.include_ignored, pid=None, sources=source_rows, exit_code=None,
                     stage='built-unexecuted', profile_sha256=None,
                     coverage_scope=dict(instrumented_crates=os.environ.get(
@@ -140,10 +151,11 @@ if a.build_only:
 profile = (a.output / 'test.profraw').resolve()
 env = dict(os.environ, LLVM_PROFILE_FILE=str(profile))
 with (a.output / 'test.log').open('x') as log:
-    child = subprocess.Popen([str(executable), a.filter, *a.also_filter, '--nocapture', '--test-threads=1'] +
+    child = subprocess.Popen([str(executable), *listed, '--exact', '--nocapture', '--test-threads=1'] +
                              (['--include-ignored'] if a.include_ignored else []),
                              env=env, stdout=log, stderr=subprocess.STDOUT)
     identity = dict(command=command, executable=str(executable), binary_sha256=digest,
+                    module_prefix=module_prefix, selected_tests=listed,
                     filter=a.filter, filters=[a.filter, *a.also_filter], include_ignored=a.include_ignored, pid=child.pid, sources=source_rows,
                     coverage_scope=dict(instrumented_crates=os.environ.get(
                         '__CARGO_LLVM_COV_RUSTC_WRAPPER_CRATE_NAMES','').split(','),

@@ -120,7 +120,9 @@ jobs:
       - name: Validate cancellation and concurrent canonicalization
         env:
           CODEC_CORPUS_DIR: ${{ runner.temp }}/codec-corpus
-        run: cargo test --locked --release -p jxl-encoder --features corpus-tests,parallel --test production_resources -- --test-threads=1 --nocapture
+        run: >-
+          cargo test --locked --release -p jxl-encoder --features corpus-tests,parallel
+          --test contracts -- production_resources:: --nocapture
 
       - name: Preserve animation color sources across winning patch dictionaries
         env:
@@ -128,7 +130,7 @@ jobs:
         run: >-
           cargo test --locked --release -p jxl-encoder
           --features corpus-tests,__expert,parallel
-          --test frame_header_contract color_source_three -- --test-threads=1
+          --test geometry_contracts frame_header_contract::color_source_three
 
       - name: Validate lossless LZ77 keep-best selection
         env:

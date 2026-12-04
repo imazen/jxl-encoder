@@ -7,6 +7,7 @@ import re
 import shutil
 from pathlib import Path
 import subprocess
+from ci_test_harnesses import remap_test_command
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('manifest', type=Path)
@@ -60,9 +61,9 @@ for name, file, old, new, target, selection in cases:
         path.write_text(original.replace(old, new))
         log = a.out / (name + '.log')
         with log.open('x') as sink:
-            result = subprocess.run(['cargo', 'llvm-cov', '--locked', '--manifest-path', str(a.manifest),
+            result = subprocess.run(remap_test_command(['cargo', 'llvm-cov', '--locked', '--manifest-path', str(a.manifest),
                 '-p', 'jxl-encoder', '--features', '__expert', *target, '--no-report', '--',
-                selection, '--nocapture', '--test-threads=1'], stdout=sink, stderr=subprocess.STDOUT)
+                selection, '--nocapture', '--test-threads=1']), stdout=sink, stderr=subprocess.STDOUT)
         text = log.read_text()
         plain = re.sub(r'\x1b\[[0-9;]*m', '', text)
         executable = Path(re.search(r'Running .+? \(([^)]+)\)', plain).group(1))

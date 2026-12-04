@@ -1,17 +1,13 @@
 //! High-precision alpha multipliers through the shared modular tree writer.
 #![cfg(feature = "__expert")]
+use crate::alpha_samples;
+use crate::decoded_frames;
+#[cfg(feature = "rate-control")]
+use crate::encoder_policies as policies;
+use crate::pfm;
+use alpha_samples::{native_alpha, source};
 use jxl_encoder::{LossyConfig, PixelLayout};
 use std::path::PathBuf;
-#[path = "support/alpha_samples.rs"]
-mod alpha_samples;
-use alpha_samples::{native_alpha, source};
-#[path = "support/decoded_frames.rs"]
-mod decoded_frames;
-#[path = "support/pfm.rs"]
-mod pfm;
-#[cfg(feature = "rate-control")]
-#[path = "support/encoder_policies.rs"]
-mod policies;
 fn directory() -> PathBuf {
     let root = jxl_encoder::test_helpers::output_dir("alpha-large-multiplier-contract");
     std::fs::create_dir_all(&root).unwrap();

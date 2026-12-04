@@ -4,15 +4,12 @@
     feature = "rate-control",
     feature = "corpus-tests"
 ))]
+use crate::decoded_frames;
 use jxl_encoder::{LossyConfig, PixelLayout};
-#[path = "support/decoded_frames.rs"]
-mod decoded_frames;
 #[path = "support/frame_level_helpers.rs"]
 mod helpers;
-#[path = "support/pfm.rs"]
-mod pfm;
-#[path = "support/encoder_policies.rs"]
-mod policies;
+use crate::encoder_policies as policies;
+use crate::pfm;
 
 #[test]
 fn request_controller_keeps_winning_dictionary_with_lf_and_alpha() {

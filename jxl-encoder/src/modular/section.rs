@@ -2332,9 +2332,10 @@ fn probe_density(effort: u8) -> (usize, usize) {
     // e8+ trees are deeper (max_property_values 128-256), so the probe is
     // resolved denser there or its leaf set under-represents the tail — the
     // same reason the global probe halves its group stride at e8.
-    let (mut gs, mut pm) = if effort >= 8 { (1, 8) } else { (1, 16) };
+    let (gs, pm) = if effort >= 8 { (1, 8) } else { (1, 16) };
     #[cfg(feature = "std")]
-    {
+    let (gs, pm) = {
+        let (mut gs, mut pm) = (gs, pm);
         if let Ok(v) = std::env::var("JXL_SECTIONED_PROBE_GROUP_STRIDE")
             && let Ok(n) = v.trim().parse::<usize>()
         {
@@ -2345,7 +2346,8 @@ fn probe_density(effort: u8) -> (usize, usize) {
         {
             pm = n.max(1);
         }
-    }
+        (gs, pm)
+    };
     (gs, pm)
 }
 
