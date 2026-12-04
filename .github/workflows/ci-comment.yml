@@ -1,0 +1,111 @@
+name: CI (PR Comment Trigger)
+
+on:
+  issue_comment:
+    types: [created]
+
+concurrency:
+  group: ci-comment-${{ github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: Authorize /ci trigger
+    if: >-
+      github.event.issue.pull_request != null &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+      startsWith(github.event.comment.body, '/ci')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: write
+      statuses: write
+    outputs:
+      should_run: ${{ steps.check.outputs.should_run }}
+      head_sha: ${{ steps.check.outputs.head_sha }}
+    steps:
+      - name: Validate command and resolve PR head SHA
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          first_line=$(printf '%s' "$COMMENT_BODY" | head -n 1 | tr -d '\r')
+          if ! printf '%s\n' "$first_line" | grep -Eq '^[[:space:]]*/ci([[:space:]]|$)'; then
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          pr_json=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}")
+          state=$(printf '%s' "$pr_json" | jq -r '.state')
+          head_sha=$(printf '%s' "$pr_json" | jq -r '.head.sha')
+          if [ "$state" != "open" ] || [ -z "$head_sha" ] || [ "$head_sha" = "null" ]; then
+            echo "PR #${PR_NUMBER} is not open (state=${state}); skipping."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          gh api "repos/${REPO}/issues/comments/${COMMENT_ID}/reactions" \
+            -f content=rocket >/dev/null || true
+
+          gh api "repos/${REPO}/statuses/${head_sha}" \
+            -f state=pending \
+            -f context="CI (/ci)" \
+            -f description="CI triggered by /ci comment" \
+            -f target_url="$RUN_URL" >/dev/null
+
+          echo "should_run=true" >> "$GITHUB_OUTPUT"
+          echo "head_sha=${head_sha}" >> "$GITHUB_OUTPUT"
+
+  ci:
+    needs: gate
+    if: needs.gate.outputs.should_run == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.gate.outputs.head_sha }}
+    secrets: inherit
+
+  report:
+    name: Report CI (/ci) status
+    needs: [gate, ci]
+    if: always() && needs.gate.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - name: Update PR commit status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ needs.gate.outputs.head_sha }}
+          CI_RESULT: ${{ needs.ci.result }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          case "$CI_RESULT" in
+            success)
+              state=success
+              desc="CI passed"
+              ;;
+            cancelled)
+              state=error
+              desc="CI cancelled"
+              ;;
+            *)
+              state=failure
+              desc="CI failed (${CI_RESULT})"
+              ;;
+          esac
+          gh api "repos/${REPO}/statuses/${HEAD_SHA}" \
+            -f state="$state" \
+            -f context="CI (/ci)" \
+            -f description="$desc" \
+            -f target_url="$RUN_URL" >/dev/null
