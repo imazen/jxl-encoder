@@ -360,7 +360,7 @@ pub fn estimate_encode(
     // the CPU path conservatively whenever the loop can run.
     #[cfg(feature = "butteraugli-loop")]
     let perceptual_scratch = if !is_lossless && effort >= 8 && width >= 8 && height >= 8 {
-        let params = butteraugli::ButteraugliParams::default();
+        let params = loop_butteraugli_params(width as usize, height as usize);
         let peak = butteraugli::ButteraugliReference::estimated_planar_peak_bytes(
             width as usize,
             height as usize,
@@ -396,6 +396,21 @@ pub fn estimate_encode(
         time_ms,
         output_bytes,
     })
+}
+
+#[cfg(feature = "butteraugli-loop")]
+pub(crate) fn loop_butteraugli_params(
+    width: usize,
+    height: usize,
+) -> butteraugli::ButteraugliParams {
+    // Keep idle comparison scratch within the earlier eight-plane pool's
+    // budget. Butteraugli's estimate separately covers padded active buffers
+    // and the reference constructor's own pool.
+    const RETAINED_PLANES: usize = 8;
+    let cache_bytes = width
+        .saturating_mul(height)
+        .saturating_mul(core::mem::size_of::<f32>() * RETAINED_PLANES);
+    butteraugli::ButteraugliParams::new().with_scratch_cache_bytes(cache_bytes)
 }
 
 /// How an encode scales across CPU cores (measured, single-photo sparse fit,

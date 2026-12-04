@@ -55,7 +55,7 @@ impl HdrPixelLayout {
             Self::Rgb8 => PixelLayout::Rgb8,
             Self::RgbaF32 => match color.transfer {
                 UhdrTransfer::Pq => PixelLayout::RgbaPqF32,
-                UhdrTransfer::Hlg => PixelLayout::RgbaHlgF32,
+                UhdrTransfer::Hlg(_) => PixelLayout::RgbaHlgF32,
                 // sRGB float is linearized privately before this layout is used.
                 _ => PixelLayout::RgbaLinearF32,
             },
@@ -103,7 +103,7 @@ impl HdrColorEncoding {
     pub const fn bt2100_hlg() -> Self {
         Self {
             primaries: UhdrPrimaries::Bt2020,
-            transfer: UhdrTransfer::Hlg,
+            transfer: UhdrTransfer::Hlg(zenpixels_convert::HlgMode::Scene),
         }
     }
 
@@ -348,7 +348,7 @@ impl<'a> HdrFromSdrRequest<'a> {
             sdr_linear,
             self.width,
             self.height,
-            PixelFormat::RgbaF32,
+            PixelFormat::RGBAF32,
             self.hdr_color.primaries,
             UhdrTransfer::Linear,
         )
@@ -357,16 +357,16 @@ impl<'a> HdrFromSdrRequest<'a> {
             hdr_linear,
             self.width,
             self.height,
-            PixelFormat::RgbaF32,
+            PixelFormat::RGBAF32,
             self.hdr_color.primaries,
             UhdrTransfer::Linear,
         )
         .map_err(uhdr_error)?;
 
         // 3. Compute the gain map.
-        let (gainmap, mut metadata) = compute_gainmap_slice(
-            hdr_buf.as_slice(),
-            sdr_buf.as_slice(),
+        let (gainmap, metadata) = compute_gainmap_slice(
+            hdr_buf.as_view(),
+            sdr_buf.as_view(),
             &self.gainmap_config,
             Unstoppable,
         )
@@ -374,17 +374,67 @@ impl<'a> HdrFromSdrRequest<'a> {
         // Gain computation no longer borrows its normalized input planes.
         drop(sdr_buf);
         drop(hdr_buf);
-        metadata.use_base_color_space = false;
 
         // 4. Headroom uses the same base-white units as the gain ratios.
         // Configured quantization bounds and stricter headroom remain intact.
         // Zero retains the compute kernel's configured/observed headroom.
+        let base_headroom = metadata.base_hdr_headroom();
+        let mut alt_headroom = metadata.alternate_hdr_headroom();
         if self.hdr_intensity_target > 0.0 {
             let target_log2 = (f64::from(self.hdr_intensity_target) / f64::from(base_white))
                 .log2()
                 .max(0.0);
-            metadata.alternate_hdr_headroom = metadata.alternate_hdr_headroom.max(target_log2);
+            if target_log2 > alt_headroom.to_f64() {
+                let target_frac = {
+                    let s64 = target_log2 * 64.0;
+                    let r64 = (s64 + 0.5) as u64;
+                    if (s64 - (r64 as f64)).abs() < 1e-9 && r64 <= u64::from(u32::MAX) {
+                        if r64.is_multiple_of(64) {
+                            Some(zenpixels_convert::UnsignedFraction::from_uint(
+                                (r64 / 64) as u32,
+                            ))
+                        } else {
+                            zenpixels_convert::UnsignedFraction::try_new(r64 as u32, 64)
+                        }
+                    } else {
+                        let scaled = target_log2 * 1_000_000.0;
+                        if scaled.is_finite() && scaled >= 0.0 && scaled <= f64::from(u32::MAX) {
+                            zenpixels_convert::UnsignedFraction::try_new(
+                                (scaled + 0.5) as u32,
+                                1_000_000,
+                            )
+                        } else {
+                            None
+                        }
+                    }
+                }
+                .ok_or_else(|| {
+                    invalid(alloc::string::String::from(
+                        "hdr-gainmap: target headroom is not representable",
+                    ))
+                })?;
+                alt_headroom = target_frac;
+            }
         }
+        let mut updated = zenpixels_convert::GainMapMetadata::new(
+            metadata.channels(),
+            base_headroom,
+            alt_headroom,
+            zenpixels_convert::GainMapColorSpace::Alternate,
+        )
+        .ok_or_else(|| {
+            invalid(alloc::string::String::from(
+                "hdr-gainmap: invalid gain-map metadata headrooms",
+            ))
+        })?;
+        if let Some(backward) = metadata.backward_direction() {
+            updated = updated.with_backward_direction(backward).ok_or_else(|| {
+                invalid(alloc::string::String::from(
+                    "hdr-gainmap: inconsistent gain-map direction",
+                ))
+            })?;
+        }
+        let metadata = updated;
 
         // 5. Encode the SDR base as a JXL codestream. We thread the
         //    caller-chosen color encoding via the public request layer
@@ -447,7 +497,8 @@ impl<'a> HdrFromSdrRequest<'a> {
         let iso21496 = ultrahdr_core::serialize_iso21496_fmt(
             &metadata,
             ultrahdr_core::Iso21496Format::JxlJhgm,
-        );
+        )
+        .map_err(|err| invalid(format!("hdr-gainmap: {err}")))?;
 
         // Part 2 9.11: alternate color describes reconstructed HDR samples;
         // gain values themselves retain their separate lossless coding.

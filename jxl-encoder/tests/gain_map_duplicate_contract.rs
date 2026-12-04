@@ -108,9 +108,10 @@ fn native(directory: &std::path::Path, bytes: &[u8]) -> Vec<u16> {
 fn duplicate_gain_map_append_preserves_the_existing_file() {
     let root = directory();
     let metadata = ultrahdr_core::serialize_iso21496_fmt(
-        &ultrahdr_core::GainMapParams::default(),
+        &ultrahdr_core::GainMapParams::sdr_to_hdr_stops(1.0).expect("valid ISO gain-map metadata"),
         ultrahdr_core::Iso21496Format::JxlJhgm,
-    );
+    )
+    .expect("serialize valid ISO gain-map metadata");
     let gain = LosslessConfig::new()
         .with_effort(1)
         .encode(&[42; 15], 5, 3, PixelLayout::Gray8)
@@ -278,9 +279,10 @@ fn malformed_container_boundaries_fail_without_changing_input() {
         .unwrap();
     let container = jxl_encoder::wrap_in_container(&base, None, None);
     let metadata = ultrahdr_core::serialize_iso21496_fmt(
-        &ultrahdr_core::GainMapParams::default(),
+        &ultrahdr_core::GainMapParams::sdr_to_hdr_stops(1.0).expect("valid ISO gain-map metadata"),
         ultrahdr_core::Iso21496Format::JxlJhgm,
-    );
+    )
+    .expect("serialize valid ISO gain-map metadata");
     let gain = LosslessConfig::new()
         .with_effort(1)
         .encode(&[42; 15], 5, 3, PixelLayout::Gray8)

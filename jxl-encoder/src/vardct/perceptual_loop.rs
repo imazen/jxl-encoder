@@ -942,7 +942,7 @@ impl VarDctEncoder {
                     // `transfer_function = Srgb` → returns 80.0).
                     None => LIBJXL_BUTTERAUGLI_SDR_INTENSITY_TARGET,
                 };
-                let butteraugli_params = butteraugli::ButteraugliParams::new()
+                let butteraugli_params = crate::heuristics::loop_butteraugli_params(width, height)
                     .with_intensity_target(metric_intensity_target)
                     .with_compute_diffmap(true);
                 // Multi-metric Phase 0 (RFC #3 §4, 2026-05-25):

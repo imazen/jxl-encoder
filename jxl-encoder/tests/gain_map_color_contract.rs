@@ -50,12 +50,22 @@ fn gain_payload_with_grid(
                 ultrahdr_core::Iso21496Format::JxlJhgm,
             )
             .unwrap();
-            assert!(!params.backward_direction);
-            assert_eq!(params.base_hdr_headroom, 0.0);
-            assert_eq!(params.alternate_hdr_headroom, headroom);
-            for c in params.channels {
+            assert_ne!(params.backward_direction(), Some(true));
+            assert_eq!(params.base_hdr_headroom().to_f64(), 0.0);
+            assert_eq!(params.alternate_hdr_headroom().to_f64(), headroom);
+            let channels = match params.channels() {
+                zenpixels_convert::GainMapChannels::Shared(c) => [c, c, c],
+                zenpixels_convert::GainMapChannels::PerChannel(cs) => cs,
+            };
+            for c in channels {
                 assert_eq!(
-                    [c.min, c.max, c.gamma, c.base_offset, c.alternate_offset],
+                    [
+                        c.min_gain_stops().to_f64(),
+                        c.max_gain_stops().to_f64(),
+                        c.gamma().to_f64(),
+                        c.base_offset().to_f64(),
+                        c.alternate_offset().to_f64(),
+                    ],
                     [minimum, maximum, 1.0, 1.0 / 64.0, 1.0 / 64.0]
                 );
             }
@@ -86,7 +96,11 @@ fn gain_payload_with_grid(
             };
             let icc = color + 1 + color_size;
             assert_eq!(&payload[icc..icc + 4], &[0; 4]);
-            return (&payload[icc + 4..], params.use_base_color_space, gamut);
+            return (
+                &payload[icc + 4..],
+                params.application_space() == zenpixels_convert::GainMapColorSpace::Base,
+                gamut,
+            );
         }
         offset += size;
     }
@@ -337,7 +351,11 @@ fn nonlinear_hdr_layouts_compute_the_same_gain_values() {
     for (label, transfer, base) in [
         // Keep the gain inside its grid after absolute PQ/base-white scaling.
         ("pq", ultrahdr_core::TransferFunction::Pq, 0.05_f32),
-        ("hlg", ultrahdr_core::TransferFunction::Hlg, 0.025_f32),
+        (
+            "hlg",
+            ultrahdr_core::TransferFunction::Hlg(zenpixels_convert::HlgMode::Scene),
+            0.025_f32,
+        ),
     ] {
         let sdr: Vec<u8> = (0..width * height)
             .flat_map(|_| {
@@ -405,7 +423,7 @@ fn nonlinear_hdr_layouts_compute_the_same_gain_values() {
             std::fs::write(output.join("input.jxl"), &bytes).unwrap();
             let expected_tf = match transfer {
                 ultrahdr_core::TransferFunction::Pq => jxl_image::color::TransferFunction::Pq,
-                ultrahdr_core::TransferFunction::Hlg => jxl_image::color::TransferFunction::Hlg,
+                ultrahdr_core::TransferFunction::Hlg(_) => jxl_image::color::TransferFunction::Hlg,
                 _ => unreachable!(),
             };
             let (gain, use_base, gamut) = gain_payload(&bytes, Some(expected_tf));
@@ -927,7 +945,10 @@ fn gain_map_source_transfer_layout_pairs_preserve_base_and_gain() {
         (8, ultrahdr_core::TransferFunction::Linear),
         (13, ultrahdr_core::TransferFunction::Srgb),
         (16, ultrahdr_core::TransferFunction::Pq),
-        (18, ultrahdr_core::TransferFunction::Hlg),
+        (
+            18,
+            ultrahdr_core::TransferFunction::Hlg(zenpixels_convert::HlgMode::Scene),
+        ),
     ] {
         let mut baseline = None;
         for sdr_layout in layouts {
@@ -1175,7 +1196,7 @@ fn gain_map_headroom_override_preserves_the_decoded_planes() {
         } else {
             4.0
         };
-        assert!((params.alternate_hdr_headroom - expected).abs() < 1e-6);
+        assert!((params.alternate_hdr_headroom().to_f64() - expected).abs() < 1e-6);
         let color = 3 + length;
         let icc = color + 1 + usize::from(payload[color]);
         assert_eq!(&payload[icc..icc + 4], &[0; 4]);
@@ -1216,7 +1237,7 @@ fn gain_map_headroom_override_preserves_the_decoded_planes() {
             out.join("headroom.txt"),
             format!(
                 "requested_peak={peak}\nobserved_log2_headroom={}\n",
-                params.alternate_hdr_headroom
+                params.alternate_hdr_headroom().to_f64()
             ),
         )
         .unwrap();
@@ -1414,7 +1435,13 @@ fn gain_map_ordered_transfer_pairs_use_the_same_base_white() {
             pq,
             10000.0,
         ),
-        (18, ultrahdr_core::TransferFunction::Hlg, 0.5, hlg, 1000.0),
+        (
+            18,
+            ultrahdr_core::TransferFunction::Hlg(zenpixels_convert::HlgMode::Scene),
+            0.5,
+            hlg,
+            1000.0,
+        ),
     ];
     let (width, height) = (9_u32, 3_u32);
     let mut journal = std::fs::File::create(root.join("transfer-pairs.tsv")).unwrap();
@@ -1433,7 +1460,7 @@ fn gain_map_ordered_transfer_pairs_use_the_same_base_white() {
             let hdr_pixels = input(hdr_signal);
             let hdr_relative = match hdr_tf {
                 ultrahdr_core::TransferFunction::Pq => hdr_display * 10000.0 / base_white,
-                ultrahdr_core::TransferFunction::Hlg => hdr_display * 1000.0 / base_white,
+                ultrahdr_core::TransferFunction::Hlg(_) => hdr_display * 1000.0 / base_white,
                 _ => hdr_display,
             };
             let ratio = (hdr_relative + 1.0 / 64.0) / (base_display + 1.0 / 64.0);
@@ -1488,7 +1515,7 @@ fn gain_map_ordered_transfer_pairs_use_the_same_base_white() {
                 }
                 ultrahdr_core::TransferFunction::Srgb => jxl_image::color::TransferFunction::Srgb,
                 ultrahdr_core::TransferFunction::Pq => jxl_image::color::TransferFunction::Pq,
-                ultrahdr_core::TransferFunction::Hlg => jxl_image::color::TransferFunction::Hlg,
+                ultrahdr_core::TransferFunction::Hlg(_) => jxl_image::color::TransferFunction::Hlg,
                 _ => unreachable!("explicit source list"),
             };
             let (gain, use_base, gamut) =
