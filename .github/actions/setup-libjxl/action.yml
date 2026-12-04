@@ -7,7 +7,7 @@ runs:
       id: tools
       with:
         path: .ci-libjxl/tools
-        key: libjxl-v0.13.0-${{ runner.os }}-${{ runner.arch }}-cmyk-v1-${{ hashFiles('scripts/libjxl_original_profile.*', 'scripts/cmyk_raw_frame_oracle.cc') }}
+        key: libjxl-v0.13.0-${{ runner.os }}-${{ runner.arch }}-native-v2-${{ hashFiles('.github/actions/setup-libjxl/action.yml', 'scripts/libjxl_original_profile.*', 'scripts/cmyk_raw_frame_oracle.cc') }}
 
     - name: Download static Linux x64 reference tools
       if: steps.tools.outputs.cache-hit != 'true' && runner.os == 'Linux' && runner.arch == 'X64'
