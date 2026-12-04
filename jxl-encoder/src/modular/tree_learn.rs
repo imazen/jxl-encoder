@@ -2033,10 +2033,18 @@ pub(crate) fn skip_dedup_env() -> Option<bool> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GatherBucketizeMode {
     /// Raw property gather + learn-time pre_quantize (historical path).
+    #[cfg_attr(
+        not(feature = "std"),
+        expect(dead_code, reason = "constructed only by the std environment override")
+    )]
     Off,
     /// Thresholds from the auto probe's raw samples (experimental —
     /// output-changing, threshold-sensitivity noise; see
     /// benchmarks/jxl_probe_prune_2026-08-15.md).
+    #[cfg_attr(
+        not(feature = "std"),
+        expect(dead_code, reason = "constructed only by the std environment override")
+    )]
     ProbeThresholds,
     /// Thresholds from an exact distinct-value pre-walk — BYTE-IDENTICAL
     /// to Off, raw property columns never materialize in the accumulator.
