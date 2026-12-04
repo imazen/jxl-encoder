@@ -6643,20 +6643,11 @@ on unpadded dimensions — the C++ reference pads first and never worries about 
 - Group size is 256x256 pixels
 - Block size is 8x8 for DCT
 
-### SIMD Target Feature Boundaries (Feb 13, 2026)
+### SIMD Public API & Target Feature Boundaries (updated 0.5.0)
 
-The performance bottleneck with SIMD dispatch is NOT `summon()` (it's a cached atomic load, ~1.3ns).
-The bottleneck is the **target feature mismatch at call boundaries**. When a function without
-`#[target_feature]` calls a function with `#[target_feature]`, LLVM cannot inline across that
-boundary — costing up to 4-6x on hot loops (measured in archmage benchmarks).
+`jxl-encoder-simd` exposes a **token-free** public API: all supported root exports take ordinary arrays/slices (runtime-dispatched functions and `*_scalar` reference kernels), with zero `archmage` token re-exports and zero root `*_avx2` / `*_neon` / `*_wasm128` token-taking operations. Callers that establish an enclosing SIMD context inside `jxl-encoder` (`ac_strategy_search.rs`, `reconstruct.rs`) import `archmage` directly.
 
-**Fix**: Expose concrete `_avx2(token, ...)` / `_neon(token, ...)` / `_scalar(...)` variants
-from jxl_simd. Have jxl_encoder callers be `#[arcane]` functions that accept a concrete token
-type, then call the matching variant directly. The token type IS the performance benefit —
-it carries `#[target_feature]` through the call chain.
-
-**Do NOT** create a `SimdDispatch` struct that wraps `Option<Token>`. That just moves the
-dispatch inside the function and doesn't solve the boundary problem.
+When a specific benchmark or hot-loop caller genuinely needs a direct feature-qualified entry point without runtime dispatch, expose a narrow token-free `#[archmage::attune(<tier>)]` hook (as in `#[doc(hidden)] pub mod bench_neon` for `benches/kernel_tiers.rs`) rather than leaking token parameters across crate boundaries. Keep `#[attune]` / `#[arcane]` / `#[rite]` token plumbing crate-internal.
 
 ### SIMD parity testing (Phase S1-S4, 2026-05-25)
 

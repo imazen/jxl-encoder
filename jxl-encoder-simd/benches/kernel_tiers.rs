@@ -7,9 +7,9 @@
 //! end-to-end 1.56x hid a kernel at 0.94x, and in zenquant a healthy
 //! whole-quantize number hid a palette search at 0.58x.
 //!
-//! The crate publishes its `_neon` and `_scalar` variants directly, so this
-//! compares them head-to-head rather than toggling the dispatch token — a
-//! sharper measurement, since dispatch overhead is out of both arms.
+//! The crate exposes its `_scalar` variants and a narrow `#[doc(hidden)]`
+//! `bench_neon` module of token-free `#[attune(neon)]` hooks, so this compares
+//! them head-to-head without dispatch overhead in either arm.
 //!
 //! NEON is BASELINE on aarch64, so the scalar arm is autovectorized too:
 //! ~1.00x means LLVM already matched the hand-written kernel; BELOW 1.00 means
@@ -42,12 +42,16 @@ fn bench_kernels(suite: &mut Suite) {
     macro_rules! dct {
         ($name:expr, $n:expr, $neon:path, $scalar:path) => {
             suite.compare($name, |g| {
+                #[archmage::arcane]
+                fn run_neon(_t: archmage::NeonToken, inp: &[f32; $n], out: &mut [f32; $n]) {
+                    $neon(inp, out);
+                }
                 let v = ramp($n, 7);
                 let arr: [f32; $n] = v.try_into().unwrap();
                 let inp: &'static [f32; $n] = Box::leak(Box::new(arr));
                 g.bench("neon", move |b| {
                     let mut out = Box::new([0f32; $n]);
-                    b.iter(move || $neon(t, inp, &mut out))
+                    b.iter(move || run_neon(t, inp, &mut out))
                 });
                 g.bench("scalar", move |b| {
                     let mut out = Box::new([0f32; $n]);
@@ -60,13 +64,13 @@ fn bench_kernels(suite: &mut Suite) {
     dct!(
         "dct_8x8",
         64,
-        jxl_encoder_simd::dct_8x8_neon,
+        jxl_encoder_simd::bench_neon::dct_8x8_neon,
         jxl_encoder_simd::dct_8x8_scalar
     );
     dct!(
         "dct_16x16",
         256,
-        jxl_encoder_simd::dct_16x16_neon,
+        jxl_encoder_simd::bench_neon::dct_16x16_neon,
         jxl_encoder_simd::dct_16x16_scalar
     );
     // NOTE dct_32x32 / idct_32x32 / dct_64x64 are absent: their `_neon`
@@ -78,12 +82,23 @@ fn bench_kernels(suite: &mut Suite) {
 
     // Quantize: multiply + threshold + round, per coefficient.
     suite.compare("quantize_dct8", |g| {
+        #[archmage::arcane]
+        fn run_neon(
+            _t: archmage::NeonToken,
+            c: &[f32; 64],
+            w: &[f32; 64],
+            q: f32,
+            th: &[f32; 4],
+            out: &mut [i32; 64],
+        ) {
+            jxl_encoder_simd::bench_neon::quantize_dct8_neon(c, w, q, th, out);
+        }
         let c: &'static [f32; 64] = Box::leak(Box::new(ramp(64, 5).try_into().unwrap()));
         let w: &'static [f32; 64] = Box::leak(Box::new(ramp(64, 9).try_into().unwrap()));
         let th: &'static [f32; 4] = Box::leak(Box::new([0.6, 0.6, 0.6, 0.6]));
         g.bench("neon", move |b| {
             let mut out = Box::new([0i32; 64]);
-            b.iter(move || jxl_encoder_simd::quantize_dct8_neon(t, c, w, 1.0, th, &mut out))
+            b.iter(move || run_neon(t, c, w, 1.0, th, &mut out))
         });
         g.bench("scalar", move |b| {
             let mut out = Box::new([0i32; 64]);
@@ -95,10 +110,14 @@ fn bench_kernels(suite: &mut Suite) {
     const H: usize = 512;
     let plane: &'static [f32] = Box::leak(ramp(W * H, 11).into_boxed_slice());
     suite.compare("compute_mask1x1/512x512", move |g| {
+        #[archmage::arcane]
+        fn run_neon(_t: archmage::NeonToken, plane: &[f32], w: usize, h: usize, out: &mut [f32]) {
+            jxl_encoder_simd::bench_neon::compute_mask1x1_neon(plane, w, h, out);
+        }
         g.throughput(Throughput::Bytes((W * H * 4) as u64));
         g.bench("neon", move |b| {
             let mut out = vec![0f32; W * H];
-            b.iter(move || jxl_encoder_simd::compute_mask1x1_neon(t, plane, W, H, &mut out))
+            b.iter(move || run_neon(t, plane, W, H, &mut out))
         });
         g.bench("scalar", move |b| {
             let mut out = vec![0f32; W * H];
@@ -108,17 +127,21 @@ fn bench_kernels(suite: &mut Suite) {
 
     // ---- wider sweep: the rest of the exported neon/scalar pairs ----
     // 739 dispatch sites in this crate; the four above were a sample. Each of
-    // these has both a `_neon` and a `_scalar` export, so they can be compared
-    // head-to-head without touching the dispatch token.
+    // these has both a `bench_neon::*_neon` hook and a `_scalar` export, so
+    // they can be compared head-to-head without touching the dispatch token.
 
     // Inverse DCT — the decode-side twin of dct_8x8.
     suite.compare("idct_8x8", |g| {
+        #[archmage::arcane]
+        fn run_neon(_t: archmage::NeonToken, inp: &[f32; 64], out: &mut [f32; 64]) {
+            jxl_encoder_simd::bench_neon::idct_8x8_neon(inp, out);
+        }
         let v = ramp(64, 21);
         let arr: [f32; 64] = v.try_into().unwrap();
         let inp: &'static [f32; 64] = Box::leak(Box::new(arr));
         g.bench("neon", move |b| {
             let mut out = Box::new([0f32; 64]);
-            b.iter(move || jxl_encoder_simd::idct_8x8_neon(t, inp, &mut out))
+            b.iter(move || run_neon(t, inp, &mut out))
         });
         g.bench("scalar", move |b| {
             let mut out = Box::new([0f32; 64]);
@@ -132,12 +155,24 @@ fn bench_kernels(suite: &mut Suite) {
         const H: usize = 512;
         let plane: &'static [f32] = Box::leak(ramp(W * H, 33).into_boxed_slice());
         suite.compare("gab_smooth/512x512", move |g| {
+            #[archmage::arcane]
+            #[allow(clippy::too_many_arguments)]
+            fn run_neon(
+                _t: archmage::NeonToken,
+                out: &mut [f32],
+                plane: &[f32],
+                w: usize,
+                h: usize,
+                wc: f32,
+                w1: f32,
+                w2: f32,
+            ) {
+                jxl_encoder_simd::bench_neon::gab_smooth_neon(out, plane, w, h, wc, w1, w2);
+            }
             g.throughput(Throughput::Bytes((W * H * 4) as u64));
             g.bench("neon", move |b| {
                 let mut out = vec![0f32; W * H];
-                b.iter(move || {
-                    jxl_encoder_simd::gab_smooth_neon(t, &mut out, plane, W, H, 0.7, 0.15, 0.05)
-                })
+                b.iter(move || run_neon(t, &mut out, plane, W, H, 0.7, 0.15, 0.05))
             });
             g.bench("scalar", move |b| {
                 let mut out = vec![0f32; W * H];
@@ -154,10 +189,12 @@ fn bench_kernels(suite: &mut Suite) {
         const N: usize = 1 << 20;
         let plane: &'static [f32] = Box::leak(ramp(N, 41).into_boxed_slice());
         suite.compare("is_finite_plane/1MP", move |g| {
+            #[archmage::arcane]
+            fn run_neon(_t: archmage::NeonToken, plane: &[f32]) -> bool {
+                jxl_encoder_simd::bench_neon::is_finite_plane_neon(plane)
+            }
             g.throughput(Throughput::Bytes((N * 4) as u64));
-            g.bench("neon", move |b| {
-                b.iter(move || jxl_encoder_simd::is_finite_plane_neon(t, plane))
-            });
+            g.bench("neon", move |b| b.iter(move || run_neon(t, plane)));
             g.bench("scalar", move |b| {
                 b.iter(move || jxl_encoder_simd::is_finite_plane_scalar(plane))
             });
@@ -174,9 +211,11 @@ fn bench_kernels(suite: &mut Suite) {
         );
         let total: usize = counts.iter().map(|c| *c as usize).sum();
         suite.compare("shannon_entropy_legacy_reference/4096", move |g| {
-            g.bench("neon", move |b| {
-                b.iter(move || jxl_encoder_simd::shannon_entropy_neon(t, counts, total))
-            });
+            #[archmage::arcane]
+            fn run_neon(_t: archmage::NeonToken, counts: &[i32], total: usize) -> f32 {
+                jxl_encoder_simd::bench_neon::shannon_entropy_neon(counts, total)
+            }
+            g.bench("neon", move |b| b.iter(move || run_neon(t, counts, total)));
             g.bench("legacy_scalar_formula", move |b| {
                 b.iter(move || jxl_encoder_simd::shannon_entropy_scalar(counts, total))
             });
@@ -206,17 +245,21 @@ fn bench_kernels(suite: &mut Suite) {
 
     // ---- third wave: rectangular DCTs, inverse 16x16, sanitize ----
     // 739 dispatch sites; 8 measured was ~1% coverage. Each of these has both
-    // a `_neon` and a `_scalar` export, so no shim is needed.
+    // a `bench_neon::*_neon` hook and a `_scalar` export, so no shim is needed.
 
     macro_rules! dct2 {
         ($name:expr, $n:expr, $neon:path, $scalar:path) => {
             suite.compare($name, |g| {
+                #[archmage::arcane]
+                fn run_neon(_t: archmage::NeonToken, inp: &[f32; $n], out: &mut [f32; $n]) {
+                    $neon(inp, out);
+                }
                 let v = ramp($n, 51);
                 let arr: [f32; $n] = v.try_into().unwrap();
                 let inp: &'static [f32; $n] = Box::leak(Box::new(arr));
                 g.bench("neon", move |b| {
                     let mut out = Box::new([0f32; $n]);
-                    b.iter(move || $neon(t, inp, &mut out))
+                    b.iter(move || run_neon(t, inp, &mut out))
                 });
                 g.bench("scalar", move |b| {
                     let mut out = Box::new([0f32; $n]);
@@ -228,19 +271,19 @@ fn bench_kernels(suite: &mut Suite) {
     dct2!(
         "dct_16x8",
         128,
-        jxl_encoder_simd::dct_16x8_neon,
+        jxl_encoder_simd::bench_neon::dct_16x8_neon,
         jxl_encoder_simd::dct_16x8_scalar
     );
     dct2!(
         "dct_8x16",
         128,
-        jxl_encoder_simd::dct_8x16_neon,
+        jxl_encoder_simd::bench_neon::dct_8x16_neon,
         jxl_encoder_simd::dct_8x16_scalar
     );
     dct2!(
         "idct_16x16",
         256,
-        jxl_encoder_simd::idct_16x16_neon,
+        jxl_encoder_simd::bench_neon::idct_16x16_neon,
         jxl_encoder_simd::idct_16x16_scalar
     );
 
@@ -252,10 +295,14 @@ fn bench_kernels(suite: &mut Suite) {
         const N: usize = 1 << 20;
         let clean: &'static [f32] = Box::leak(ramp(N, 61).into_boxed_slice());
         suite.compare("sanitize_finite/1MP", move |g| {
+            #[archmage::arcane]
+            fn run_neon(_t: archmage::NeonToken, p: &mut [f32]) -> bool {
+                jxl_encoder_simd::bench_neon::sanitize_finite_neon(p)
+            }
             g.throughput(Throughput::Bytes((N * 4) as u64));
             g.bench("neon", move |b| {
                 b.with_input(move || clean.to_vec()).run(move |mut p| {
-                    let r = jxl_encoder_simd::sanitize_finite_neon(t, &mut p);
+                    let r = run_neon(t, &mut p);
                     (p, r)
                 })
             });
@@ -291,12 +338,35 @@ fn bench_kernels(suite: &mut Suite) {
         let isg: &'static [f32] = Box::leak(vec![0.7f32; xsb * (H / 8)].into_boxed_slice());
 
         suite.compare("epf_step1/512x512", move |g| {
+            #[archmage::arcane]
+            #[allow(clippy::too_many_arguments)]
+            fn run_neon(
+                _t: archmage::NeonToken,
+                px: &[f32],
+                py: &[f32],
+                pb: &[f32],
+                ox: &mut [f32],
+                oy: &mut [f32],
+                ob: &mut [f32],
+                isg: &[f32],
+                xsb: usize,
+                w: usize,
+                h: usize,
+                stride: usize,
+                pad: usize,
+                ss: f32,
+                bm: f32,
+            ) {
+                jxl_encoder_simd::bench_neon::epf_step1_neon(
+                    px, py, pb, ox, oy, ob, isg, xsb, w, h, stride, pad, ss, bm,
+                );
+            }
             g.throughput(Throughput::Bytes((W * H * 4 * 3) as u64));
             g.bench("neon", move |b| {
                 let (mut ox, mut oy, mut ob) =
                     (vec![0f32; W * H], vec![0f32; W * H], vec![0f32; W * H]);
                 b.iter(move || {
-                    jxl_encoder_simd::epf_step1_neon(
+                    run_neon(
                         t,
                         px,
                         py,
@@ -344,13 +414,13 @@ fn bench_kernels(suite: &mut Suite) {
     dct2!(
         "idct_8x16",
         128,
-        jxl_encoder_simd::idct_8x16_neon,
+        jxl_encoder_simd::bench_neon::idct_8x16_neon,
         jxl_encoder_simd::idct_8x16_scalar
     );
     dct2!(
         "idct_16x8",
         128,
-        jxl_encoder_simd::idct_16x8_neon,
+        jxl_encoder_simd::bench_neon::idct_16x8_neon,
         jxl_encoder_simd::idct_16x8_scalar
     );
 
@@ -372,12 +442,35 @@ fn bench_kernels(suite: &mut Suite) {
         let isg: &'static [f32] = Box::leak(vec![0.7f32; xsb * (H / 8)].into_boxed_slice());
 
         suite.compare("epf_step2/512x512", move |g| {
+            #[archmage::arcane]
+            #[allow(clippy::too_many_arguments)]
+            fn run_neon(
+                _t: archmage::NeonToken,
+                px: &[f32],
+                py: &[f32],
+                pb: &[f32],
+                ox: &mut [f32],
+                oy: &mut [f32],
+                ob: &mut [f32],
+                isg: &[f32],
+                xsb: usize,
+                w: usize,
+                h: usize,
+                stride: usize,
+                pad: usize,
+                ss: f32,
+                bm: f32,
+            ) {
+                jxl_encoder_simd::bench_neon::epf_step2_neon(
+                    px, py, pb, ox, oy, ob, isg, xsb, w, h, stride, pad, ss, bm,
+                );
+            }
             g.throughput(Throughput::Bytes((W * H * 4 * 3) as u64));
             g.bench("neon", move |b| {
                 let (mut ox, mut oy, mut ob) =
                     (vec![0f32; W * H], vec![0f32; W * H], vec![0f32; W * H]);
                 b.iter(move || {
-                    jxl_encoder_simd::epf_step2_neon(
+                    run_neon(
                         t,
                         px,
                         py,
@@ -438,6 +531,27 @@ fn bench_kernels(suite: &mut Suite) {
             Box::leak(Box::new(core::array::from_fn(|i| 1.0 + i as f32 * 0.03)));
 
         suite.compare("dequant_dct8", move |g| {
+            #[archmage::arcane]
+            #[allow(clippy::too_many_arguments)]
+            fn run_neon(
+                _t: archmage::NeonToken,
+                qx: &[i32; 64],
+                qy: &[i32; 64],
+                qb: &[i32; 64],
+                wx: &[f32; 64],
+                wy: &[f32; 64],
+                wb: &[f32; 64],
+                qm: [f32; 3],
+                xf: f32,
+                bf: f32,
+                ox: &mut [f32; 64],
+                oy: &mut [f32; 64],
+                ob: &mut [f32; 64],
+            ) {
+                jxl_encoder_simd::bench_neon::dequant_dct8_neon(
+                    qx, qy, qb, wx, wy, wb, qm, xf, bf, ox, oy, ob,
+                );
+            }
             g.bench("neon", move |b| {
                 let (mut ox, mut oy, mut ob) = (
                     Box::new([0f32; 64]),
@@ -445,7 +559,7 @@ fn bench_kernels(suite: &mut Suite) {
                     Box::new([0f32; 64]),
                 );
                 b.iter(move || {
-                    jxl_encoder_simd::dequant_dct8_neon(
+                    run_neon(
                         t,
                         qx,
                         qy,

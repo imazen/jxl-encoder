@@ -191,19 +191,6 @@ pub fn pixel_domain_loss_impl(
 // Backwards-compat suffixed re-exports
 // ============================================================================
 //
-// Older callers spelled the variants `pixel_domain_loss_avx2` / `_neon` /
-// `_wasm128`. magetypes' tier names are `_v3` (AVX2) / `_neon` / `_wasm128`.
-// Re-export under the historical names so external API stays stable.
-
-#[cfg(target_arch = "x86_64")]
-pub use pixel_domain_loss_impl_v3 as pixel_domain_loss_avx2;
-
-#[cfg(target_arch = "aarch64")]
-pub use pixel_domain_loss_impl_neon as pixel_domain_loss_neon;
-
-#[cfg(target_arch = "wasm32")]
-pub use pixel_domain_loss_impl_wasm128 as pixel_domain_loss_wasm128;
-
 #[cfg(test)]
 mod tests {
     use super::*;
