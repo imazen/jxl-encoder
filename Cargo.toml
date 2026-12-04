@@ -67,8 +67,9 @@ zenflate = { git = "https://github.com/imazen/zenflate", rev = "a0ea03637a2cc9a1
 # Shared metadata types use the same Git revision as the HDR and JPEG adapters.
 zencodec = { git = "https://github.com/imazen/zencodec", rev = "3a17144386b44ff65a73e08cb37d09ac73cbf243" }
 zenmeta = { git = "https://github.com/imazen/zencodec", rev = "3a17144386b44ff65a73e08cb37d09ac73cbf243" }
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "b82c0969f416513f9b8f02552ce4b254e60b7ee8" }
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "b82c0969f416513f9b8f02552ce4b254e60b7ee8" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "f267794a2a261023d60038a6cadac9a00acd64bb" }
+zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "f267794a2a261023d60038a6cadac9a00acd64bb" }
+zenpsy-api = { git = "https://github.com/imazen/zenpixels", rev = "f267794a2a261023d60038a6cadac9a00acd64bb" }
 # Zensim target, zenanalyze, zenpng dev-dep, and older codec-family edges still require 0.3 / zencodec 0.2.
 zenpixels-03 = { package = "zenpixels", git = "https://github.com/imazen/zenpixels", rev = "fde59b96632557592cffa9b7301acd8db96ed078" }
 zenpixels-convert-03 = { package = "zenpixels-convert", git = "https://github.com/imazen/zenpixels", rev = "fde59b96632557592cffa9b7301acd8db96ed078" }

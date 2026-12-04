@@ -2112,6 +2112,7 @@ dependencies = [
  "zenpixels-convert 0.5.0",
  "zenpng",
  "zenpredict",
+ "zenpsy-api",
  "zensim",
  "zensim-gpu",
  "zensim-target",
@@ -5140,7 +5141,7 @@ dependencies = [
 [[package]]
 name = "zenpixels"
 version = "0.5.0"
-source = "git+https://github.com/imazen/zenpixels?rev=b82c0969f416513f9b8f02552ce4b254e60b7ee8#b82c0969f416513f9b8f02552ce4b254e60b7ee8"
+source = "git+https://github.com/imazen/zenpixels?rev=f267794a2a261023d60038a6cadac9a00acd64bb#f267794a2a261023d60038a6cadac9a00acd64bb"
 dependencies = [
  "bytemuck",
  "imgref",
@@ -5170,7 +5171,7 @@ dependencies = [
 [[package]]
 name = "zenpixels-convert"
 version = "0.5.0"
-source = "git+https://github.com/imazen/zenpixels?rev=b82c0969f416513f9b8f02552ce4b254e60b7ee8#b82c0969f416513f9b8f02552ce4b254e60b7ee8"
+source = "git+https://github.com/imazen/zenpixels?rev=f267794a2a261023d60038a6cadac9a00acd64bb#f267794a2a261023d60038a6cadac9a00acd64bb"
 dependencies = [
  "archmage",
  "bytemuck",
@@ -5222,6 +5223,16 @@ dependencies = [
  "bytemuck",
  "libm",
  "lz4_flex",
+]
+
+[[package]]
+name = "zenpsy-api"
+version = "0.1.0"
+source = "git+https://github.com/imazen/zenpixels?rev=f267794a2a261023d60038a6cadac9a00acd64bb#f267794a2a261023d60038a6cadac9a00acd64bb"
+dependencies = [
+ "how-far",
+ "whereat",
+ "zenpixels 0.5.0",
 ]
 
 [[package]]
