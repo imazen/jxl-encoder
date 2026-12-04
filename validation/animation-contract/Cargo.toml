@@ -23,7 +23,6 @@ linear-srgb = { git = "https://github.com/imazen/linear-srgb", rev = "2782cc6a2d
 zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "b82c0969f416513f9b8f02552ce4b254e60b7ee8" }
 zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "b82c0969f416513f9b8f02552ce4b254e60b7ee8" }
 zenjxl-decoder = { git = "https://github.com/imazen/zenjxl-decoder", rev = "71cc45f4d1b1b7c5bcaef5a5c192378150c1cc6c" }
-ultrahdr-core = { git = "https://github.com/imazen/ultrahdr", rev = "7ad382093408c9d5f137cd4f61cc780d0a2f4500" }
 zenjpeg = { git = "https://github.com/imazen/zenjpeg", rev = "742f5018d8c50293d1476008f7cd81fc56886839" }
 zenpng = { git = "https://github.com/imazen/zenpng", rev = "a9c119613826e6f16bb5754f693e85ee6e694c83" }
 zenflate = { git = "https://github.com/imazen/zenflate", rev = "a0ea03637a2cc9a193e343018ae2cfb1a6c31edd" }

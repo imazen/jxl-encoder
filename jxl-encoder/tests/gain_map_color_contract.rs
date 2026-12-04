@@ -45,9 +45,9 @@ fn gain_payload_with_grid(
             let payload = &data[offset + 8..offset + size];
             assert_eq!(payload[0], 0);
             let length = usize::from(u16::from_be_bytes(payload[1..3].try_into().unwrap()));
-            let params = ultrahdr_core::parse_iso21496_fmt(
+            let params = zenmeta::gainmap::parse_iso21496_metadata(
                 &payload[3..3 + length],
-                ultrahdr_core::Iso21496Format::JxlJhgm,
+                zenmeta::gainmap::Iso21496Format::JxlJhgm,
             )
             .unwrap();
             assert_ne!(params.backward_direction(), Some(true));
@@ -153,9 +153,9 @@ fn check(
         })
         .collect();
     for (base_gamut, base_primaries, base_cp) in [
-        ("srgb", ultrahdr_core::ColorPrimaries::Bt709, 1),
-        ("p3", ultrahdr_core::ColorPrimaries::DisplayP3, 12),
-        ("bt2020", ultrahdr_core::ColorPrimaries::Bt2020, 9),
+        ("srgb", jxl_encoder::hdr::UhdrPrimaries::Bt709, 1),
+        ("p3", jxl_encoder::hdr::UhdrPrimaries::DisplayP3, 12),
+        ("bt2020", jxl_encoder::hdr::UhdrPrimaries::Bt2020, 9),
     ] {
         for (base_label, base_rgb) in [("neutral", [0.05_f32; 3]), ("colored", [0.05, 0.03, 0.02])]
         {
@@ -167,9 +167,9 @@ fn check(
                 })
                 .collect();
             for (gamut, primaries) in [
-                ("srgb", ultrahdr_core::ColorPrimaries::Bt709),
-                ("p3", ultrahdr_core::ColorPrimaries::DisplayP3),
-                ("bt2020", ultrahdr_core::ColorPrimaries::Bt2020),
+                ("srgb", jxl_encoder::hdr::UhdrPrimaries::Bt709),
+                ("p3", jxl_encoder::hdr::UhdrPrimaries::DisplayP3),
+                ("bt2020", jxl_encoder::hdr::UhdrPrimaries::Bt2020),
             ] {
                 let expected = mapped(gamut, "srgb", source.map(f64::from));
                 let base_in_hdr = mapped(base_gamut, gamut, base_rgb.map(f64::from));
@@ -183,17 +183,13 @@ fn check(
                     let name = format!("{base_gamut}-{base_label}-{gamut}-{policy}");
                     let output = root.join(&name);
                     std::fs::create_dir(&output).unwrap();
-                    let config = ultrahdr_core::gainmap::GainMapConfig {
-                        scale_factor: 1,
-                        multi_channel: true,
-                        min_boost: 1.0,
-                        max_boost: 16.0,
-                        base_offset: 1.0 / 64.0,
-                        alternate_offset: 1.0 / 64.0,
-                        gamma: 1.0,
-                        base_hdr_headroom: 1.0,
-                        alternate_hdr_headroom: 16.0,
-                    };
+                    let config = jxl_encoder::hdr::GainMapConfig::ultrahdr()
+                        .with_scale_factor(1)
+                        .with_multi_channel(true)
+                        .with_boost_range_linear(1.0, 16.0)
+                        .with_offsets(1.0 / 64.0, 1.0 / 64.0)
+                        .with_gamma(1.0)
+                        .with_headroom_boost_linear(1.0, 16.0);
                     let bytes = HdrFromSdrRequest::new(
                         width,
                         height,
@@ -350,10 +346,10 @@ fn nonlinear_hdr_layouts_compute_the_same_gain_values() {
         .collect();
     for (label, transfer, base) in [
         // Keep the gain inside its grid after absolute PQ/base-white scaling.
-        ("pq", ultrahdr_core::TransferFunction::Pq, 0.05_f32),
+        ("pq", jxl_encoder::hdr::UhdrTransfer::Pq, 0.05_f32),
         (
             "hlg",
-            ultrahdr_core::TransferFunction::Hlg(zenpixels_convert::HlgMode::Scene),
+            jxl_encoder::hdr::UhdrTransfer::Hlg(zenpixels_convert::HlgMode::Scene),
             0.025_f32,
         ),
     ] {
@@ -371,13 +367,13 @@ fn nonlinear_hdr_layouts_compute_the_same_gain_values() {
                 HdrImage::new(
                     &sdr,
                     HdrPixelLayout::RgbaF32,
-                    HdrColorEncoding::linear(ultrahdr_core::ColorPrimaries::Bt709),
+                    HdrColorEncoding::linear(jxl_encoder::hdr::UhdrPrimaries::Bt709),
                 ),
                 HdrImage::new(
                     pixels,
                     layout,
                     HdrColorEncoding {
-                        primaries: ultrahdr_core::ColorPrimaries::Bt709,
+                        primaries: jxl_encoder::hdr::UhdrPrimaries::Bt709,
                         transfer,
                     },
                 ),
@@ -391,17 +387,15 @@ fn nonlinear_hdr_layouts_compute_the_same_gain_values() {
                     .with_strategy(jxl_encoder::api::EncoderStrategy::Libjxl),
             )
             .with_gainmap_lossless_config(LosslessConfig::new().with_effort(3).with_threads(1))
-            .with_gainmap_config(ultrahdr_core::gainmap::GainMapConfig {
-                scale_factor: 1,
-                multi_channel: true,
-                min_boost: 1.0,
-                max_boost: 16.0,
-                base_offset: 1.0 / 64.0,
-                alternate_offset: 1.0 / 64.0,
-                gamma: 1.0,
-                base_hdr_headroom: 1.0,
-                alternate_hdr_headroom: 16.0,
-            })
+            .with_gainmap_config(
+                jxl_encoder::hdr::GainMapConfig::ultrahdr()
+                    .with_scale_factor(1)
+                    .with_multi_channel(true)
+                    .with_boost_range_linear(1.0, 16.0)
+                    .with_offsets(1.0 / 64.0, 1.0 / 64.0)
+                    .with_gamma(1.0)
+                    .with_headroom_boost_linear(1.0, 16.0),
+            )
             .encode()
             .unwrap()
         };
@@ -422,8 +416,8 @@ fn nonlinear_hdr_layouts_compute_the_same_gain_values() {
             std::fs::create_dir(&output).unwrap();
             std::fs::write(output.join("input.jxl"), &bytes).unwrap();
             let expected_tf = match transfer {
-                ultrahdr_core::TransferFunction::Pq => jxl_image::color::TransferFunction::Pq,
-                ultrahdr_core::TransferFunction::Hlg(_) => jxl_image::color::TransferFunction::Hlg,
+                jxl_encoder::hdr::UhdrTransfer::Pq => jxl_image::color::TransferFunction::Pq,
+                jxl_encoder::hdr::UhdrTransfer::Hlg(_) => jxl_image::color::TransferFunction::Hlg,
                 _ => unreachable!(),
             };
             let (gain, use_base, gamut) = gain_payload(&bytes, Some(expected_tf));
@@ -502,7 +496,7 @@ fn gain_map_input_contract_refuses_unrepresentable_pairs() {
         "infinite-peak",
         "zero-height",
     ] {
-        let mut sdr_color = HdrColorEncoding::linear(ultrahdr_core::ColorPrimaries::Bt709);
+        let mut sdr_color = HdrColorEncoding::linear(jxl_encoder::hdr::UhdrPrimaries::Bt709);
         let mut hdr_color = sdr_color;
         let mut sdr_pixel = [0.05_f32, 0.03, 0.02, 1.0];
         let mut hdr_pixel = [0.5_f32, 0.2, 0.1, 1.0];
@@ -511,11 +505,11 @@ fn gain_map_input_contract_refuses_unrepresentable_pairs() {
         match case {
             "missing-source-override" => override_encoding = None,
             "mismatched-source-override" => override_encoding = Some(ColorEncoding::display_p3()),
-            "unknown-primaries" => hdr_color.primaries = ultrahdr_core::ColorPrimaries::Unknown,
-            "unknown-transfer" => hdr_color.transfer = ultrahdr_core::TransferFunction::Unknown,
+            "unknown-primaries" => hdr_color.primaries = jxl_encoder::hdr::UhdrPrimaries::Unknown,
+            "unknown-transfer" => hdr_color.transfer = jxl_encoder::hdr::UhdrTransfer::Unknown,
             "nonfinite-hdr" => hdr_pixel[1] = f32::NAN,
             "outside-alternate-gamut" => {
-                sdr_color.primaries = ultrahdr_core::ColorPrimaries::DisplayP3;
+                sdr_color.primaries = jxl_encoder::hdr::UhdrPrimaries::DisplayP3;
                 sdr_pixel = [1.0, 0.0, 0.0, 1.0];
                 override_encoding = Some(ColorEncoding::from_cicp(12, 8, 0, true).unwrap());
             }
@@ -528,7 +522,7 @@ fn gain_map_input_contract_refuses_unrepresentable_pairs() {
             "nan-peak" => peak = f32::NAN,
             "negative-peak" => peak = -1.0,
             "infinite-peak" => peak = f32::INFINITY,
-            "unknown-sdr" => sdr_color.primaries = ultrahdr_core::ColorPrimaries::Unknown,
+            "unknown-sdr" => sdr_color.primaries = jxl_encoder::hdr::UhdrPrimaries::Unknown,
             "zero-width" | "zero-height" | "short-sdr" | "short-hdr" => {}
             _ => unreachable!(),
         }
@@ -650,12 +644,12 @@ fn gain_map_shapes_scaling_luminance_and_alpha_use_the_declared_gamut() {
                         HdrImage::new(
                             &sdr,
                             layout,
-                            HdrColorEncoding::linear(ultrahdr_core::ColorPrimaries::Bt709),
+                            HdrColorEncoding::linear(jxl_encoder::hdr::UhdrPrimaries::Bt709),
                         ),
                         HdrImage::new(
                             &hdr,
                             hdr_layout,
-                            HdrColorEncoding::linear(ultrahdr_core::ColorPrimaries::Bt2020),
+                            HdrColorEncoding::linear(jxl_encoder::hdr::UhdrPrimaries::Bt2020),
                         ),
                         1000.0,
                     )
@@ -672,17 +666,15 @@ fn gain_map_shapes_scaling_luminance_and_alpha_use_the_declared_gamut() {
                             .with_threads(1)
                             .with_strategy(strategy),
                     )
-                    .with_gainmap_config(ultrahdr_core::gainmap::GainMapConfig {
-                        scale_factor: scale,
-                        multi_channel: multi,
-                        min_boost: 1.0,
-                        max_boost: 16.0,
-                        base_offset: 1.0 / 64.0,
-                        alternate_offset: 1.0 / 64.0,
-                        gamma: 1.0,
-                        base_hdr_headroom: 1.0,
-                        alternate_hdr_headroom: 16.0,
-                    })
+                    .with_gainmap_config(
+                        jxl_encoder::hdr::GainMapConfig::ultrahdr()
+                            .with_scale_factor(scale)
+                            .with_multi_channel(multi)
+                            .with_boost_range_linear(1.0, 16.0)
+                            .with_offsets(1.0 / 64.0, 1.0 / 64.0)
+                            .with_gamma(1.0)
+                            .with_headroom_boost_linear(1.0, 16.0),
+                    )
                     .encode()
                     .unwrap();
                     std::fs::write(out.join("input.jxl"), &bytes).unwrap();
@@ -829,7 +821,7 @@ fn gain_map_hlg_color_matches_native_display_light() {
         HdrImage::new(
             &sdr,
             HdrPixelLayout::RgbaF32,
-            HdrColorEncoding::linear(ultrahdr_core::ColorPrimaries::Bt709),
+            HdrColorEncoding::linear(jxl_encoder::hdr::UhdrPrimaries::Bt709),
         ),
         HdrImage::new(
             &hdr,
@@ -846,17 +838,15 @@ fn gain_map_hlg_color_matches_native_display_light() {
             .with_strategy(jxl_encoder::api::EncoderStrategy::Libjxl),
     )
     .with_gainmap_lossless_config(LosslessConfig::new().with_effort(3).with_threads(1))
-    .with_gainmap_config(ultrahdr_core::gainmap::GainMapConfig {
-        scale_factor: 1,
-        multi_channel: true,
-        min_boost: 1.0,
-        max_boost: 64.0,
-        base_offset: 1.0 / 64.0,
-        alternate_offset: 1.0 / 64.0,
-        gamma: 1.0,
-        base_hdr_headroom: 1.0,
-        alternate_hdr_headroom: 64.0,
-    })
+    .with_gainmap_config(
+        jxl_encoder::hdr::GainMapConfig::ultrahdr()
+            .with_scale_factor(1)
+            .with_multi_channel(true)
+            .with_boost_range_linear(1.0, 64.0)
+            .with_offsets(1.0 / 64.0, 1.0 / 64.0)
+            .with_gamma(1.0)
+            .with_headroom_boost_linear(1.0, 64.0),
+    )
     .encode()
     .unwrap();
     std::fs::write(root.join("input.jxl"), &bytes).unwrap();
@@ -942,12 +932,12 @@ fn gain_map_source_transfer_layout_pairs_preserve_base_and_gain() {
         HdrPixelLayout::RgbaF32,
     ];
     for (tc, transfer) in [
-        (8, ultrahdr_core::TransferFunction::Linear),
-        (13, ultrahdr_core::TransferFunction::Srgb),
-        (16, ultrahdr_core::TransferFunction::Pq),
+        (8, jxl_encoder::hdr::UhdrTransfer::Linear),
+        (13, jxl_encoder::hdr::UhdrTransfer::Srgb),
+        (16, jxl_encoder::hdr::UhdrTransfer::Pq),
         (
             18,
-            ultrahdr_core::TransferFunction::Hlg(zenpixels_convert::HlgMode::Scene),
+            jxl_encoder::hdr::UhdrTransfer::Hlg(zenpixels_convert::HlgMode::Scene),
         ),
     ] {
         let mut baseline = None;
@@ -979,7 +969,7 @@ fn gain_map_source_transfer_layout_pairs_preserve_base_and_gain() {
                 let sdr = pixels(64, sdr_layout);
                 let hdr = pixels(128, hdr_layout);
                 let color = HdrColorEncoding {
-                    primaries: ultrahdr_core::ColorPrimaries::Bt709,
+                    primaries: jxl_encoder::hdr::UhdrPrimaries::Bt709,
                     transfer,
                 };
                 let bytes = HdrFromSdrRequest::new(
@@ -997,17 +987,15 @@ fn gain_map_source_transfer_layout_pairs_preserve_base_and_gain() {
                         .with_strategy(jxl_encoder::api::EncoderStrategy::Libjxl),
                 )
                 .with_gainmap_lossless_config(LosslessConfig::new().with_effort(3).with_threads(1))
-                .with_gainmap_config(ultrahdr_core::gainmap::GainMapConfig {
-                    scale_factor: 1,
-                    multi_channel: true,
-                    min_boost: 1.0,
-                    max_boost: 16.0,
-                    base_offset: 1.0 / 64.0,
-                    alternate_offset: 1.0 / 64.0,
-                    gamma: 1.0,
-                    base_hdr_headroom: 1.0,
-                    alternate_hdr_headroom: 16.0,
-                })
+                .with_gainmap_config(
+                    jxl_encoder::hdr::GainMapConfig::ultrahdr()
+                        .with_scale_factor(1)
+                        .with_multi_channel(true)
+                        .with_boost_range_linear(1.0, 16.0)
+                        .with_offsets(1.0 / 64.0, 1.0 / 64.0)
+                        .with_gamma(1.0)
+                        .with_headroom_boost_linear(1.0, 16.0),
+                )
                 .encode()
                 .unwrap();
                 let tf = match tc {
@@ -1151,7 +1139,7 @@ fn gain_map_headroom_override_preserves_the_decoded_planes() {
             HdrImage::new(
                 &hdr,
                 HdrPixelLayout::RgbaF32,
-                HdrColorEncoding::linear(ultrahdr_core::ColorPrimaries::Bt2020),
+                HdrColorEncoding::linear(jxl_encoder::hdr::UhdrPrimaries::Bt2020),
             ),
             peak,
         )
@@ -1162,17 +1150,15 @@ fn gain_map_headroom_override_preserves_the_decoded_planes() {
                 .with_strategy(jxl_encoder::api::EncoderStrategy::Libjxl),
         )
         .with_gainmap_lossless_config(LosslessConfig::new().with_effort(3).with_threads(1))
-        .with_gainmap_config(ultrahdr_core::gainmap::GainMapConfig {
-            scale_factor: 1,
-            multi_channel: true,
-            min_boost: 1.0,
-            max_boost: 16.0,
-            base_offset: 1.0 / 64.0,
-            alternate_offset: 1.0 / 64.0,
-            gamma: 1.0,
-            base_hdr_headroom: 1.0,
-            alternate_hdr_headroom: 16.0,
-        })
+        .with_gainmap_config(
+            jxl_encoder::hdr::GainMapConfig::ultrahdr()
+                .with_scale_factor(1)
+                .with_multi_channel(true)
+                .with_boost_range_linear(1.0, 16.0)
+                .with_offsets(1.0 / 64.0, 1.0 / 64.0)
+                .with_gamma(1.0)
+                .with_headroom_boost_linear(1.0, 16.0),
+        )
         .encode()
         .unwrap();
         std::fs::write(out.join("input.jxl"), &bytes).unwrap();
@@ -1186,9 +1172,9 @@ fn gain_map_headroom_override_preserves_the_decoded_planes() {
             assert!(offset < bytes.len());
         };
         let length = usize::from(u16::from_be_bytes(payload[1..3].try_into().unwrap()));
-        let params = ultrahdr_core::parse_iso21496_fmt(
+        let params = zenmeta::gainmap::parse_iso21496_metadata(
             &payload[3..3 + length],
-            ultrahdr_core::Iso21496Format::JxlJhgm,
+            zenmeta::gainmap::Iso21496Format::JxlJhgm,
         )
         .unwrap();
         let expected = if peak > 1000.0 {
@@ -1272,14 +1258,14 @@ fn gain_map_pq_absolute_light_uses_the_actual_base_white() {
         HdrImage::new(
             &sdr,
             HdrPixelLayout::RgbaF32,
-            HdrColorEncoding::linear(ultrahdr_core::ColorPrimaries::Bt709),
+            HdrColorEncoding::linear(jxl_encoder::hdr::UhdrPrimaries::Bt709),
         ),
         HdrImage::new(
             &hdr,
             HdrPixelLayout::RgbaF32,
             HdrColorEncoding {
-                primaries: ultrahdr_core::ColorPrimaries::Bt709,
-                transfer: ultrahdr_core::TransferFunction::Pq,
+                primaries: jxl_encoder::hdr::UhdrPrimaries::Bt709,
+                transfer: jxl_encoder::hdr::UhdrTransfer::Pq,
             },
         ),
         1000.0,
@@ -1292,17 +1278,15 @@ fn gain_map_pq_absolute_light_uses_the_actual_base_white() {
             .with_strategy(jxl_encoder::api::EncoderStrategy::Libjxl),
     )
     .with_gainmap_lossless_config(LosslessConfig::new().with_effort(3).with_threads(1))
-    .with_gainmap_config(ultrahdr_core::gainmap::GainMapConfig {
-        scale_factor: 1,
-        multi_channel: true,
-        min_boost: 1.0,
-        max_boost: 16.0,
-        base_offset: 1.0 / 64.0,
-        alternate_offset: 1.0 / 64.0,
-        gamma: 1.0,
-        base_hdr_headroom: 1.0,
-        alternate_hdr_headroom: 16.0,
-    })
+    .with_gainmap_config(
+        jxl_encoder::hdr::GainMapConfig::ultrahdr()
+            .with_scale_factor(1)
+            .with_multi_channel(true)
+            .with_boost_range_linear(1.0, 16.0)
+            .with_offsets(1.0 / 64.0, 1.0 / 64.0)
+            .with_gamma(1.0)
+            .with_headroom_boost_linear(1.0, 16.0),
+    )
     .encode()
     .unwrap();
     std::fs::write(root.join("input.jxl"), &bytes).unwrap();
@@ -1416,28 +1400,22 @@ fn gain_map_ordered_transfer_pairs_use_the_same_base_white() {
     let sources = [
         (
             8,
-            ultrahdr_core::TransferFunction::Linear,
+            jxl_encoder::hdr::UhdrTransfer::Linear,
             encoded,
             encoded,
             255.0_f64,
         ),
         (
             13,
-            ultrahdr_core::TransferFunction::Srgb,
+            jxl_encoder::hdr::UhdrTransfer::Srgb,
             encoded,
             srgb,
             255.0,
         ),
-        (
-            16,
-            ultrahdr_core::TransferFunction::Pq,
-            encoded,
-            pq,
-            10000.0,
-        ),
+        (16, jxl_encoder::hdr::UhdrTransfer::Pq, encoded, pq, 10000.0),
         (
             18,
-            ultrahdr_core::TransferFunction::Hlg(zenpixels_convert::HlgMode::Scene),
+            jxl_encoder::hdr::UhdrTransfer::Hlg(zenpixels_convert::HlgMode::Scene),
             0.5,
             hlg,
             1000.0,
@@ -1459,8 +1437,8 @@ fn gain_map_ordered_transfer_pairs_use_the_same_base_white() {
             let base_pixels = input(base_signal);
             let hdr_pixels = input(hdr_signal);
             let hdr_relative = match hdr_tf {
-                ultrahdr_core::TransferFunction::Pq => hdr_display * 10000.0 / base_white,
-                ultrahdr_core::TransferFunction::Hlg(_) => hdr_display * 1000.0 / base_white,
+                jxl_encoder::hdr::UhdrTransfer::Pq => hdr_display * 10000.0 / base_white,
+                jxl_encoder::hdr::UhdrTransfer::Hlg(_) => hdr_display * 1000.0 / base_white,
                 _ => hdr_display,
             };
             let ratio = (hdr_relative + 1.0 / 64.0) / (base_display + 1.0 / 64.0);
@@ -1470,7 +1448,7 @@ fn gain_map_ordered_transfer_pairs_use_the_same_base_white() {
             );
             let expected = ((ratio.log2() + 2.0) / 8.0 * 255.0).round() as u8;
             let color = |transfer| HdrColorEncoding {
-                primaries: ultrahdr_core::ColorPrimaries::Bt709,
+                primaries: jxl_encoder::hdr::UhdrPrimaries::Bt709,
                 transfer,
             };
             let bytes = HdrFromSdrRequest::new(
@@ -1488,17 +1466,15 @@ fn gain_map_ordered_transfer_pairs_use_the_same_base_white() {
                     .with_strategy(jxl_encoder::api::EncoderStrategy::Libjxl),
             )
             .with_gainmap_lossless_config(LosslessConfig::new().with_effort(3).with_threads(1))
-            .with_gainmap_config(ultrahdr_core::gainmap::GainMapConfig {
-                scale_factor: 1,
-                multi_channel: true,
-                min_boost: 0.25,
-                max_boost: 64.0,
-                base_offset: 1.0 / 64.0,
-                alternate_offset: 1.0 / 64.0,
-                gamma: 1.0,
-                base_hdr_headroom: 1.0,
-                alternate_hdr_headroom: 64.0,
-            })
+            .with_gainmap_config(
+                jxl_encoder::hdr::GainMapConfig::ultrahdr()
+                    .with_scale_factor(1)
+                    .with_multi_channel(true)
+                    .with_boost_range_linear(0.25, 64.0)
+                    .with_offsets(1.0 / 64.0, 1.0 / 64.0)
+                    .with_gamma(1.0)
+                    .with_headroom_boost_linear(1.0, 64.0),
+            )
             .encode()
             .unwrap();
             std::fs::write(out.join("input.jxl"), &bytes).unwrap();
@@ -1510,12 +1486,12 @@ fn gain_map_ordered_transfer_pairs_use_the_same_base_white() {
                 base_white
             );
             let alternate_transfer = match hdr_tf {
-                ultrahdr_core::TransferFunction::Linear => {
+                jxl_encoder::hdr::UhdrTransfer::Linear => {
                     jxl_image::color::TransferFunction::Linear
                 }
-                ultrahdr_core::TransferFunction::Srgb => jxl_image::color::TransferFunction::Srgb,
-                ultrahdr_core::TransferFunction::Pq => jxl_image::color::TransferFunction::Pq,
-                ultrahdr_core::TransferFunction::Hlg(_) => jxl_image::color::TransferFunction::Hlg,
+                jxl_encoder::hdr::UhdrTransfer::Srgb => jxl_image::color::TransferFunction::Srgb,
+                jxl_encoder::hdr::UhdrTransfer::Pq => jxl_image::color::TransferFunction::Pq,
+                jxl_encoder::hdr::UhdrTransfer::Hlg(_) => jxl_image::color::TransferFunction::Hlg,
                 _ => unreachable!("explicit source list"),
             };
             let (gain, use_base, gamut) =

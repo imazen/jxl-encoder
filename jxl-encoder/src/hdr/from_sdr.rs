@@ -5,10 +5,11 @@
 
 use alloc::vec::Vec;
 
-use ultrahdr_core::{
-    ColorPrimaries as UhdrPrimaries, PixelFormat, TransferFunction as UhdrTransfer, Unstoppable,
-    gainmap::{GainMapConfig, compute_gainmap_slice},
-    pixel_buffer_from_vec,
+use zenpixels_convert::{
+    AlphaMode, BitPacking, BufferError, ColorError, ColorSpace, ConvertError, ConvertPolicy,
+    GainMapColorSpace, PixelFormat, PixelView, Primaries as UhdrPrimaries, SampleLayout,
+    SampleType, SignalRange, Transfer as UhdrTransfer,
+    gainmap::{GainMapExtractConfig as GainMapConfig, extract_gain_map_only},
 };
 
 use crate::api::{EncodeError, LosslessConfig, LossyConfig, PixelLayout};
@@ -18,8 +19,6 @@ use super::bundle::{GainMapBundle, append_gain_map_bundle};
 
 #[path = "from_sdr_color.rs"]
 mod color;
-
-pub use ultrahdr_core::GainMapEncodingFormat as GainMapEncoding;
 
 /// Pixel layouts accepted by [`HdrFromSdrRequest`].
 ///
@@ -65,9 +64,8 @@ impl HdrPixelLayout {
 
 /// Color description for either the SDR or HDR side of an Ultra HDR pair.
 ///
-/// Mirrors the (`primaries`, `transfer`) tuple that
-/// `ultrahdr_core::descriptor_for` consumes, with sensible HDR / SDR
-/// presets so callers don't have to wrestle with enum aliases.
+/// Bundles the (`primaries`, `transfer`) pair from `zenpixels`, with sensible
+/// HDR / SDR presets so callers don't have to wrestle with enum aliases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HdrColorEncoding {
     /// Color primaries — `Bt709` for sRGB content, `Bt2020` for HDR.
@@ -172,11 +170,11 @@ impl<'a> HdrImage<'a> {
 /// The SDR base is encoded via [`LossyConfig`] at the caller's chosen
 /// distance. The gain map is encoded via [`LosslessConfig`] (preserves
 /// the exact gain values the [`GainMapConfig`] kernel produced).
-/// Metadata is serialized via `ultrahdr_core::serialize_iso21496_fmt`
+/// Metadata is serialized via `zenmeta::gainmap::serialize_iso21496_metadata`
 /// in [`Iso21496Format::JxlJhgm`] flavor (no AVIF version byte, no
 /// JPEG APP2 URN — that's the wire format `jhgm` boxes expect).
 ///
-/// [`Iso21496Format::JxlJhgm`]: ultrahdr_core::Iso21496Format::JxlJhgm
+/// [`Iso21496Format::JxlJhgm`]: zenmeta::gainmap::Iso21496Format::JxlJhgm
 pub struct HdrFromSdrRequest<'a> {
     pub(crate) width: u32,
     pub(crate) height: u32,
@@ -208,8 +206,8 @@ impl<'a> HdrFromSdrRequest<'a> {
     /// Defaults applied:
     /// - SDR JXL distance: `1.0` (use [`Self::with_lossy_config`] to override).
     /// - Gain-map encoding: lossless modular at effort 7.
-    /// - Gain-map config: [`GainMapConfig::default()`] (luma gain map,
-    ///   1/4 scale, ~2.5 stops boost, `gamma=1.0`).
+    /// - Gain-map config: [`GainMapConfig::ultrahdr()`] (luma gain map,
+    ///   1/4 scale, ~2.58 stops / 6× boost, `gamma=1.0`).
     /// - SDR base color encoding signaled in JXL: [`ColorEncoding::srgb`].
     ///   Override with [`Self::with_sdr_color_encoding`] if your SDR
     ///   isn't sRGB-tagged.
@@ -232,7 +230,7 @@ impl<'a> HdrFromSdrRequest<'a> {
             hdr_intensity_target,
             lossy_config: LossyConfig::new(1.0),
             gainmap_lossless_config: LosslessConfig::new(),
-            gainmap_config: GainMapConfig::default(),
+            gainmap_config: GainMapConfig::ultrahdr(),
             sdr_color_encoding: None,
         }
     }
@@ -280,12 +278,19 @@ impl<'a> HdrFromSdrRequest<'a> {
     /// # Errors
     ///
     /// - [`EncodeError::InvalidInput`] for dimension mismatch, undersized
-    ///   pixel buffers, or zero dimensions.
-    /// - [`EncodeError::InvalidInput`] (wrapping the inner ultrahdr-core
-    ///   error message) if `compute_gainmap` rejects the inputs.
+    ///   pixel buffers, unsupported gain-map sample storage, or zero dimensions.
+    /// - [`EncodeError::InvalidInput`] (wrapping the inner conversion error
+    ///   message) if `extract_gain_map_only` rejects the inputs.
     /// - Whatever error the inner JXL encode raises (propagated as-is).
     pub fn encode(self) -> Result<Vec<u8>, EncodeError> {
-        // 1. Validate input buffers.
+        // 1. Validate input buffers and gain-map storage.
+        if self.gainmap_config.sample_type != SampleType::U8
+            || self.gainmap_config.packing != BitPacking::Full
+        {
+            return Err(invalid(alloc::string::String::from(
+                "hdr-gainmap: only 8-bit full-range gain-map storage is supported",
+            )));
+        }
         validate_buffer(
             self.sdr_pixels,
             self.width,
@@ -344,36 +349,44 @@ impl<'a> HdrFromSdrRequest<'a> {
         {
             color::matching_alpha_row(sdr, hdr)?;
         }
-        let sdr_buf = pixel_buffer_from_vec(
-            sdr_linear,
-            self.width,
-            self.height,
-            PixelFormat::RGBAF32,
-            self.hdr_color.primaries,
-            UhdrTransfer::Linear,
+        #[cfg(target_endian = "big")]
+        let (sdr_linear, hdr_linear) = {
+            let mut sdr_linear = sdr_linear;
+            let mut hdr_linear = hdr_linear;
+            for sample in sdr_linear.as_chunks_mut::<4>().0 {
+                *sample = f32::from_le_bytes(*sample).to_ne_bytes();
+            }
+            for sample in hdr_linear.as_chunks_mut::<4>().0 {
+                *sample = f32::from_le_bytes(*sample).to_ne_bytes();
+            }
+            (sdr_linear, hdr_linear)
+        };
+        let linear_format = PixelFormat::new(
+            SampleLayout::RGBAF32,
+            ColorSpace::Rgb {
+                primaries: self.hdr_color.primaries,
+                transfer: UhdrTransfer::Linear,
+                range: SignalRange::Full,
+                alpha: AlphaMode::Straight,
+                diffuse_white: None,
+            },
         )
-        .map_err(uhdr_error)?;
-        let hdr_buf = pixel_buffer_from_vec(
-            hdr_linear,
-            self.width,
-            self.height,
-            PixelFormat::RGBAF32,
-            self.hdr_color.primaries,
-            UhdrTransfer::Linear,
-        )
-        .map_err(uhdr_error)?;
+        .map_err(color_error)?;
+        let sdr_view = PixelView::from_bytes(&sdr_linear, self.width, self.height, &linear_format)
+            .map_err(buffer_error)?;
+        let hdr_view = PixelView::from_bytes(&hdr_linear, self.width, self.height, &linear_format)
+            .map_err(buffer_error)?;
 
-        // 3. Compute the gain map.
-        let (gainmap, metadata) = compute_gainmap_slice(
-            hdr_buf.as_view(),
-            sdr_buf.as_view(),
-            &self.gainmap_config,
-            Unstoppable,
-        )
-        .map_err(uhdr_error)?;
+        // 3. Compute the gain map (base/SDR first, alternate/HDR second).
+        let mut extract_config = self.gainmap_config;
+        extract_config.application_space = GainMapColorSpace::Alternate;
+        extract_config.policy = ConvertPolicy::working_linear();
+        let (gainmap, metadata) =
+            extract_gain_map_only(&sdr_view, &hdr_view, &extract_config, None)
+                .map_err(convert_error)?;
         // Gain computation no longer borrows its normalized input planes.
-        drop(sdr_buf);
-        drop(hdr_buf);
+        drop(sdr_linear);
+        drop(hdr_linear);
 
         // 4. Headroom uses the same base-white units as the gain ratios.
         // Configured quantization bounds and stricter headroom remain intact.
@@ -481,22 +494,27 @@ impl<'a> HdrFromSdrRequest<'a> {
 
         // 6. Encode the gain-map plane as a lossless JXL codestream.
         // Single-channel grayscale for luminance gain maps; 3-channel
-        // RGB for per-channel gain maps. ultrahdr-core fills `data`
-        // tightly-packed in either case.
-        let (gm_layout, _gm_bpp) = if gainmap.channels == 1 {
-            (PixelLayout::Gray8, 1usize)
+        // RGB for per-channel gain maps.
+        let gm_layout = if gainmap.format().layout().channels() == 1 {
+            PixelLayout::Gray8
         } else {
-            (PixelLayout::Rgb8, 3usize)
+            PixelLayout::Rgb8
         };
-        let gm_jxl_request =
-            self.gainmap_lossless_config
-                .encode_request(gainmap.width, gainmap.height, gm_layout);
-        let gm_jxl = gm_jxl_request.encode(&gainmap.data).map_err(at_to_inner)?;
+        let gm_bytes = gainmap
+            .as_view()
+            .to_contiguous_bytes()
+            .map_err(buffer_error)?;
+        let gm_jxl_request = self.gainmap_lossless_config.encode_request(
+            gainmap.width(),
+            gainmap.height(),
+            gm_layout,
+        );
+        let gm_jxl = gm_jxl_request.encode(&gm_bytes).map_err(at_to_inner)?;
 
         // 7. Serialize the ISO 21496-1 metadata for the `jhgm` payload.
-        let iso21496 = ultrahdr_core::serialize_iso21496_fmt(
+        let iso21496 = zenmeta::gainmap::serialize_iso21496_metadata(
             &metadata,
-            ultrahdr_core::Iso21496Format::JxlJhgm,
+            zenmeta::gainmap::Iso21496Format::JxlJhgm,
         )
         .map_err(|err| invalid(format!("hdr-gainmap: {err}")))?;
 
@@ -508,13 +526,18 @@ impl<'a> HdrFromSdrRequest<'a> {
     }
 }
 
-/// Adapt the traced Ultra HDR error into our `EncodeError`. The variants
-/// don't line up 1:1, so we route everything through `InvalidInput`
-/// with the original error text — the alternative would be to extend
-/// `EncodeError` with HDR-specific variants which would leak even when
-/// the `hdr-gainmap` feature is off.
-fn uhdr_error(e: crate::api::At<ultrahdr_core::Error>) -> EncodeError {
-    // ultrahdr-core 0.6 returns whereat-wrapped errors; keep the message text.
+/// Adapt a traced `zenpixels-convert` error into `EncodeError::InvalidInput`.
+fn convert_error(e: crate::api::At<ConvertError>) -> EncodeError {
+    invalid(format!("hdr-gainmap: {}", e.error()))
+}
+
+/// Adapt a traced `zenpixels` buffer error into `EncodeError::InvalidInput`.
+fn buffer_error(e: crate::api::At<BufferError>) -> EncodeError {
+    invalid(format!("hdr-gainmap: {}", e.error()))
+}
+
+/// Adapt a traced `zenpixels` color error into `EncodeError::InvalidInput`.
+fn color_error(e: crate::api::At<ColorError>) -> EncodeError {
     invalid(format!("hdr-gainmap: {}", e.error()))
 }
 
@@ -644,5 +667,25 @@ mod tests {
             1000.0,
         );
         assert!(req.encode().is_err());
+    }
+
+    #[test]
+    fn unsupported_gainmap_sample_storage_rejected() {
+        let sdr = vec![128u8; 8 * 8 * 4];
+        let hdr = vec![160u8; 8 * 8 * 4];
+        let req = HdrFromSdrRequest::new(
+            8,
+            8,
+            HdrImage::new(&sdr, HdrPixelLayout::Rgba8, HdrColorEncoding::srgb()),
+            HdrImage::new(&hdr, HdrPixelLayout::Rgba8, HdrColorEncoding::srgb()),
+            1000.0,
+        )
+        .with_gainmap_config(
+            GainMapConfig::ultrahdr().with_sample_storage(SampleType::U16, BitPacking::Full),
+        );
+        let err = req
+            .encode()
+            .expect_err("non-8-bit gain-map sample storage should fail");
+        assert!(matches!(err, EncodeError::InvalidInput { .. }));
     }
 }

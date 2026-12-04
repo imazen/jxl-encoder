@@ -5,7 +5,7 @@ use super::{HdrColorEncoding, HdrPixelLayout, invalid};
 use crate::api::EncodeError;
 use crate::headers::color_encoding::ColorEncoding;
 use alloc::vec::Vec;
-use ultrahdr_core::{ColorPrimaries, TransferFunction};
+use zenpixels_convert::{Primaries as ColorPrimaries, Transfer as TransferFunction};
 
 pub(super) fn encoding(color: HdrColorEncoding) -> Result<ColorEncoding, EncodeError> {
     let cp = match color.primaries {
@@ -165,8 +165,8 @@ pub(super) fn linear_rgba(
             for value in &mut rgba[..3] {
                 *value = match color.transfer {
                     TransferFunction::Linear => *value,
-                    TransferFunction::Srgb => ultrahdr_core::color::transfer::srgb_eotf(*value),
-                    TransferFunction::Pq => ultrahdr_core::color::transfer::pq_eotf(*value),
+                    TransferFunction::Srgb => linear_srgb::default::srgb_to_linear(*value),
+                    TransferFunction::Pq => linear_srgb::default::pq_to_linear(*value),
                     TransferFunction::Hlg(_) => crate::api::hlg_to_linear_f(*value),
                     _ => unreachable!("validated transfer function"),
                 };

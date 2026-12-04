@@ -48,7 +48,7 @@ pub struct GainMapBundle {
     /// format; reserved for future ISO 21496-1 revisions.
     pub jhgm_version: u8,
     /// Raw ISO 21496-1 metadata payload — the bytes produced by
-    /// `ultrahdr_core::serialize_iso21496_fmt(params, Iso21496Format::JxlJhgm)`.
+    /// `zenmeta::gainmap::serialize_iso21496_metadata(params, Iso21496Format::JxlJhgm)`.
     /// Must fit in a `u16` (≤ 65 535 bytes); the spec-defined metadata
     /// blob is always well under 1 KB so this is a practical no-op.
     pub iso21496_metadata: Vec<u8>,

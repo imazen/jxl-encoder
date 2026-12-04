@@ -2099,7 +2099,6 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "thiserror 2.0.21",
- "ultrahdr-core",
  "walkdir",
  "whereat",
  "yuvxyb 0.5.0",
@@ -2109,6 +2108,7 @@ dependencies = [
  "zenjpeg",
  "zenjxl-decoder 0.3.10",
  "zenjxl-decoder 0.4.0",
+ "zenmeta",
  "zenpixels-convert 0.5.0",
  "zenpng",
  "zenpredict",
@@ -3968,27 +3968,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
-name = "ultrahdr-core"
-version = "0.6.0"
-source = "git+https://github.com/imazen/ultrahdr?rev=7ad382093408c9d5f137cd4f61cc780d0a2f4500#7ad382093408c9d5f137cd4f61cc780d0a2f4500"
-dependencies = [
- "archmage",
- "bytemuck",
- "enough",
- "half",
- "linear-srgb",
- "magetypes",
- "num-traits",
- "thiserror 2.0.21",
- "whereat",
- "zencodec 0.3.0",
- "zenmeta",
- "zenpixels 0.5.0",
- "zenpixels-convert 0.5.0",
- "zentone",
-]
-
-[[package]]
 name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5314,18 +5293,6 @@ dependencies = [
  "zenpixels 0.3.1",
  "zensim",
  "zensim-experimental",
-]
-
-[[package]]
-name = "zentone"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9c602cc9010340287fd4ffcb2cd1ae9f6a665d37db59f0b9578352788cf8b304"
-dependencies = [
- "archmage",
- "libm",
- "linear-srgb",
- "magetypes",
 ]
 
 [[package]]

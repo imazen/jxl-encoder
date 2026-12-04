@@ -92,13 +92,12 @@ sha2 = { version = "0.11.0", optional = true }
 # pulled in optionally for `gpu-butteraugli` / `cvvdp-loop` and is
 # reused here when `zensim-loop-gpu` is enabled.
 zensim-gpu = { version = "0.0.1", default-features = false, features = ["cuda", "cubecl-types"], optional = true }
-# Ultra HDR gain map math + ISO 21496-1 serializer.
-# `default-features = false` skips the `tonemap` feature (which transitively
-# pulls zentone); we only need the gain-map compute path + the ISO 21496-1
-# serializer (re-exported from zencodec). `std` is enabled for std-only
-# error types and allocation paths. Mandatory deps still include zenpixels
-# + zencodec (already in the dep tree of ultrahdr-core 0.5+).
-ultrahdr-core = { version = "0.6.0", default-features = false, features = ["std"], optional = true }
+# ISO 21496-1 wire parsing & serialization for JXL `jhgm` gain-map bundles
+# and JPEG APP2 secondary gain maps.
+zenmeta = { version = ">=0.1.0, <0.3.0", default-features = false, features = ["gainmap"], optional = true }
+# Exact sRGB and PQ EOTFs for HDR/SDR gain-map input preparation (already
+# pulled unconditionally by `zenpixels-convert`).
+linear-srgb = { version = "0.6.13", default-features = false, features = ["transfer"], optional = true }
 # W44-211: opt-in for the `tuning-override` feature (future sweep runner).
 # `default-features = false` + minimal features so production builds
 # don't pull serde/postcard transitively unless the feature is enabled.
@@ -146,11 +145,12 @@ _dev = ["archmage/testable_dispatch"]
 # Ultra HDR gain map encoding: typed `GainMapBundle` serializer that matches
 # libjxl `JxlGainMapBundle` byte-for-byte (jhgm box payload), plus an
 # `HdrFromSdrRequest` end-to-end API that takes an SDR + HDR pair, computes
-# the gain map via `ultrahdr_core::gainmap::compute_gainmap`, encodes the SDR
-# base image as a JXL codestream, and muxes the gain map into a single JXL
-# container so capable decoders reconstruct the HDR while standard decoders
-# display the SDR. Requires `std`. Issue #46 (A3 chunks 3+4).
-hdr-gainmap = ["std", "dep:ultrahdr-core"]
+# the gain map via `zenpixels_convert::gainmap::extract_gain_map_only`, encodes
+# the SDR base image as a JXL codestream, serializes ISO 21496-1 metadata via
+# `zenmeta::gainmap`, and muxes the gain map into a single JXL container so
+# capable decoders reconstruct the HDR while standard decoders display the SDR.
+# Requires `std`. Issue #46 (A3 chunks 3+4).
+hdr-gainmap = ["std", "zenpixels-convert/gainmap", "dep:zenmeta", "dep:linear-srgb"]
 trace-bitstream = []
 # Verbose debug output for token encoding (DC, AC, entropy codes)
 debug-tokens = []
