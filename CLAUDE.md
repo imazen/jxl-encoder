@@ -7168,7 +7168,8 @@ by CI, through git rather than adjacent mutable checkouts. Feature definitions
 and historical oracle pins are unchanged.
 
 The two consolidated modules pass all 19 selected tests on the 0.5.0
-publication base. Strict Clippy passes the library and orientation harness.
-The inherited color harness still fails strict Clippy because it loads
-`decoded_frames.rs` directly and through `decoded_extras.rs`. Both module
-declarations are already present at `a2052e1e`.
+publication base. Strict Clippy passes the library and both harnesses.
+At `a2052e1e`, the color harness failed strict Clippy because it loaded
+`decoded_frames.rs` directly and through `decoded_extras.rs`. The bundled test
+roots now import the helper from `decoded_extras`. The default-disabled CMYK
+root only uses `decoded_extras`, so its redundant module is removed.
