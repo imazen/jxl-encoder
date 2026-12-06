@@ -64,11 +64,15 @@ garb = { git = "https://github.com/imazen/garb", rev = "457ff8b9153e9d675a39dc09
 linear-srgb = { git = "https://github.com/imazen/linear-srgb", rev = "2782cc6a2dbd4efaed95b6650f5f04a677be509e" }
 zenpng = { git = "https://github.com/imazen/zenpng", rev = "a9c119613826e6f16bb5754f693e85ee6e694c83" }
 zenflate = { git = "https://github.com/imazen/zenflate", rev = "a0ea03637a2cc9a193e343018ae2cfb1a6c31edd" }
-# Shared metadata types use the same Git revision as the HDR and JPEG adapters.
-zencodec = { git = "https://github.com/imazen/zencodec", rev = "3a17144386b44ff65a73e08cb37d09ac73cbf243" }
-zenmeta = { git = "https://github.com/imazen/zencodec", rev = "3a17144386b44ff65a73e08cb37d09ac73cbf243" }
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "b82c0969f416513f9b8f02552ce4b254e60b7ee8" }
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "b82c0969f416513f9b8f02552ce4b254e60b7ee8" }
+# Native gain-map metadata follows the pixel 0.6 contract. Historical codec
+# cohorts below remain independent development/oracle dependencies.
+zenmeta = { git = "https://github.com/imazen/zencodec", rev = "c01e2aa8b7ed53c1b4cc0c198f12f6b1c0e62e43" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "15c63d8191fb44dbbdceb780bff405e540d08ab0" }
+zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "15c63d8191fb44dbbdceb780bff405e540d08ab0" }
+# Preserve the previous 0.5 / framework 0.3 cohort for historical development edges.
+zenpixels-05 = { package = "zenpixels", git = "https://github.com/imazen/zenpixels", rev = "b82c0969f416513f9b8f02552ce4b254e60b7ee8" }
+zencodec-03 = { package = "zencodec", git = "https://github.com/imazen/zencodec", rev = "3a17144386b44ff65a73e08cb37d09ac73cbf243" }
+zenmeta-02 = { package = "zenmeta", git = "https://github.com/imazen/zencodec", rev = "3a17144386b44ff65a73e08cb37d09ac73cbf243" }
 # Zensim target, zenanalyze, zenpng dev-dep, and older codec-family edges still require 0.3 / zencodec 0.2.
 zenpixels-03 = { package = "zenpixels", git = "https://github.com/imazen/zenpixels", rev = "fde59b96632557592cffa9b7301acd8db96ed078" }
 zenpixels-convert-03 = { package = "zenpixels-convert", git = "https://github.com/imazen/zenpixels", rev = "fde59b96632557592cffa9b7301acd8db96ed078" }
@@ -92,28 +96,10 @@ zenjxl-decoder = { git = "https://github.com/imazen/zenjxl-decoder", rev = "71cc
 # Pin the approved pre-allocation accounting API while 0.9.4 is unreleased.
 # A git revision also prevents unrelated local sibling WIP changing the build.
 butteraugli = { git = "https://github.com/imazen/butteraugli", rev = "855009f80a439653fe0ba1ffef7ba7ce654db063" }
-# W44-phase3-B1: GPU butteraugli backend lives in the zenmetrics workspace
-# at `crates/butteraugli-gpu`. `publish = false` so always path-pinned;
-# pulled in via the `gpu-butteraugli` cargo feature in `jxl-encoder/Cargo.toml`.
-butteraugli-gpu = { path = "../zenmetrics/crates/butteraugli-gpu" }
-# cvvdp-gpu lives in the same zenmetrics workspace. Only used by
-# `examples/cvvdp_track_baseline.rs` (RFC `docs/RFC_CVVDP_FORK.md` §5).
-# `publish = false` upstream; path-pinned here.
-cvvdp-gpu = { path = "../zenmetrics/crates/cvvdp-gpu" }
-# zensim-fork Phase 3 (2026-05-25): GPU zensim backend. Path-pinned
-# because zensim-gpu 0.0.1 is `publish = false` (zenmetrics workspace
-# deliverable; Phase 1 commit `1175b49` on zenmetrics master). Wrapped
-# in jxl-encoder via the `zensim-loop-gpu` cargo feature.
-zensim-gpu = { path = "../zenmetrics/crates/zensim-gpu" }
-# zensim 0.3.0 is required transitively by zensim-gpu (its Phase 1
-# `score_from_linear_planes_with_warm_ref_diffmap` delegates to the
-# 0.3-only CPU pipeline). crates.io still serves 0.2.7 as latest, so
-# path-pin to the workspace `~/work/zen/zensimx/zensim` for the
-# zensim-loop / zensim-loop-gpu builds. The jxl-encoder CPU backend
-# (`zensim-loop` feature) also consumes this — APIs we use
-# (`compute_with_ref_and_diffmap_linear_planar`,
-# `precompute_reference_linear_planar`) are stable across 0.2.7 → 0.3,
-# but pinning to 0.3.x here keeps the dep tree consistent with
-# zensim-gpu.
-zensim = { path = "../zensimx/zensim" }
-zenanalyze = { path = "../zenanalyze" }
+# Optional research backends retain the exact source revisions used by the
+# existing CI sibling manifest, without requiring adjacent mutable checkouts.
+butteraugli-gpu = { git = "https://github.com/imazen/zenmetrics", rev = "168bd59be8a483acee29a1c1fea34997d687ba1f" }
+cvvdp-gpu = { git = "https://github.com/imazen/zenmetrics", rev = "168bd59be8a483acee29a1c1fea34997d687ba1f" }
+zensim-gpu = { git = "https://github.com/imazen/zenmetrics", rev = "168bd59be8a483acee29a1c1fea34997d687ba1f" }
+zensim = { git = "https://github.com/imazen/zensimx", rev = "ef588fcc30b0bde3c4469aa0f2a298b38070cce5" }
+zenanalyze = { git = "https://github.com/imazen/zenanalyze", rev = "1777b1a28b6e3790f13b32af826817dffa011d02" }

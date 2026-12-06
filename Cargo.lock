@@ -572,6 +572,7 @@ dependencies = [
 [[package]]
 name = "butteraugli-gpu"
 version = "0.0.1"
+source = "git+https://github.com/imazen/zenmetrics?rev=168bd59be8a483acee29a1c1fea34997d687ba1f#168bd59be8a483acee29a1c1fea34997d687ba1f"
 dependencies = [
  "enough",
  "zenforks-cubecl",
@@ -1020,19 +1021,18 @@ dependencies = [
 [[package]]
 name = "cvvdp"
 version = "0.1.0"
+source = "git+https://github.com/imazen/zenmetrics?rev=168bd59be8a483acee29a1c1fea34997d687ba1f#168bd59be8a483acee29a1c1fea34997d687ba1f"
 dependencies = [
  "archmage",
  "magetypes",
  "rayon",
  "serde_json",
- "zenmetrics-abstractions",
- "zenmetrics-math",
- "zenpixels 0.3.1",
 ]
 
 [[package]]
 name = "cvvdp-gpu"
 version = "0.0.1"
+source = "git+https://github.com/imazen/zenmetrics?rev=168bd59be8a483acee29a1c1fea34997d687ba1f#168bd59be8a483acee29a1c1fea34997d687ba1f"
 dependencies = [
  "cvvdp",
  "enough",
@@ -2102,8 +2102,8 @@ dependencies = [
  "zenjpeg",
  "zenjxl-decoder 0.3.10",
  "zenjxl-decoder 0.4.0",
- "zenmeta",
- "zenpixels-convert 0.5.0",
+ "zenmeta 0.1.0",
+ "zenpixels-convert 0.6.0",
  "zenpng",
  "zenpredict",
  "zensim",
@@ -4740,6 +4740,7 @@ dependencies = [
 [[package]]
 name = "zenanalyze"
 version = "0.2.0"
+source = "git+https://github.com/imazen/zenanalyze?rev=1777b1a28b6e3790f13b32af826817dffa011d02#1777b1a28b6e3790f13b32af826817dffa011d02"
 dependencies = [
  "archmage",
  "garb",
@@ -4795,6 +4796,19 @@ dependencies = [
  "spin 0.12.3",
  "whereat",
  "zenpixels 0.3.1",
+]
+
+[[package]]
+name = "zencodec"
+version = "0.2.0"
+source = "git+https://github.com/imazen/zencodec?rev=c01e2aa8b7ed53c1b4cc0c198f12f6b1c0e62e43#c01e2aa8b7ed53c1b4cc0c198f12f6b1c0e62e43"
+dependencies = [
+ "bytemuck",
+ "enough",
+ "how-far",
+ "spin 0.12.3",
+ "whereat",
+ "zenpixels 0.6.0",
 ]
 
 [[package]]
@@ -4982,7 +4996,7 @@ dependencies = [
  "tinyvec",
  "whereat",
  "zencodec 0.3.0",
- "zenmeta",
+ "zenmeta 0.2.0",
  "zenpixels 0.5.0",
  "zenyuv 0.1.3 (git+https://github.com/imazen/zenjpeg?rev=742f5018d8c50293d1476008f7cd81fc56886839)",
 ]
@@ -5102,6 +5116,15 @@ dependencies = [
 
 [[package]]
 name = "zenmeta"
+version = "0.1.0"
+source = "git+https://github.com/imazen/zencodec?rev=c01e2aa8b7ed53c1b4cc0c198f12f6b1c0e62e43#c01e2aa8b7ed53c1b4cc0c198f12f6b1c0e62e43"
+dependencies = [
+ "zencodec 0.2.0 (git+https://github.com/imazen/zencodec?rev=c01e2aa8b7ed53c1b4cc0c198f12f6b1c0e62e43)",
+ "zenpixels 0.6.0",
+]
+
+[[package]]
+name = "zenmeta"
 version = "0.2.0"
 source = "git+https://github.com/imazen/zencodec?rev=3a17144386b44ff65a73e08cb37d09ac73cbf243#3a17144386b44ff65a73e08cb37d09ac73cbf243"
 dependencies = [
@@ -5110,31 +5133,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "zenmetrics-abstractions"
-version = "0.0.1"
-dependencies = [
- "bytemuck",
- "enough",
- "how-far",
- "libm",
- "whereat",
- "zenpixels 0.3.1",
-]
-
-[[package]]
 name = "zenmetrics-gpu-core"
 version = "0.0.1"
+source = "git+https://github.com/imazen/zenmetrics?rev=168bd59be8a483acee29a1c1fea34997d687ba1f#168bd59be8a483acee29a1c1fea34997d687ba1f"
 dependencies = [
  "zenforks-cubecl",
-]
-
-[[package]]
-name = "zenmetrics-math"
-version = "0.1.0"
-dependencies = [
- "archmage",
- "libm",
- "magetypes",
 ]
 
 [[package]]
@@ -5156,6 +5159,15 @@ dependencies = [
  "bytemuck",
  "imgref",
  "rgb",
+ "whereat",
+]
+
+[[package]]
+name = "zenpixels"
+version = "0.6.0"
+source = "git+https://github.com/imazen/zenpixels?rev=15c63d8191fb44dbbdceb780bff405e540d08ab0#15c63d8191fb44dbbdceb780bff405e540d08ab0"
+dependencies = [
+ "bytemuck",
  "whereat",
 ]
 
@@ -5180,8 +5192,8 @@ dependencies = [
 
 [[package]]
 name = "zenpixels-convert"
-version = "0.5.0"
-source = "git+https://github.com/imazen/zenpixels?rev=b82c0969f416513f9b8f02552ce4b254e60b7ee8#b82c0969f416513f9b8f02552ce4b254e60b7ee8"
+version = "0.6.0"
+source = "git+https://github.com/imazen/zenpixels?rev=15c63d8191fb44dbbdceb780bff405e540d08ab0#15c63d8191fb44dbbdceb780bff405e540d08ab0"
 dependencies = [
  "archmage",
  "bytemuck",
@@ -5196,7 +5208,7 @@ dependencies = [
  "magetypes",
  "once_cell",
  "whereat",
- "zenpixels 0.5.0",
+ "zenpixels 0.6.0",
 ]
 
 [[package]]
@@ -5218,7 +5230,7 @@ dependencies = [
  "safe_unaligned_simd",
  "thiserror 2.0.21",
  "whereat",
- "zencodec 0.2.0",
+ "zencodec 0.2.0 (git+https://github.com/imazen/zencodec?rev=b0ae9ae2211726c14b7d8fe696fb3c374acc8f83)",
  "zenflate",
  "zenpixels 0.3.1",
  "zenpixels-convert 0.3.1",
@@ -5255,6 +5267,7 @@ dependencies = [
 [[package]]
 name = "zensim"
 version = "0.3.0"
+source = "git+https://github.com/imazen/zensimx?rev=ef588fcc30b0bde3c4469aa0f2a298b38070cce5#ef588fcc30b0bde3c4469aa0f2a298b38070cce5"
 dependencies = [
  "archmage",
  "archmage-macros",
@@ -5274,6 +5287,7 @@ dependencies = [
 [[package]]
 name = "zensim-experimental"
 version = "0.1.0"
+source = "git+https://github.com/imazen/zensimx?rev=ef588fcc30b0bde3c4469aa0f2a298b38070cce5#ef588fcc30b0bde3c4469aa0f2a298b38070cce5"
 dependencies = [
  "zensim",
 ]
@@ -5281,6 +5295,7 @@ dependencies = [
 [[package]]
 name = "zensim-gpu"
 version = "0.0.1"
+source = "git+https://github.com/imazen/zenmetrics?rev=168bd59be8a483acee29a1c1fea34997d687ba1f#168bd59be8a483acee29a1c1fea34997d687ba1f"
 dependencies = [
  "enough",
  "zenforks-cubecl",
@@ -5291,6 +5306,7 @@ dependencies = [
 [[package]]
 name = "zensim-target"
 version = "0.1.0"
+source = "git+https://github.com/imazen/zensimx?rev=ef588fcc30b0bde3c4469aa0f2a298b38070cce5#ef588fcc30b0bde3c4469aa0f2a298b38070cce5"
 dependencies = [
  "almost-enough",
  "anyhow",
