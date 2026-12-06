@@ -94,7 +94,7 @@ runs:
         $jpegArgs = @()
         if ($env:RUNNER_ARCH -eq 'ARM64') {
           cmake -S .ci-libjxl/source/third_party/libjpeg-turbo -B .ci-libjxl/jpeg-build -G 'Visual Studio 18 2026' -A ARM64 `
-            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DENABLE_STATIC=ON -DENABLE_SHARED=OFF `
+            '-DCMAKE_POLICY_VERSION_MINIMUM=3.5' -DENABLE_STATIC=ON -DENABLE_SHARED=OFF `
             -DWITH_TURBOJPEG=OFF -DWITH_SIMD=OFF -DWITH_CRT_DLL=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build .ci-libjxl/jpeg-build --config Release --target jpeg-static --parallel 4
