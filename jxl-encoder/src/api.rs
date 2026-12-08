@@ -6955,8 +6955,8 @@ impl<'a> EncodeRequest<'a> {
                     color.want_icc = metadata.icc_profile.is_some();
                 }
                 let (strided_bytes, row_stride) = view
-                    .as_strided()
-                    .expect("converted PixelBuf is single-slab");
+                    .to_strided_bytes()
+                    .map_err(canonicalize::canonicalization_error)?;
                 let request = EncodeRequest {
                     layout,
                     row_stride: Some(row_stride),
@@ -6965,7 +6965,7 @@ impl<'a> EncodeRequest<'a> {
                     metadata: Some(&metadata),
                     ..self
                 };
-                return request.encode_prepared(strided_bytes, preflight);
+                return request.encode_prepared(&strided_bytes, preflight);
             }
         }
         self.encode_prepared(pixels, preflight)
