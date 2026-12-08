@@ -188,7 +188,7 @@ mod tests {
         let request = cfg.encode_request(2, 1, layout);
         prepare(&request, pixels, &crate::budget::MemoryBudget::unbounded())
             .unwrap()
-            .map(|(b, l, _)| (l, b.as_view().as_strided_bytes().to_vec()))
+            .map(|(b, l, _)| (l, b.as_view().as_strided().unwrap().0.to_vec()))
     }
 
     #[test]

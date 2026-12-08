@@ -66,9 +66,9 @@ zenpng = { git = "https://github.com/imazen/zenpng", rev = "a9c119613826e6f16bb5
 zenflate = { git = "https://github.com/imazen/zenflate", rev = "a0ea03637a2cc9a193e343018ae2cfb1a6c31edd" }
 # Native gain-map metadata follows the pixel 0.6 contract. Historical codec
 # cohorts below remain independent development/oracle dependencies.
-zenmeta = { git = "https://github.com/imazen/zencodec", rev = "c01e2aa8b7ed53c1b4cc0c198f12f6b1c0e62e43" }
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "15c63d8191fb44dbbdceb780bff405e540d08ab0" }
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "15c63d8191fb44dbbdceb780bff405e540d08ab0" }
+zenmeta = { git = "https://github.com/imazen/zencodec", rev = "ee51c5c1ee44f2aae41a028a19b66c11ccba872a" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "d60e1abe71d6dbdab84b7872efc3214544797220" }
+zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "d60e1abe71d6dbdab84b7872efc3214544797220" }
 # Preserve the previous 0.5 / framework 0.3 cohort for historical development edges.
 zenpixels-05 = { package = "zenpixels", git = "https://github.com/imazen/zenpixels", rev = "b82c0969f416513f9b8f02552ce4b254e60b7ee8" }
 zencodec-03 = { package = "zencodec", git = "https://github.com/imazen/zencodec", rev = "3a17144386b44ff65a73e08cb37d09ac73cbf243" }
