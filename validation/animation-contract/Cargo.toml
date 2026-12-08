@@ -20,16 +20,16 @@ path = "../../jxl-encoder/tests/animation_contract.rs"
 [patch.crates-io]
 garb = { git = "https://github.com/imazen/garb", rev = "457ff8b9153e9d675a39dc098052b2ffeb6206fa" }
 linear-srgb = { git = "https://github.com/imazen/linear-srgb", rev = "2782cc6a2dbd4efaed95b6650f5f04a677be509e" }
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "d60e1abe71d6dbdab84b7872efc3214544797220" }
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "d60e1abe71d6dbdab84b7872efc3214544797220" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "060f89ce8cb7be40be0db0ecfe585ca1dfd07127" }
+zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "060f89ce8cb7be40be0db0ecfe585ca1dfd07127" }
 zenjxl-decoder = { git = "https://github.com/imazen/zenjxl-decoder", rev = "71cc45f4d1b1b7c5bcaef5a5c192378150c1cc6c" }
 zenjpeg = { git = "https://github.com/imazen/zenjpeg", rev = "742f5018d8c50293d1476008f7cd81fc56886839" }
 zenpng = { git = "https://github.com/imazen/zenpng", rev = "a9c119613826e6f16bb5754f693e85ee6e694c83" }
 zenflate = { git = "https://github.com/imazen/zenflate", rev = "a0ea03637a2cc9a193e343018ae2cfb1a6c31edd" }
 butteraugli = { git = "https://github.com/imazen/butteraugli", rev = "855009f80a439653fe0ba1ffef7ba7ce654db063" }
-zencodec = { git = "https://github.com/imazen/zencodec", rev = "ee51c5c1ee44f2aae41a028a19b66c11ccba872a" }
-zenmeta = { git = "https://github.com/imazen/zencodec", rev = "ee51c5c1ee44f2aae41a028a19b66c11ccba872a" }
-zencodec-testkit = { git = "https://github.com/imazen/zencodec", rev = "ee51c5c1ee44f2aae41a028a19b66c11ccba872a" }
+zencodec = { git = "https://github.com/imazen/zencodec", rev = "693964e95c08f8fa5599fb8691a64a7e550dbf51" }
+zenmeta = { git = "https://github.com/imazen/zencodec", rev = "693964e95c08f8fa5599fb8691a64a7e550dbf51" }
+zencodec-testkit = { git = "https://github.com/imazen/zencodec", rev = "693964e95c08f8fa5599fb8691a64a7e550dbf51" }
 jxl-oxide = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395e61c1789f70bd1890fb29682e5aca274efa" }
 jxl-color = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395e61c1789f70bd1890fb29682e5aca274efa" }
 jxl-image = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395e61c1789f70bd1890fb29682e5aca274efa" }

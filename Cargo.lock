@@ -4787,6 +4787,19 @@ dependencies = [
 [[package]]
 name = "zencodec"
 version = "0.2.0"
+source = "git+https://github.com/imazen/zencodec?rev=693964e95c08f8fa5599fb8691a64a7e550dbf51#693964e95c08f8fa5599fb8691a64a7e550dbf51"
+dependencies = [
+ "bytemuck",
+ "enough",
+ "how-far",
+ "spin 0.12.3",
+ "whereat",
+ "zenpixels 0.6.0",
+]
+
+[[package]]
+name = "zencodec"
+version = "0.2.0"
 source = "git+https://github.com/imazen/zencodec?rev=b0ae9ae2211726c14b7d8fe696fb3c374acc8f83#b0ae9ae2211726c14b7d8fe696fb3c374acc8f83"
 dependencies = [
  "almost-enough",
@@ -4796,19 +4809,6 @@ dependencies = [
  "spin 0.12.3",
  "whereat",
  "zenpixels 0.3.1",
-]
-
-[[package]]
-name = "zencodec"
-version = "0.2.0"
-source = "git+https://github.com/imazen/zencodec?rev=ee51c5c1ee44f2aae41a028a19b66c11ccba872a#ee51c5c1ee44f2aae41a028a19b66c11ccba872a"
-dependencies = [
- "bytemuck",
- "enough",
- "how-far",
- "spin 0.12.3",
- "whereat",
- "zenpixels 0.6.0",
 ]
 
 [[package]]
@@ -5117,9 +5117,9 @@ dependencies = [
 [[package]]
 name = "zenmeta"
 version = "0.1.0"
-source = "git+https://github.com/imazen/zencodec?rev=ee51c5c1ee44f2aae41a028a19b66c11ccba872a#ee51c5c1ee44f2aae41a028a19b66c11ccba872a"
+source = "git+https://github.com/imazen/zencodec?rev=693964e95c08f8fa5599fb8691a64a7e550dbf51#693964e95c08f8fa5599fb8691a64a7e550dbf51"
 dependencies = [
- "zencodec 0.2.0 (git+https://github.com/imazen/zencodec?rev=ee51c5c1ee44f2aae41a028a19b66c11ccba872a)",
+ "zencodec 0.2.0 (git+https://github.com/imazen/zencodec?rev=693964e95c08f8fa5599fb8691a64a7e550dbf51)",
  "zenpixels 0.6.0",
 ]
 
@@ -5165,7 +5165,7 @@ dependencies = [
 [[package]]
 name = "zenpixels"
 version = "0.6.0"
-source = "git+https://github.com/imazen/zenpixels?rev=d60e1abe71d6dbdab84b7872efc3214544797220#d60e1abe71d6dbdab84b7872efc3214544797220"
+source = "git+https://github.com/imazen/zenpixels?rev=060f89ce8cb7be40be0db0ecfe585ca1dfd07127#060f89ce8cb7be40be0db0ecfe585ca1dfd07127"
 dependencies = [
  "bytemuck",
  "whereat",
@@ -5193,7 +5193,7 @@ dependencies = [
 [[package]]
 name = "zenpixels-convert"
 version = "0.6.0"
-source = "git+https://github.com/imazen/zenpixels?rev=d60e1abe71d6dbdab84b7872efc3214544797220#d60e1abe71d6dbdab84b7872efc3214544797220"
+source = "git+https://github.com/imazen/zenpixels?rev=060f89ce8cb7be40be0db0ecfe585ca1dfd07127#060f89ce8cb7be40be0db0ecfe585ca1dfd07127"
 dependencies = [
  "archmage",
  "bytemuck",
