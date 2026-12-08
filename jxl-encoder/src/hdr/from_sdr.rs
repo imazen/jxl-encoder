@@ -430,7 +430,7 @@ impl<'a> HdrFromSdrRequest<'a> {
             }
         }
         let mut updated = zenpixels_convert::GainMapMetadata::new(
-            metadata.channels(),
+            metadata.channels().clone(),
             base_headroom,
             alt_headroom,
             zenpixels_convert::GainMapColorSpace::Alternate,
