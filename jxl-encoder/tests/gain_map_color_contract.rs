@@ -52,7 +52,8 @@ fn gain_payload_with_grid(
             assert_eq!(params.alternate_hdr_headroom().to_f64(), headroom);
             let channels = match params.channels() {
                 zenpixels_convert::GainMapChannels::Shared(c) => [c, c, c],
-                zenpixels_convert::GainMapChannels::PerChannel(cs) => cs,
+                zenpixels_convert::GainMapChannels::PerChannel(cs) => [&cs[0], &cs[1], &cs[2]],
+                other => panic!("unexpected GainMapChannels variant: {other:?}"),
             };
             for c in channels {
                 assert_eq!(

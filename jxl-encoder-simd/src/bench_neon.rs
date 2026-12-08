@@ -466,6 +466,7 @@ mod tests {
 
     #[test]
     fn bench_neon_hooks_match_private_kernels_bit_for_bit() {
+        let _lock = archmage::testing::lock_token_testing();
         let t = archmage::NeonToken::summon().expect("aarch64 requires NEON");
         check_all_17_hooks(t);
     }
