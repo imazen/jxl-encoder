@@ -102,4 +102,4 @@ butteraugli-gpu = { git = "https://github.com/imazen/zenmetrics", rev = "168bd59
 cvvdp-gpu = { git = "https://github.com/imazen/zenmetrics", rev = "168bd59be8a483acee29a1c1fea34997d687ba1f" }
 zensim-gpu = { git = "https://github.com/imazen/zenmetrics", rev = "168bd59be8a483acee29a1c1fea34997d687ba1f" }
 zensim = { git = "https://github.com/imazen/zensimx", rev = "ef588fcc30b0bde3c4469aa0f2a298b38070cce5" }
-zenanalyze = { git = "https://github.com/imazen/zenanalyze", rev = "1777b1a28b6e3790f13b32af826817dffa011d02" }
+zenanalyze = { git = "https://github.com/imazen/zenanalyze", rev = "45c9fd3bbe1393a62ae2314a54841a8f479d6771" }
