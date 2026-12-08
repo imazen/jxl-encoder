@@ -2105,7 +2105,7 @@ dependencies = [
  "zenmeta 0.1.0",
  "zenpixels-convert 0.6.0",
  "zenpng",
- "zenpredict 0.2.0 (git+https://github.com/imazen/zenanalyze?rev=45c9fd3bbe1393a62ae2314a54841a8f479d6771)",
+ "zenpredict",
  "zensim",
  "zensim-gpu",
  "zensim-target",
@@ -5239,18 +5239,6 @@ dependencies = [
 [[package]]
 name = "zenpredict"
 version = "0.2.0"
-source = "git+https://github.com/imazen/zenanalyze?rev=45c9fd3bbe1393a62ae2314a54841a8f479d6771#45c9fd3bbe1393a62ae2314a54841a8f479d6771"
-dependencies = [
- "archmage",
- "bytemuck",
- "libm",
- "lz4_flex",
- "magemath",
-]
-
-[[package]]
-name = "zenpredict"
-version = "0.2.0"
 source = "git+https://github.com/imazen/zenanalyze?rev=8bf61bc96ab05a7a88d2fa93c00cf0613eb24ae3#8bf61bc96ab05a7a88d2fa93c00cf0613eb24ae3"
 dependencies = [
  "archmage",
@@ -5292,7 +5280,7 @@ dependencies = [
  "rayon",
  "rgb",
  "thiserror 2.0.21",
- "zenpredict 0.2.0 (git+https://github.com/imazen/zenanalyze?rev=8bf61bc96ab05a7a88d2fa93c00cf0613eb24ae3)",
+ "zenpredict",
  "zenresize",
 ]
 
