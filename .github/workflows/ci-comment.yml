@@ -24,6 +24,10 @@ jobs:
     outputs:
       should_run: ${{ steps.check.outputs.should_run }}
       head_sha: ${{ steps.check.outputs.head_sha }}
+      contracts: ${{ steps.check.outputs.contracts }}
+      full: ${{ steps.check.outputs.full }}
+      coverage: ${{ steps.check.outputs.coverage }}
+      mode_label: ${{ steps.check.outputs.mode_label }}
     steps:
       - name: Validate command and resolve PR head SHA
         id: check
@@ -51,17 +55,38 @@ jobs:
             exit 0
           fi
 
+          contracts=false
+          full=false
+          coverage=false
+          mode_label=fast
+          if printf '%s\n' "$first_line" | grep -Eq '[[:space:]]full([[:space:]]|$)'; then
+            full=true
+            contracts=true
+            mode_label=full
+          elif printf '%s\n' "$first_line" | grep -Eq '[[:space:]]contracts([[:space:]]|$)'; then
+            contracts=true
+            mode_label=contracts
+          fi
+          if printf '%s\n' "$first_line" | grep -Eq '[[:space:]]coverage([[:space:]]|$)'; then
+            coverage=true
+            mode_label="${mode_label}+coverage"
+          fi
+
           gh api "repos/${REPO}/issues/comments/${COMMENT_ID}/reactions" \
             -f content=rocket >/dev/null || true
 
           gh api "repos/${REPO}/statuses/${head_sha}" \
             -f state=pending \
             -f context="CI (/ci)" \
-            -f description="CI triggered by /ci comment" \
+            -f description="CI (${mode_label}) triggered by /ci" \
             -f target_url="$RUN_URL" >/dev/null
 
           echo "should_run=true" >> "$GITHUB_OUTPUT"
           echo "head_sha=${head_sha}" >> "$GITHUB_OUTPUT"
+          echo "contracts=${contracts}" >> "$GITHUB_OUTPUT"
+          echo "full=${full}" >> "$GITHUB_OUTPUT"
+          echo "coverage=${coverage}" >> "$GITHUB_OUTPUT"
+          echo "mode_label=${mode_label}" >> "$GITHUB_OUTPUT"
 
   ci:
     needs: gate
@@ -71,6 +96,9 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       ref: ${{ needs.gate.outputs.head_sha }}
+      contracts: ${{ needs.gate.outputs.contracts == 'true' }}
+      full: ${{ needs.gate.outputs.full == 'true' }}
+      coverage: ${{ needs.gate.outputs.coverage == 'true' }}
     secrets: inherit
 
   report:
@@ -86,6 +114,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ needs.gate.outputs.head_sha }}
           CI_RESULT: ${{ needs.ci.result }}
+          MODE_LABEL: ${{ needs.gate.outputs.mode_label }}
           REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -93,15 +122,15 @@ jobs:
           case "$CI_RESULT" in
             success)
               state=success
-              desc="CI passed"
+              desc="CI (${MODE_LABEL}) passed"
               ;;
             cancelled)
               state=error
-              desc="CI cancelled"
+              desc="CI (${MODE_LABEL}) cancelled"
               ;;
             *)
               state=failure
-              desc="CI failed (${CI_RESULT})"
+              desc="CI (${MODE_LABEL}) failed (${CI_RESULT})"
               ;;
           esac
           gh api "repos/${REPO}/statuses/${HEAD_SHA}" \
