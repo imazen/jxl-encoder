@@ -1,6 +1,15 @@
 <!-- GENERATED FROM README.md by zenutils gen-readme-crates.sh — DO NOT EDIT. -->
 
-# jxl-encoder
+# <img src="https://raw.githubusercontent.com/imazen/jxl-encoder/main/assets/icon.svg" width="32" height="32" align="absmiddle" alt=""> jxl-encoder
+
+
+<a href="#license--support">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://www.imazen.io/badges/jxl-encoder-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://www.imazen.io/badges/jxl-encoder-light.svg">
+    <img alt="Imazen-Supported jxl-encoder spec plate" src="https://www.imazen.io/badges/jxl-encoder.svg">
+  </picture>
+</a>
 
 jxl-encoder is a pure-Rust [JPEG XL](https://jpeg.org/jpegxl/) encoder for both
 lossy (VarDCT) and lossless (Modular) images, built on the foundation of
@@ -29,7 +38,7 @@ lossy, and is pure-Rust and embeddable. The honest, measured breakdown is in
 
 ```toml
 [dependencies]
-jxl-encoder = "0.3.1"
+jxl-encoder = "0.5.0"
 ```
 
 ```rust
@@ -53,8 +62,12 @@ let jxl = LossyConfig::new(1.0)
     .encode(&pixels)?;
 ```
 
-`std` is on by default; `cargo add jxl-encoder` pulls the latest release. MSRV is
-Rust 1.89.
+`std` is on by default. MSRV is Rust 1.93.
+
+The default-off `rate-control` feature adds
+`EncodeRequest::with_rate_control(RateControlConfig)`. It keeps the normal
+request's source interpretation, metadata and limits; supported inputs and
+qualification gaps are in the [controller contract](https://github.com/imazen/jxl-encoder/blob/main/docs/RATE_CONTROL_CONTRACT.md).
 
 ## Quality (distance) and effort
 
@@ -182,8 +195,8 @@ variants.
 
 ## Resource limits
 
-`EncodeRequest::with_limits(&Limits)` bounds an encode against untrusted input.
-`Limits` primarily caps **encoder working-set memory** (it also exposes optional
+`EncodeRequest::with_limits(&Limits)` controls admission and tracked allocations.
+`Limits` sets an **encoder memory budget** (it also exposes optional
 `max_width` / `max_height` / `max_pixels` / `max_quant_loop_iters` setters, all
 `None` by default):
 
@@ -191,7 +204,7 @@ variants.
 use jxl_encoder::{LossyConfig, Limits, PixelLayout};
 
 let limits = Limits::default()              // no explicit caps set …
-    .with_max_memory_bytes(512 * 1024 * 1024); // … 512 MB hard ceiling
+    .with_max_memory_bytes(512 * 1024 * 1024); // … 512 MiB encoder budget
 
 let jxl = LossyConfig::new(1.0)
     .encode_request(width, height, PixelLayout::Rgb8)
@@ -199,15 +212,18 @@ let jxl = LossyConfig::new(1.0)
     .encode(&pixels)?;
 ```
 
-`Limits::default()` sets **no explicit** memory bound, but the encoder still
-applies a *soft default cap* so an unconfigured image proxy can't be OOM'd:
-**4 GiB for lossy**, **8 GiB for lossless** (lossless tree-learning is a heavier
-memory regime). These defaults are fixed ceilings — they are deliberately **not**
-scaled with image dimensions, so an oversized untrusted upload is still bounded.
-For trusted batch work, raise the cap with `with_max_memory_bytes(n)` (or pass
-`u64::MAX` to opt out of the soft cap entirely). If an encode exceeds the cap it
-returns `EncodeError::LimitExceeded`. `LossyConfig::estimate_peak_memory_bytes`
-(and the `LosslessConfig` equivalent) let callers plan a budget up front.
+`Limits::default()` supplies no explicit override; the encoder applies fixed
+budgets of **4 GiB for lossy** and **8 GiB for lossless**. Admission estimates
+and tracked allocations that exceed the budget return `EncodeError::LimitExceeded`.
+The CPU Butteraugli path reserves its reference and comparison scratch before
+constructing the reference. These budgets are not operating-system RSS limits:
+allocator retention, other process allocations and simultaneous requests also
+consume memory. Applications must bound their combined workload separately.
+
+For trusted batch work, raise the budget with `with_max_memory_bytes(n)` (or
+pass `u64::MAX` to remove the default budget). `LossyConfig::estimate_peak_memory_bytes`
+and its `LosslessConfig` equivalent expose a conservative planning estimate;
+the estimate is not a measured process peak.
 
 ## HDR / wide-gamut
 
@@ -216,7 +232,7 @@ returns `EncodeError::LimitExceeded`. `LossyConfig::estimate_peak_memory_bytes`
 | PQ / HLG / BT.709 f32 input | Pass the matching `PixelLayout` variant (e.g. `RgbPqF32`, `RgbHlgF32`); the encoder inverts the transfer function before XYB. |
 | BT.2100 PQ / HLG colour encoding | `ColorEncoding::bt2100_pq()` / `bt2100_hlg()`, via `EncodeRequest::with_color_encoding(...)`. |
 | `intensity_target` / `min_nits` | `EncodeRequest::with_intensity_target(nits)` / `with_min_nits(nits)`. |
-| HDR-aware perceptual loss in the quant loop | `LossyConfig::with_hdr_loss(HdrLoss::Auto)` — auto-dispatches to a VDP2 path on PQ/HLG content, butteraugli elsewhere. SDR encodes stay byte-identical. Requires the `butteraugli-loop` feature. |
+| HDR-aware perceptual loss in the quant loop | `LossyConfig::with_hdr_loss(HdrLoss::Auto)` disables perceptual-loop refinement on PQ/HLG input. Explicit `HdrLoss::Butteraugli` enables the HDR Butteraugli route. SDR uses Butteraugli by default. Requires the `butteraugli-loop` feature. |
 
 Measured HDR bytes/quality vs cjxl are in
 [the benchmark index](https://github.com/imazen/jxl-encoder/blob/main/benchmarks/README.md).
@@ -239,7 +255,7 @@ fine-grained strategy search (step=1 for 32×32+ blocks).
 | Chroma-from-luma (per-tile least-squares) | Yes | Yes | Yes |
 | Gaborish inverse pre-filter (default-on) | Yes | Yes | Yes |
 | Custom coefficient ordering (default-on) | Yes | Yes | Yes |
-| Butteraugli quant loop (effort 8+) | Yes | Yes | Yes (2 iters at e8, 4 at e9+) |
+| Butteraugli quant loop (effort 8+, as libjxl) | No | No | Yes (2 iters at e8, 4 at e9+) |
 | EPF per-block sharpness | Yes | Yes | Yes |
 | Content-adaptive block context map | Yes | Yes | Yes |
 | Error diffusion in AC quantization | No | No | Yes (opt-in) |
@@ -250,7 +266,7 @@ fine-grained strategy search (step=1 for 32×32+ blocks).
 | 16-bit / float input | Yes | Yes | Yes (26 pixel layouts) |
 | Patches / dictionary (default-on for screenshots) | No | Yes | Yes |
 | Fine-grained AC strategy search | Yes | Yes | Yes (effort 9+) |
-| Splines | No | Yes | Yes (opt-in API) |
+| Splines (caller-supplied) | No | No | Yes (opt-in API) |
 | Dots detection | No | Yes | Yes (opt-in) |
 | Progressive VarDCT (2-pass / 3-pass) | Yes | Yes | Yes |
 | Photon-noise simulation | Yes | Yes | Yes (`with_photon_noise_iso`) |
@@ -298,11 +314,12 @@ fine-grained strategy search (step=1 for 32×32+ blocks).
 
 ## CLI
 
-A command-line wrapper, `cjxl-rs`, ships in the
-[`jxl-encoder-cli`](https://crates.io/crates/jxl-encoder-cli) crate:
+A command-line wrapper, `cjxl-rs`, lives in the `jxl-encoder-cli` workspace
+crate. The copy on crates.io is an old 0.2.0, so build it from this
+repository:
 
 ```bash
-cargo install jxl-encoder-cli
+cargo install --git https://github.com/imazen/jxl-encoder jxl-encoder-cli
 
 # Lossy (distance 1.0 = visually lossless)
 cjxl-rs input.png output.jxl -d 1.0
@@ -333,7 +350,7 @@ cjxl-rs --help
   BSD-3-Clause) — the reference encoder and a well-engineered, battle-tested
   codebase. Our algorithms, quantization weights, cost models, and bitstream
   format are derived from it.
-  [libjxl-tiny](https://github.com/nicoshev/libjxl-tiny) was the initial
+  [libjxl-tiny](https://github.com/libjxl/libjxl-tiny) was the initial
   porting target.
 - **[zune-jpegxl](https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpegxl)**
   (Caleb Etemesi, MIT/Apache-2.0/Zlib) — a working pure-Rust JXL lossless
@@ -346,8 +363,7 @@ cjxl-rs --help
 - **Claude** (Anthropic) — AI-assisted development. Not all code has been
   manually reviewed; review critical paths before production use.
 
-## License
-
+## License & Support
 Dual-licensed:
 [AGPL-3.0-or-later](https://github.com/imazen/jxl-encoder/blob/main/LICENSE-AGPL3)
 or
@@ -374,28 +390,20 @@ for details. Upstream code from
 [libjxl/libjxl](https://github.com/libjxl/libjxl) is licensed under BSD-3-Clause;
 our additions are dual-licensed (AGPL-3.0-or-later or commercial) as above.
 
-## Image tech I maintain
+## Part of the Imazen Ecosystem
 
 | | |
 |:--|:--|
-| **Codecs** ¹ | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] · [zenjxl] · [zenjxl-decoder] · **jxl-encoder** · [zenbitmaps] · [heic] · [zentiff] · [zenpdf] · [zensvg] · [zenjp2] · [zenraw] · [ultrahdr] |
-| Codec internals | [zenrav1e] · [rav1d-safe] · [zenravif] · [zenavif-parse] · [zenavif-serialize] |
-| Compression | [zenflate] · [zenzop] · [zenzstd] |
-| Processing | [zenresize] · [zenquant] · [zenblend] · [zenfilters] · [zensally] · [zentone] |
-| Pixels & color | [zenpixels] · [zenpixels-convert] · [linear-srgb] · [garb] · [zenyuv] |
-| Pipeline & framework | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] · [zenwasm] · [zentract] |
-| Metrics | [zensim] · [fast-ssim2] · [butteraugli] · [zenmetrics] · [resamplescope-rs] |
-| Pickers & ML | [zenanalyze] · [zenpredict] · [zenpicker] · [zenanalyze-api] |
-| Test corpora | [codec-corpus] · [imazen-26] |
-| Products | [Imageflow] image engine ([.NET][imageflow-dotnet] · [Node][imageflow-node] · [Go][imageflow-go]) · [Imageflow Server] · [ImageResizer] (C#) |
+| **Codecs** ¹ | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] · [zenjxl] · [zenjxl-decoder] · **jxl-encoder** · [zenbitmaps] · [zentiff] |
+| Internals & compression | [rav1d-safe] · [zenavif-parse] · [zenavif-serialize] · [zenav1-svt] · [zenflate] · [zenzstd] · [zenhash] |
+| Processing & color | [zenresize] · [zenquant] · [zenblend] · [zenfilters] · [zensally] · [zentone] · [zenpixels] · [zenpixels-convert] · [linear-srgb] · [garb] · [zenyuv] · [lcms] |
+| Pipeline, metrics & ML | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] · [zenwasm] · [zensim] · [zensim-regress] · [fast-ssim2] · [butteraugli] · [zenanalyze] · [zenpredict] · [zenpicker] · [zenanalyze-api] · [imazen-26] |
+| Rust foundations | [archmage] · [magetypes] · [magemath] · [enough] · [how-far] · [how-far-really] · [whereat] · [zenbench] · [winarm-cpufeatures] · [cargo-copter] · [cargo-read] |
+| Products & catalog | [Imageflow] ([.NET][imageflow-dotnet] · [Node][imageflow-node] · [Go][imageflow-go]) · [Imageflow Server] · [ImageResizer] (C#) · [All 80+ crates & support tiers](https://www.imazen.io/open-source) · [All Products Pack](https://www.imazen.io/pricing) |
 
-<sub>¹ pure-Rust, `#![forbid(unsafe_code)]` codecs, as of 2026</sub>
+<sub>¹ 100% safe, pure-Rust codecs</sub>
 
-### General Rust awesomeness
-
-[zenbench] · [archmage] · [magetypes] · [enough] · [whereat] · [cargo-copter] · [zenutils]
-
-[Open source](https://www.imazen.io/open-source) · [@imazen](https://github.com/imazen) · [@lilith](https://github.com/lilith) · [lib.rs/~lilith](https://lib.rs/~lilith)
+[Imazen Open Source](https://www.imazen.io/open-source) · [All Products Pack ($1+)](https://www.imazen.io/pricing) · [@imazen](https://github.com/imazen) · [@lilith](https://github.com/lilith) · [lib.rs/~lilith](https://lib.rs/~lilith)
 
 [zenjpeg]: https://github.com/imazen/zenjpeg
 [zenpng]: https://github.com/imazen/zenpng
@@ -405,21 +413,14 @@ our additions are dual-licensed (AGPL-3.0-or-later or commercial) as above.
 [zenjxl]: https://github.com/imazen/zenjxl
 [zenjxl-decoder]: https://github.com/imazen/zenjxl-decoder
 [zenbitmaps]: https://github.com/imazen/zenbitmaps
-[heic]: https://github.com/imazen/heic
 [zentiff]: https://github.com/imazen/zenextras
-[zenpdf]: https://github.com/imazen/zenextras
-[zensvg]: https://github.com/imazen/zenextras
-[zenjp2]: https://github.com/imazen/zenextras
-[zenraw]: https://github.com/imazen/zenraw
-[ultrahdr]: https://github.com/imazen/ultrahdr
-[zenrav1e]: https://github.com/imazen/zenrav1e
 [rav1d-safe]: https://github.com/imazen/rav1d-safe
-[zenravif]: https://github.com/imazen/cavif-rs
 [zenavif-parse]: https://github.com/imazen/zenavif
 [zenavif-serialize]: https://github.com/imazen/zenavif
+[zenav1-svt]: https://github.com/imazen/zenav1-svt
 [zenflate]: https://github.com/imazen/zenflate
-[zenzop]: https://github.com/imazen/zenzop
 [zenzstd]: https://github.com/imazen/zenzstd
+[zenhash]: https://github.com/imazen/zenhash
 [zenresize]: https://github.com/imazen/zenresize
 [zenquant]: https://github.com/imazen/zenquant
 [zenblend]: https://github.com/imazen/zenblend
@@ -431,31 +432,33 @@ our additions are dual-licensed (AGPL-3.0-or-later or commercial) as above.
 [linear-srgb]: https://github.com/imazen/linear-srgb
 [garb]: https://github.com/imazen/garb
 [zenyuv]: https://github.com/imazen/zenjpeg
+[lcms]: https://github.com/imazen/lcms
 [zenpipe]: https://github.com/imazen/zenpipe
 [zencodec]: https://github.com/imazen/zencodec
 [zencodecs]: https://github.com/imazen/zenpipe
 [zenlayout]: https://github.com/imazen/zenpipe
 [zennode]: https://github.com/imazen/zennode
 [zenwasm]: https://github.com/imazen/zenwasm
-[zentract]: https://github.com/imazen/zentract
 [zensim]: https://github.com/imazen/zensim
+[zensim-regress]: https://github.com/imazen/zensim
 [fast-ssim2]: https://github.com/imazen/fast-ssim2
 [butteraugli]: https://github.com/imazen/butteraugli
-[zenmetrics]: https://github.com/imazen/zenmetrics
-[resamplescope-rs]: https://github.com/imazen/resamplescope-rs
 [zenanalyze]: https://github.com/imazen/zenanalyze
 [zenpredict]: https://github.com/imazen/zenanalyze
 [zenpicker]: https://github.com/imazen/zenanalyze
 [zenanalyze-api]: https://github.com/imazen/zenanalyze
-[codec-corpus]: https://github.com/imazen/codec-corpus
 [imazen-26]: https://github.com/imazen/imazen-26
-[zenbench]: https://github.com/imazen/zenbench
 [archmage]: https://github.com/imazen/archmage
 [magetypes]: https://github.com/imazen/archmage
+[magemath]: https://github.com/imazen/archmage
 [enough]: https://github.com/imazen/enough
+[how-far]: https://github.com/imazen/how-far
+[how-far-really]: https://github.com/imazen/how-far
 [whereat]: https://github.com/lilith/whereat
+[zenbench]: https://github.com/imazen/zenbench
+[winarm-cpufeatures]: https://github.com/imazen/winarm-cpufeatures
 [cargo-copter]: https://github.com/imazen/cargo-copter
-[zenutils]: https://github.com/imazen/zenutils
+[cargo-read]: https://github.com/imazen/cargo-read
 [Imageflow]: https://github.com/imazen/imageflow
 [Imageflow Server]: https://github.com/imazen/imageflow-dotnet-server
 [ImageResizer]: https://github.com/imazen/resizer
