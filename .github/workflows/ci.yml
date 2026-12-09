@@ -294,7 +294,8 @@ jobs:
       - name: Provision legacy JPEG reconstruction fixtures
         shell: bash
         run: |
-          echo "JXL_ENCODER_OUTPUT_DIR=${{ runner.temp }}/issue144-contracts" >> "$GITHUB_ENV"
+          export JXL_ENCODER_OUTPUT_DIR="${{ runner.temp }}/issue144-contracts"
+          echo "JXL_ENCODER_OUTPUT_DIR=$JXL_ENCODER_OUTPUT_DIR" >> "$GITHUB_ENV"
           cargo run --locked --release -p jxl-encoder --features "${{ env.CI_FEATURES }}" --example jpeg_fixture_setup -- "$RUNNER_TEMP/jpeg-corpus-root"
           echo "CODEC_CORPUS_DIR=$(cat "$RUNNER_TEMP/jpeg-corpus-root")" >> "$GITHUB_ENV"
 
@@ -372,7 +373,8 @@ jobs:
         shell: bash
         run: |
           echo "TEST_FEATURES=${{ env.CI_FEATURES }},jxl-encoder/corpus-tests" >> "$GITHUB_ENV"
-          echo "JXL_ENCODER_OUTPUT_DIR=${{ runner.temp }}/issue144-contracts" >> "$GITHUB_ENV"
+          export JXL_ENCODER_OUTPUT_DIR="${{ runner.temp }}/issue144-contracts"
+          echo "JXL_ENCODER_OUTPUT_DIR=$JXL_ENCODER_OUTPUT_DIR" >> "$GITHUB_ENV"
           cargo run --locked --release -p jxl-encoder --features "${{ env.CI_FEATURES }},jxl-encoder/corpus-tests" --example prepared_frame_fixture_setup -- "$RUNNER_TEMP/prepared-corpus-root"
           echo "CODEC_CORPUS_DIR=$(cat "$RUNNER_TEMP/prepared-corpus-root")" >> "$GITHUB_ENV"
 
