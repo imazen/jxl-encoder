@@ -472,21 +472,6 @@ pub fn entropy_coeffs_impl_scalar(
 // ============================================================================
 // Backwards-compat suffixed re-exports
 // ============================================================================
-//
-// Pre-consolidation callers spelled the variants `entropy_coeffs_avx2` /
-// `_neon` / `_wasm128`. magetypes' tier names are `_v3` (AVX2) / `_neon` /
-// `_wasm128`. Re-export under the historical names so the external API
-// (including the per-arch `pub use` re-exports in `lib.rs`) stays stable.
-
-#[cfg(target_arch = "x86_64")]
-pub use entropy_coeffs_impl_v3 as entropy_coeffs_avx2;
-
-#[cfg(target_arch = "aarch64")]
-pub use entropy_coeffs_impl_neon as entropy_coeffs_neon;
-
-#[cfg(target_arch = "wasm32")]
-pub use entropy_coeffs_impl_wasm128 as entropy_coeffs_wasm128;
-
 // ============================================================================
 // Shannon entropy computation (P6: histogram entropy for clustering)
 // ============================================================================

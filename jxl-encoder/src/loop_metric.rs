@@ -8,7 +8,7 @@
 //!
 //! The loop normally scores each reconstruction with butteraugli. Attach an
 //! [`ExternalMetric`] with [`crate::EncodeRequest::with_external_metric`] — or
-//! any [`zenpsy_api::PreparePlanarReference`] metric via [`PsyLoopMetric`] /
+//! any [`zenpsy_api::PrepareReference`] metric via [`PsyLoopMetric`] /
 //! [`crate::EncodeRequest::with_psy_metric`] (feature `psy-loop`) — and the
 //! loop steers its per-block quantizer field and seed selection with it instead.
 
@@ -180,13 +180,13 @@ impl ExternalMetric {
         }
     }
 
-    /// Wraps any [`zenpsy_api::PreparePlanarReference`] metric using
+    /// Wraps any [`zenpsy_api::PrepareReference`] metric using
     /// [`PsyLoopMetric`] and [`PsySteeringPolicy::Auto`].
     #[cfg(feature = "psy-loop")]
     pub fn from_psy<M>(metric: M) -> Self
     where
-        M: zenpsy_api::PreparePlanarReference + Send + 'static,
-        M::PlanarPrepared: Send,
+        M: zenpsy_api::PrepareReference + Send + 'static,
+        M::Prepared: Send,
     {
         PsyLoopMetric::new(metric).into_external()
     }

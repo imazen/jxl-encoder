@@ -1,4 +1,20 @@
-# jxl-encoder [![CI](https://img.shields.io/github/actions/workflow/status/imazen/jxl-encoder/ci.yml?style=flat-square&label=CI)](https://github.com/imazen/jxl-encoder/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/jxl-encoder?style=flat-square)](https://crates.io/crates/jxl-encoder) [![lib.rs](https://img.shields.io/crates/v/jxl-encoder?style=flat-square&label=lib.rs&color=blue)](https://lib.rs/crates/jxl-encoder) [![docs.rs](https://img.shields.io/docsrs/jxl-encoder?style=flat-square)](https://docs.rs/jxl-encoder) [![license](https://img.shields.io/badge/license-AGPL--3.0%20%2F%20Commercial-blue?style=flat-square)](#license) ![MSRV](https://img.shields.io/badge/MSRV-1.93-blue?style=flat-square)
+# <img src="https://raw.githubusercontent.com/imazen/jxl-encoder/main/assets/icon.svg" width="32" height="32" align="absmiddle" alt=""> jxl-encoder
+
+<!-- crates.io:skip-start -->
+[![crates.io](https://img.shields.io/crates/v/jxl-encoder?style=flat-square)](https://crates.io/crates/jxl-encoder)
+[![docs.rs](https://img.shields.io/docsrs/jxl-encoder/latest?style=flat-square)](https://docs.rs/jxl-encoder/latest/jxl_encoder/)
+[![MSRV](https://img.shields.io/badge/MSRV-1.93-52525b?style=flat-square)](https://github.com/imazen/jxl-encoder/blob/main/Cargo.toml)
+[![codecov](https://img.shields.io/codecov/c/github/imazen/jxl-encoder/main?style=flat-square)](https://codecov.io/gh/imazen/jxl-encoder)
+[![crates.io downloads](https://img.shields.io/crates/d/jxl-encoder?style=flat-square)](https://crates.io/crates/jxl-encoder)
+<!-- crates.io:skip-end -->
+
+<a href="#license--support">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://www.imazen.io/badges/jxl-encoder-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://www.imazen.io/badges/jxl-encoder-light.svg">
+    <img alt="Imazen-Supported jxl-encoder spec plate" src="https://www.imazen.io/badges/jxl-encoder.svg">
+  </picture>
+</a>
 
 jxl-encoder is a pure-Rust [JPEG XL](https://jpeg.org/jpegxl/) encoder for both
 lossy (VarDCT) and lossless (Modular) images, built on the foundation of
@@ -103,7 +119,7 @@ median HDR byte gap; the smooth-sky residual remains.
 
 ```toml
 [dependencies]
-jxl-encoder = "0.3.1"
+jxl-encoder = "0.5.0"
 ```
 
 ```rust
@@ -127,14 +143,12 @@ let jxl = LossyConfig::new(1.0)
     .encode(&pixels)?;
 ```
 
-`std` is on by default; `cargo add jxl-encoder` pulls the latest release. MSRV is
-Rust 1.93 on `main`; the published 0.3.x releases build with Rust 1.89.
+`std` is on by default. MSRV is Rust 1.93.
 
-The development branch also offers the default-off `rate-control` feature and
-`EncodeRequest::with_rate_control(RateControlConfig)`. It retains the normal
+The default-off `rate-control` feature adds
+`EncodeRequest::with_rate_control(RateControlConfig)`. It keeps the normal
 request's source interpretation, metadata and limits; supported inputs and
-qualification gaps are in the [controller contract](docs/RATE_CONTROL_CONTRACT.md).
-This addition is not part of the published0.3.x API shown above.
+qualification gaps are in the [controller contract](https://github.com/imazen/jxl-encoder/blob/main/docs/RATE_CONTROL_CONTRACT.md).
 
 ## Quality (distance) and effort
 
@@ -504,8 +518,7 @@ cargo clippy --workspace -- -D warnings    # lint
 - **Claude** (Anthropic) — AI-assisted development. Not all code has been
   manually reviewed; review critical paths before production use.
 
-## License
-
+## License & Support
 Dual-licensed:
 [AGPL-3.0-or-later](https://github.com/imazen/jxl-encoder/blob/main/LICENSE-AGPL3)
 or
@@ -532,28 +545,20 @@ for details. Upstream code from
 [libjxl/libjxl](https://github.com/libjxl/libjxl) is licensed under BSD-3-Clause;
 our additions are dual-licensed (AGPL-3.0-or-later or commercial) as above.
 
-## Image tech I maintain
+## Part of the Imazen Ecosystem
 
 | | |
 |:--|:--|
-| **Codecs** ¹ | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] · [zenjxl] · [zenjxl-decoder] · **jxl-encoder** · [zenbitmaps] · [heic] · [zentiff] · [zenpdf] · [zensvg] · [zenjp2] · [zenraw] · [ultrahdr] |
-| Codec internals | [zenrav1e] · [rav1d-safe] · [zenravif] · [zenavif-parse] · [zenavif-serialize] |
-| Compression | [zenflate] · [zenzop] · [zenzstd] |
-| Processing | [zenresize] · [zenquant] · [zenblend] · [zenfilters] · [zensally] · [zentone] |
-| Pixels & color | [zenpixels] · [zenpixels-convert] · [linear-srgb] · [garb] · [zenyuv] |
-| Pipeline & framework | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] · [zenwasm] · [zentract] |
-| Metrics | [zensim] · [fast-ssim2] · [butteraugli] · [zenmetrics] · [resamplescope-rs] |
-| Pickers & ML | [zenanalyze] · [zenpredict] · [zenpicker] · [zenanalyze-api] |
-| Test corpora | [codec-corpus] · [imazen-26] |
-| Products | [Imageflow] image engine ([.NET][imageflow-dotnet] · [Node][imageflow-node] · [Go][imageflow-go]) · [Imageflow Server] · [ImageResizer] (C#) |
+| **Codecs** ¹ | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] · [zenjxl] · [zenjxl-decoder] · **jxl-encoder** · [zenbitmaps] · [zentiff] |
+| Internals & compression | [rav1d-safe] · [zenavif-parse] · [zenavif-serialize] · [zenav1-svt] · [zenflate] · [zenzstd] · [zenhash] |
+| Processing & color | [zenresize] · [zenquant] · [zenblend] · [zenfilters] · [zensally] · [zentone] · [zenpixels] · [zenpixels-convert] · [linear-srgb] · [garb] · [zenyuv] · [lcms] |
+| Pipeline, metrics & ML | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] · [zenwasm] · [zensim] · [zensim-regress] · [fast-ssim2] · [butteraugli] · [zenanalyze] · [zenpredict] · [zenpicker] · [zenanalyze-api] · [imazen-26] |
+| Rust foundations | [archmage] · [magetypes] · [magemath] · [enough] · [how-far] · [how-far-really] · [whereat] · [zenbench] · [winarm-cpufeatures] · [cargo-copter] · [cargo-read] |
+| Products & catalog | [Imageflow] ([.NET][imageflow-dotnet] · [Node][imageflow-node] · [Go][imageflow-go]) · [Imageflow Server] · [ImageResizer] (C#) · [All 80+ crates & support tiers](https://www.imazen.io/open-source) · [All Products Pack](https://www.imazen.io/pricing) |
 
-<sub>¹ pure-Rust, `#![forbid(unsafe_code)]` codecs, as of 2026</sub>
+<sub>¹ 100% safe, pure-Rust codecs</sub>
 
-### General Rust awesomeness
-
-[zenbench] · [archmage] · [magetypes] · [enough] · [whereat] · [cargo-copter] · [zenutils]
-
-[Open source](https://www.imazen.io/open-source) · [@imazen](https://github.com/imazen) · [@lilith](https://github.com/lilith) · [lib.rs/~lilith](https://lib.rs/~lilith)
+[Imazen Open Source](https://www.imazen.io/open-source) · [All Products Pack ($1+)](https://www.imazen.io/pricing) · [@imazen](https://github.com/imazen) · [@lilith](https://github.com/lilith) · [lib.rs/~lilith](https://lib.rs/~lilith)
 
 [zenjpeg]: https://github.com/imazen/zenjpeg
 [zenpng]: https://github.com/imazen/zenpng
@@ -563,21 +568,14 @@ our additions are dual-licensed (AGPL-3.0-or-later or commercial) as above.
 [zenjxl]: https://github.com/imazen/zenjxl
 [zenjxl-decoder]: https://github.com/imazen/zenjxl-decoder
 [zenbitmaps]: https://github.com/imazen/zenbitmaps
-[heic]: https://github.com/imazen/heic
 [zentiff]: https://github.com/imazen/zenextras
-[zenpdf]: https://github.com/imazen/zenextras
-[zensvg]: https://github.com/imazen/zenextras
-[zenjp2]: https://github.com/imazen/zenextras
-[zenraw]: https://github.com/imazen/zenraw
-[ultrahdr]: https://github.com/imazen/ultrahdr
-[zenrav1e]: https://github.com/imazen/zenrav1e
 [rav1d-safe]: https://github.com/imazen/rav1d-safe
-[zenravif]: https://github.com/imazen/cavif-rs
 [zenavif-parse]: https://github.com/imazen/zenavif
 [zenavif-serialize]: https://github.com/imazen/zenavif
+[zenav1-svt]: https://github.com/imazen/zenav1-svt
 [zenflate]: https://github.com/imazen/zenflate
-[zenzop]: https://github.com/imazen/zenzop
 [zenzstd]: https://github.com/imazen/zenzstd
+[zenhash]: https://github.com/imazen/zenhash
 [zenresize]: https://github.com/imazen/zenresize
 [zenquant]: https://github.com/imazen/zenquant
 [zenblend]: https://github.com/imazen/zenblend
@@ -589,31 +587,33 @@ our additions are dual-licensed (AGPL-3.0-or-later or commercial) as above.
 [linear-srgb]: https://github.com/imazen/linear-srgb
 [garb]: https://github.com/imazen/garb
 [zenyuv]: https://github.com/imazen/zenjpeg
+[lcms]: https://github.com/imazen/lcms
 [zenpipe]: https://github.com/imazen/zenpipe
 [zencodec]: https://github.com/imazen/zencodec
 [zencodecs]: https://github.com/imazen/zenpipe
 [zenlayout]: https://github.com/imazen/zenpipe
 [zennode]: https://github.com/imazen/zennode
 [zenwasm]: https://github.com/imazen/zenwasm
-[zentract]: https://github.com/imazen/zentract
 [zensim]: https://github.com/imazen/zensim
+[zensim-regress]: https://github.com/imazen/zensim
 [fast-ssim2]: https://github.com/imazen/fast-ssim2
 [butteraugli]: https://github.com/imazen/butteraugli
-[zenmetrics]: https://github.com/imazen/zenmetrics
-[resamplescope-rs]: https://github.com/imazen/resamplescope-rs
 [zenanalyze]: https://github.com/imazen/zenanalyze
 [zenpredict]: https://github.com/imazen/zenanalyze
 [zenpicker]: https://github.com/imazen/zenanalyze
 [zenanalyze-api]: https://github.com/imazen/zenanalyze
-[codec-corpus]: https://github.com/imazen/codec-corpus
 [imazen-26]: https://github.com/imazen/imazen-26
-[zenbench]: https://github.com/imazen/zenbench
 [archmage]: https://github.com/imazen/archmage
 [magetypes]: https://github.com/imazen/archmage
+[magemath]: https://github.com/imazen/archmage
 [enough]: https://github.com/imazen/enough
+[how-far]: https://github.com/imazen/how-far
+[how-far-really]: https://github.com/imazen/how-far
 [whereat]: https://github.com/lilith/whereat
+[zenbench]: https://github.com/imazen/zenbench
+[winarm-cpufeatures]: https://github.com/imazen/winarm-cpufeatures
 [cargo-copter]: https://github.com/imazen/cargo-copter
-[zenutils]: https://github.com/imazen/zenutils
+[cargo-read]: https://github.com/imazen/cargo-read
 [Imageflow]: https://github.com/imazen/imageflow
 [Imageflow Server]: https://github.com/imazen/imageflow-dotnet-server
 [ImageResizer]: https://github.com/imazen/resizer

@@ -3,14 +3,14 @@
 
 //! General [`zenpsy_api`] integration for the VarDCT perceptual quantization loop.
 //!
-//! Adapts any [`zenpsy_api::PreparePlanarReference`] metric to JXL's iterative
+//! Adapts any [`zenpsy_api::PrepareReference`] metric to JXL's iterative
 //! perceptual loop over [`zenpixels::PlanarView`] (zero-copy independently
 //! strided planar f32 linear RGB, ignoring padded gutter samples), zero-copy
-//! scratch lending ([`PreparedPlanarReference::with_evaluation`]), polarity
+//! scratch lending ([`PreparedReference::with_evaluation`]), polarity
 //! conversion ([`zenpsy_api::ScoreSpec::loss`]), arbitrary [`zenpsy_api::MapGrid`]
 //! reduction, pre-allocation [`crate::Limits`] budget accounting, transient
-//! scratch shedding ([`PreparedPlanarReference::release_scratch`]), and
-//! fixed-point early termination ([`PreparedPlanarReference::is_deterministic`]).
+//! scratch shedding ([`WarmReference::release_scratch`]), and
+//! fixed-point early termination ([`WarmReference::is_deterministic`]).
 
 use alloc::{
     borrow::Cow,
@@ -19,8 +19,8 @@ use alloc::{
     vec::Vec,
 };
 use zenpsy_api::{
-    self as psy, ErrorKind, EvalOpts, MapView, MetricError, PreparePlanarReference,
-    PreparedPlanarReference,
+    self as psy, ErrorKind, EvalOpts, FrameView, MapView, MetricError, PrepareReference,
+    PreparedReference, WarmReference,
     zenpixels::{
         ColorSpace, PlanarView, PlaneFormat, PlaneRole, PlaneView, Primaries as ZpPrimaries,
         SampleStride, SampleType, SignalRange, Transfer as ZpTransfer,
@@ -79,12 +79,12 @@ enum ResolvedSteering {
     RelativeToScore { tile_scale: f32 },
 }
 
-/// Adapter bridging any [`zenpsy_api::PreparePlanarReference`] metric into
+/// Adapter bridging any [`zenpsy_api::PrepareReference`] metric into
 /// JXL's VarDCT perceptual quantization loop with zero-copy strided planar
 /// ingress and zero-copy borrowed map reduction.
-pub struct PsyLoopMetric<M: PreparePlanarReference> {
+pub struct PsyLoopMetric<M: PrepareReference> {
     metric: M,
-    prepared: Option<PreparedPlanarReference<M::PlanarPrepared>>,
+    prepared: Option<PreparedReference<M::Prepared>>,
     score_key: Option<Cow<'static, str>>,
     map_key: Option<Cow<'static, str>>,
     policy: PsySteeringPolicy,
@@ -92,8 +92,8 @@ pub struct PsyLoopMetric<M: PreparePlanarReference> {
     intensity_target: f32,
 }
 
-impl<M: PreparePlanarReference> PsyLoopMetric<M> {
-    /// Wrap a [`zenpsy_api::PreparePlanarReference`] metric with
+impl<M: PrepareReference> PsyLoopMetric<M> {
+    /// Wrap a [`zenpsy_api::PrepareReference`] metric with
     /// [`PsySteeringPolicy::Auto`].
     pub fn new(metric: M) -> Self {
         Self {
@@ -114,7 +114,7 @@ impl<M: PreparePlanarReference> PsyLoopMetric<M> {
         self
     }
 
-    /// Select a specific named spatial map instead of `Metric::steering_map_key()`
+    /// Select a specific named spatial map instead of `Metric::primary_map_key()`
     /// / the first returned native map.
     pub fn with_map_key(mut self, key: impl Into<Cow<'static, str>>) -> Self {
         self.map_key = Some(key.into());
@@ -132,7 +132,7 @@ impl<M: PreparePlanarReference> PsyLoopMetric<M> {
     pub fn into_external(self) -> ExternalMetric
     where
         M: Send + 'static,
-        M::PlanarPrepared: Send,
+        M::Prepared: Send,
     {
         ExternalMetric::new(self)
     }
@@ -145,7 +145,7 @@ impl<M: PreparePlanarReference> PsyLoopMetric<M> {
     fn effective_map_request(&self) -> Option<&str> {
         self.map_key
             .as_deref()
-            .or_else(|| self.metric.steering_map_key())
+            .or_else(|| self.metric.primary_map_key())
     }
 
     fn resolved_steering(&self) -> ResolvedSteering {
@@ -179,14 +179,20 @@ impl<M: PreparePlanarReference> PsyLoopMetric<M> {
         stop: &dyn enough::Stop,
     ) -> Result<(), String> {
         let map_req = self.effective_map_request().map(|s| s.to_string());
-        let view = build_planar_view(&self.color, planes, stride, width, height)?;
+        let view = FrameView::from(build_planar_view(
+            &self.color,
+            planes,
+            stride,
+            width,
+            height,
+        )?);
         let pulse = psy::how_far::WithStop::borrowed(&psy::how_far::NoPulse, stop);
         let opts = match map_req.as_deref() {
             Some(key) => EvalOpts::new().with_pulse(&pulse).with_map(key),
             None => EvalOpts::new().with_pulse(&pulse).with_native_map(),
         };
-        let prepared = psy::prepare_planar_reference(&mut self.metric, &view, opts)
-            .map_err(|e| format!("zenpsy prepare_planar_reference: {e}"))?;
+        let prepared = psy::prepare_reference(&self.metric, &view, opts)
+            .map_err(|e| format!("zenpsy prepare_reference: {e}"))?;
         self.prepared = Some(prepared);
         Ok(())
     }
@@ -205,7 +211,13 @@ impl<M: PreparePlanarReference> PsyLoopMetric<M> {
         let steering = self.resolved_steering();
         let score_key = self.score_key.clone();
         let map_req = self.effective_map_request().map(|s| s.to_string());
-        let view = build_planar_view(&self.color, planes, stride, width, height)?;
+        let view = FrameView::from(build_planar_view(
+            &self.color,
+            planes,
+            stride,
+            width,
+            height,
+        )?);
         let prepared = self
             .prepared
             .as_mut()
@@ -216,8 +228,9 @@ impl<M: PreparePlanarReference> PsyLoopMetric<M> {
             None => EvalOpts::new().with_pulse(&pulse).with_native_map(),
         };
 
+        let mut loss = None;
         prepared
-            .with_evaluation(&view, opts, |eval| {
+            .with_evaluation(&view, opts, &mut |eval| {
                 let score_item = match score_key.as_deref() {
                     Some(k) => eval.score(k).ok_or_else(|| {
                         psy::whereat::at(
@@ -265,9 +278,11 @@ impl<M: PreparePlanarReference> PsyLoopMetric<M> {
                     )
                 })?;
 
-                Ok(frame_loss)
+                loss = Some(frame_loss);
+                Ok(())
             })
-            .map_err(|e| format!("zenpsy with_evaluation: {e}"))
+            .map_err(|e| format!("zenpsy with_evaluation: {e}"))?;
+        loss.ok_or_else(|| String::from("zenpsy evaluation did not provide a score"))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -282,7 +297,13 @@ impl<M: PreparePlanarReference> PsyLoopMetric<M> {
     ) -> Result<f64, String> {
         let score_key = self.score_key.clone();
         let map_req = self.effective_map_request().map(|s| s.to_string());
-        let view = build_planar_view(&self.color, planes, stride, width, height)?;
+        let view = FrameView::from(build_planar_view(
+            &self.color,
+            planes,
+            stride,
+            width,
+            height,
+        )?);
         let prepared = self
             .prepared
             .as_mut()
@@ -322,8 +343,8 @@ impl<M: PreparePlanarReference> PsyLoopMetric<M> {
 
 impl<M> ExternalLoopMetric for PsyLoopMetric<M>
 where
-    M: PreparePlanarReference + Send + 'static,
-    M::PlanarPrepared: Send,
+    M: PrepareReference + Send + 'static,
+    M::Prepared: Send,
 {
     fn strict_failures(&self) -> bool {
         true
@@ -332,13 +353,13 @@ where
     fn is_deterministic(&self) -> bool {
         self.prepared
             .as_ref()
-            .is_some_and(PreparedPlanarReference::is_deterministic)
+            .is_some_and(PreparedReference::is_deterministic)
     }
 
     fn estimated_reference_bytes(&self, width: usize, height: usize) -> Option<usize> {
         let w = u32::try_from(width).ok()?;
         let h = u32::try_from(height).ok()?;
-        let bytes = self.metric.estimated_reference_bytes(w, h)?;
+        let bytes = self.metric.reference_memory(w, h)?.persistent_bytes;
         usize::try_from(bytes).ok()
     }
 
@@ -472,19 +493,22 @@ fn build_planar_view<'a>(
 ) -> Result<PlanarView<'a>, String> {
     let w = u32::try_from(width).map_err(|_| String::from("image width exceeds u32"))?;
     let h = u32::try_from(height).map_err(|_| String::from("image height exceeds u32"))?;
-    let roles = [PlaneRole::R, PlaneRole::G, PlaneRole::B];
-    let mut views = Vec::with_capacity(3);
-    for (plane, role) in planes.into_iter().zip(roles) {
-        let pv = PlaneView::from_samples_strided(
+    let plane_view = |plane, role| {
+        PlaneView::from_samples_strided(
             plane,
             w,
             h,
             SampleStride(stride),
             PlaneFormat::new(role, SampleType::F32),
         )
-        .map_err(|e| format!("zenpixels strided plane view: {e}"))?;
-        views.push(pv);
-    }
+        .map_err(|e| format!("zenpixels strided plane view: {e}"))
+    };
+    let [r, g, b] = planes;
+    let views = [
+        plane_view(r, PlaneRole::R)?,
+        plane_view(g, PlaneRole::G)?,
+        plane_view(b, PlaneRole::B)?,
+    ];
     PlanarView::new(w, h, &views)
         .map(|v| {
             v.with_color_ref(color)
@@ -535,13 +559,7 @@ fn color_space_from_jxl(
             ));
         }
     };
-    Ok(ColorSpace::Rgb {
-        primaries,
-        transfer: ZpTransfer::Linear,
-        range: SignalRange::Full,
-        alpha: zenpsy_api::zenpixels::AlphaMode::None,
-        diffuse_white: None,
-    })
+    Ok(ColorSpace::rgb_full(primaries, ZpTransfer::Linear))
 }
 
 fn reduce_map_view_to_tiles(

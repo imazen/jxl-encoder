@@ -248,13 +248,13 @@ pub fn epf_step2_scalar(
             } else {
                 1.0
             };
-            let eff_is = is * sigma_scale * bm;
+            let eff_is = is * (sigma_scale * bm);
 
             let mut total_w = 1.0f32;
             let mut sums = [in_x[pidx], in_y[pidx], in_b[pidx]];
 
-            // 4 cross neighbors — padding guarantees all offsets are valid
-            for &(dy, dx) in &[(0isize, -1isize), (-1, 0), (1, 0), (0, 1)] {
+            // 4 cross neighbors in SIMD order (top, bottom, left, right) — padding guarantees all offsets are valid
+            for &(dy, dx) in &[(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
                 let nidx = ((py + pad) as isize + dy) as usize * in_stride
                     + ((px + pad) as isize + dx) as usize;
 
@@ -265,9 +265,9 @@ pub fn epf_step2_scalar(
 
                 let w = (sad * eff_is + 1.0).max(0.0);
                 total_w += w;
-                sums[0] += w * in_x[nidx];
-                sums[1] += w * in_y[nidx];
-                sums[2] += w * in_b[nidx];
+                sums[0] = crate::scalarmath::mul_add_f32(w, in_x[nidx], sums[0]);
+                sums[1] = crate::scalarmath::mul_add_f32(w, in_y[nidx], sums[1]);
+                sums[2] = crate::scalarmath::mul_add_f32(w, in_b[nidx], sums[2]);
             }
 
             let inv_tw = 1.0 / total_w;
@@ -569,7 +569,8 @@ fn sad_3x3_plus_scalar(
     ny: usize,
     stride: usize,
 ) -> f32 {
-    const PLUS: [(isize, isize); 5] = [(0, 0), (-1, 0), (0, -1), (1, 0), (0, 1)];
+    // Match SIMD plus-pattern summation order: (dx, dy) = (0,0), (-1,0), (0,-1), (1,0), (0,1).
+    const PLUS: [(isize, isize); 5] = [(0, 0), (0, -1), (-1, 0), (0, 1), (1, 0)];
     let mut sad = 0.0f32;
     for &(dy, dx) in &PLUS {
         let cpx = (cx as isize + dx) as usize;
@@ -631,13 +632,13 @@ pub fn epf_step1_scalar(
             } else {
                 1.0
             };
-            let eff_is = is * sigma_scale * bm;
+            let eff_is = is * (sigma_scale * bm);
 
             let mut total_w = 1.0f32;
             let mut sums = [in_x[pidx], in_y[pidx], in_b[pidx]];
 
-            // 4 cross neighbors with 3x3-plus SAD — padding guarantees all offsets valid
-            for &(dy, dx) in &[(0isize, -1isize), (-1, 0), (1, 0), (0, 1)] {
+            // 4 cross neighbors in SIMD order (top, bottom, left, right) with 3x3-plus SAD — padding guarantees all offsets valid
+            for &(dy, dx) in &[(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
                 let nix = (ipx as isize + dx) as usize;
                 let niy = (ipy as isize + dy) as usize;
                 let nidx = niy * in_stride + nix;
@@ -646,9 +647,9 @@ pub fn epf_step1_scalar(
 
                 let w = (sad * eff_is + 1.0).max(0.0);
                 total_w += w;
-                sums[0] += w * in_x[nidx];
-                sums[1] += w * in_y[nidx];
-                sums[2] += w * in_b[nidx];
+                sums[0] = crate::scalarmath::mul_add_f32(w, in_x[nidx], sums[0]);
+                sums[1] = crate::scalarmath::mul_add_f32(w, in_y[nidx], sums[1]);
+                sums[2] = crate::scalarmath::mul_add_f32(w, in_b[nidx], sums[2]);
             }
 
             let inv_tw = 1.0 / total_w;
@@ -2410,6 +2411,138 @@ mod expanded_coverage {
                         &format!("{step_label}::b ({xb}x{yb})"),
                     );
                 });
+            }
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn epf_scalar_bit_exact_with_dispatch() {
+        use alloc::vec;
+        use alloc::vec::Vec;
+        let (xb, yb) = (4usize, 3usize);
+        let (w, h) = (xb * 8, yb * 8);
+        let pad = 3usize;
+        let stride = w + 2 * pad;
+        let total = (h + 2 * pad) * stride;
+        let in_x: Vec<f32> = (0..total)
+            .map(|i| ((i * 31 + 7) % 199) as f32 / 1000.0 - 0.1)
+            .collect();
+        let in_y: Vec<f32> = (0..total)
+            .map(|i| ((i * 59 + 13) % 211) as f32 / 250.0)
+            .collect();
+        let in_b: Vec<f32> = (0..total)
+            .map(|i| ((i * 83 + 5) % 197) as f32 / 250.0)
+            .collect();
+        let inv_sigma: Vec<f32> = (0..xb * yb)
+            .map(|i| {
+                if i % 5 == 0 {
+                    0.0
+                } else {
+                    -1.2 - (i as f32) * 0.15
+                }
+            })
+            .collect();
+
+        for step in [1u8, 2] {
+            let (mut sx, mut sy, mut sb) = (
+                vec![0.0f32; w * h],
+                vec![0.0f32; w * h],
+                vec![0.0f32; w * h],
+            );
+            let (mut dx, mut dy, mut db) = (
+                vec![0.0f32; w * h],
+                vec![0.0f32; w * h],
+                vec![0.0f32; w * h],
+            );
+            if step == 1 {
+                epf_step1_scalar(
+                    &in_x,
+                    &in_y,
+                    &in_b,
+                    &mut sx,
+                    &mut sy,
+                    &mut sb,
+                    &inv_sigma,
+                    xb,
+                    w,
+                    h,
+                    stride,
+                    pad,
+                    1.0,
+                    2.0 / 3.0,
+                );
+                epf_step1(
+                    &in_x,
+                    &in_y,
+                    &in_b,
+                    &mut dx,
+                    &mut dy,
+                    &mut db,
+                    &inv_sigma,
+                    xb,
+                    w,
+                    h,
+                    stride,
+                    pad,
+                    1.0,
+                    2.0 / 3.0,
+                );
+            } else {
+                epf_step2_scalar(
+                    &in_x,
+                    &in_y,
+                    &in_b,
+                    &mut sx,
+                    &mut sy,
+                    &mut sb,
+                    &inv_sigma,
+                    xb,
+                    w,
+                    h,
+                    stride,
+                    pad,
+                    1.0,
+                    2.0 / 3.0,
+                );
+                epf_step2(
+                    &in_x,
+                    &in_y,
+                    &in_b,
+                    &mut dx,
+                    &mut dy,
+                    &mut db,
+                    &inv_sigma,
+                    xb,
+                    w,
+                    h,
+                    stride,
+                    pad,
+                    1.0,
+                    2.0 / 3.0,
+                );
+            }
+            // AVX2 `total_w.recip()` uses fast reciprocal + Newton-Raphson (<= 1 ULP vs scalar `1.0 / total_w`),
+            // while neighbor ordering and FMA accumulation now match bit-for-bit.
+            for i in 0..w * h {
+                assert!(
+                    sx[i].to_bits().abs_diff(dx[i].to_bits()) <= 1,
+                    "epf_step{step} x[{i}]: scalar={} dispatch={}",
+                    sx[i].to_bits(),
+                    dx[i].to_bits()
+                );
+                assert!(
+                    sy[i].to_bits().abs_diff(dy[i].to_bits()) <= 1,
+                    "epf_step{step} y[{i}]: scalar={} dispatch={}",
+                    sy[i].to_bits(),
+                    dy[i].to_bits()
+                );
+                assert!(
+                    sb[i].to_bits().abs_diff(db[i].to_bits()) <= 1,
+                    "epf_step{step} b[{i}]: scalar={} dispatch={}",
+                    sb[i].to_bits(),
+                    db[i].to_bits()
+                );
             }
         }
     }

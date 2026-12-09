@@ -6505,7 +6505,7 @@ impl<'a> EncodeRequest<'a> {
     }
 
     /// Score the VarDCT perceptual quantization loop with any
-    /// [`zenpsy_api::PreparePlanarReference`] metric using
+    /// [`zenpsy_api::PrepareReference`] metric using
     /// [`crate::PsyLoopMetric`] and [`crate::PsySteeringPolicy::Auto`]
     /// (**unstable**, `psy-loop` feature).
     ///
@@ -6515,8 +6515,8 @@ impl<'a> EncodeRequest<'a> {
     #[cfg(feature = "psy-loop")]
     pub fn with_psy_metric<M>(self, metric: M) -> Self
     where
-        M: zenpsy_api::PreparePlanarReference + Send + 'static,
-        M::PlanarPrepared: Send,
+        M: zenpsy_api::PrepareReference + Send + 'static,
+        M::Prepared: Send,
     {
         self.with_external_metric(&crate::ExternalMetric::from_psy(metric))
     }

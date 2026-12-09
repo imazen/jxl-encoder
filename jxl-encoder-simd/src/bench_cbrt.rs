@@ -33,7 +33,7 @@ fn cbrt_scalar(x: f32) -> f32 {
 /// `IfThenZeroElse`; an early return would put a branch in the inner loop and
 /// block vectorisation outright.
 #[magetypes(define(f32x8, i32x8), v3, neon, wasm128, scalar)]
-pub fn cbrt_libjxl_batch_impl(token: Token, src: &[f32], out: &mut [f32], n: usize) {
+fn cbrt_libjxl_batch_impl(token: Token, src: &[f32], out: &mut [f32], n: usize) {
     let k1_3 = f32x8::splat_t(token, 1.0 / 3.0);
     let k4_3 = f32x8::splat_t(token, 4.0 / 3.0);
     let exp_bias = i32x8::splat_t(token, 0x5480_0000);
@@ -70,7 +70,7 @@ pub fn cbrt_libjxl_batch_impl(token: Token, src: &[f32], out: &mut [f32], n: usi
 
 /// `magetypes::cbrt_lowp` — Kahan bit-hack + ONE Halley step, one division.
 #[magetypes(define(f32x8), v3, neon, wasm128, scalar)]
-pub fn cbrt_lowp_batch_impl(token: Token, src: &[f32], out: &mut [f32], n: usize) {
+fn cbrt_lowp_batch_impl(token: Token, src: &[f32], out: &mut [f32], n: usize) {
     let chunks = n / 8;
     for c in 0..chunks {
         let base = c * 8;
@@ -86,7 +86,7 @@ pub fn cbrt_lowp_batch_impl(token: Token, src: &[f32], out: &mut [f32], n: usize
 
 /// `magetypes::cbrt_midp` — Kahan bit-hack + TWO Halley steps, two divisions.
 #[magetypes(define(f32x8), v3, neon, wasm128, scalar)]
-pub fn cbrt_midp_batch_impl(token: Token, src: &[f32], out: &mut [f32], n: usize) {
+fn cbrt_midp_batch_impl(token: Token, src: &[f32], out: &mut [f32], n: usize) {
     let chunks = n / 8;
     for c in 0..chunks {
         let base = c * 8;
@@ -151,7 +151,7 @@ pub fn cbrt_midp_batch(src: &[f32], out: &mut [f32]) {
 /// so `i32x8` carries the `u32` arithmetic unchanged (every magetypes integer
 /// `add`/`sub`/`mul` is wrapping, including the scalar backend's).
 #[magetypes(define(f32x8, i32x8), v3, neon, wasm128, scalar)]
-pub fn cbrt_lowp_vecguess_batch_impl(token: Token, src: &[f32], out: &mut [f32], n: usize) {
+fn cbrt_lowp_vecguess_batch_impl(token: Token, src: &[f32], out: &mut [f32], n: usize) {
     const MAGIC: i32 = 0x2a50_8c2d;
     let magic = i32x8::splat_t(token, MAGIC);
     let three = i32x8::splat_t(token, 3);

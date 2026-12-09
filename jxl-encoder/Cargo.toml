@@ -40,11 +40,11 @@ zenpixels-convert = { version = ">=0.5.0, <0.6.0", default-features = false }
 once_cell = { version = "1.21.4", default-features = false, features = ["race", "alloc"] }
 hashbrown = { version = "0.17.1", default-features = false, features = ["default-hasher"] }
 # W44-192: strategy_def! proc-macro for declarative gate registries.
-jxl_encoder_macros = { package = "jxl-encoder-macros", version = "0.4.0", path = "../jxl-encoder-macros" }
+jxl_encoder_macros = { package = "jxl-encoder-macros", version = "0.5.0", path = "../jxl-encoder-macros" }
 whereat = { version = "0.1.5"}
 bytemuck = { version = "1.25.0", features = ["derive", "extern_crate_alloc"] }
 thiserror = { version = "2.0.18", default-features = false }
-jxl_simd = { package = "jxl-encoder-simd", version = "0.4.0", path = "../jxl-encoder-simd", default-features = false }
+jxl_simd = { package = "jxl-encoder-simd", version = "0.5.0", path = "../jxl-encoder-simd", default-features = false }
 # Kept in lockstep with jxl-encoder-simd's magetypes 0.9.27 floor (see that
 # crate's Cargo.toml comment) — archmage and magetypes ship from the same
 # monorepo and are always released together.
@@ -469,7 +469,7 @@ zensim-decoder = { package = "zenjxl-decoder", version = "0.4.0", features = ["j
 # Microbench harness for the chunk-1 SplitTreeSamples primitive (issue #40).
 # zenbench is the workspace-standard benchmarking tool — interleaved sampling
 # and paired statistics give cleaner signal than criterion's isolated rounds.
-zenbench = "0.1.8"
+zenbench = "0.1.12"
 # archmage is already a regular dep (`default-features = false, features = ["macros"]`);
 # the test suite needs `std` for `archmage::testing::for_each_token_permutation`
 # (used by `tests/nonfinite_xyb_repro.rs` to exercise scalar / SSE / AVX2 / etc.

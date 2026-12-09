@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Breaking Changes (0.5.0)
+- **`jxl-encoder-simd` 0.5.0 minimal-surface hard break (replaces #141):**
+  - Removed all 104 root token-taking tier exports (`*_avx2`, `*_neon`, `*_wasm128`) and all 4 re-exported `archmage` token/trait names (`SimdToken`, `X64V3Token`, `NeonToken`, `Wasm128Token`) with zero deprecation shims.
+  - Preserved all 120 token-free runtime-dispatched and scalar root exports (plus `XybCubeRoot`, `EntropyCoeffResult`, and constants) and privatized the 4 `bench_cbrt::*_batch_impl` token-taking families.
+  - Added a narrow `#[doc(hidden)] pub mod bench_neon` containing only the 17 token-free `#[archmage::attune(neon)]` hooks required by `benches/kernel_tiers.rs`.
+  - Updated `jxl-encoder` (`ac_strategy_search.rs`, `reconstruct.rs`) to import `archmage` tokens directly.
+
 - Track libjxl v0.13.0 in the reference tools and CI (`3f0110db`).
 - Charge singleton merges in forced-prefix ICC clustering (`3430d666`).
 - Write the default VarDCT block context map with its one-bit code.

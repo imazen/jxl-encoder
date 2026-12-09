@@ -51,4 +51,4 @@ harness = false
 [dev-dependencies]
 archmage = { version = "0.9.33", features = ["testable_dispatch"] }
 # Workspace-standard benchmarking harness (interleaved arms, paired statistics).
-zenbench = "0.1.8"
+zenbench = "0.1.12"

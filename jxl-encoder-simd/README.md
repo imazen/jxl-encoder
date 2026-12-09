@@ -9,7 +9,11 @@ SIMD-accelerated primitives for [jxl-encoder](https://crates.io/crates/jxl-encod
 
 `#![no_std]`, `#![forbid(unsafe_code)]`.
 
-Uses [archmage](https://crates.io/crates/archmage) and magetypes for runtime SIMD dispatch: x86-64 (AVX2 + FMA, AVX-512 for a few kernels), aarch64 (NEON) and wasm32 (SIMD128), with a scalar fallback.
+Uses [archmage](https://crates.io/crates/archmage) and magetypes internally for runtime SIMD dispatch: x86-64 (AVX2 + FMA, AVX-512 for a few kernels), aarch64 (NEON) and wasm32 (SIMD128), with a scalar fallback.
+
+## Public API contract (0.5.0+)
+
+Every supported root export takes ordinary arrays/slices — no `archmage` tokens or `magetypes` vectors cross the public crate boundary. Callers use either the runtime-dispatched functions (which select the best active tier automatically) or the explicit `*_scalar` reference kernels. Internal `#[doc(hidden)]` benchmark hooks (`bench_cbrt`, `bench_neon`) are unsupported and subject to change.
 
 ## What's inside
 

@@ -10,10 +10,10 @@ use jxl_encoder::{
     PsySteeringPolicy,
 };
 use zenpsy_api::{
-    Direction, ErrorKind, EvalOpts, Evaluation, EvaluationRef, Implementation, MapGrid, MapView,
-    Metric, MetricError, MetricId, MetricResult, PlanarMetric, PlanarWarmReference,
-    PreparePlanarReference, Score, ScoreSpec, fail,
-    zenpixels::{PixelView, PlanarView, PlaneFormat, PlaneRole, PlaneView, SampleType},
+    Direction, ErrorKind, EvalOpts, Evaluation, EvaluationRef, FrameView, Implementation, MapGrid,
+    MapView, Metric, MetricError, MetricId, MetricResult, PrepareReference, ReferenceMemory, Score,
+    ScoreSpec, WarmReference, fail,
+    zenpixels::{PlanarView, PlaneFormat, PlaneRole, PlaneView, SampleType},
 };
 
 fn textured_rgb(w: usize, h: usize) -> Vec<u8> {
@@ -123,27 +123,23 @@ impl Metric for LendingButteraugli {
             Implementation::new("butteraugli-lending-test", "0.9.4", 1),
         )
     }
-    fn steering_map_key(&self) -> Option<&str> {
+    fn primary_map_key(&self) -> Option<&str> {
         Some("diffmap")
     }
     fn evaluate(
         &mut self,
-        _r: &PixelView<'_>,
-        _d: &PixelView<'_>,
+        _r: &FrameView<'_>,
+        _d: &FrameView<'_>,
         _opts: EvalOpts<'_>,
     ) -> MetricResult<Self::Output> {
         fail(MetricError::new(ErrorKind::UnsupportedInput))
     }
 }
 
-impl PlanarMetric for LendingButteraugli {
-    fn evaluate_planar(
-        &mut self,
-        _r: &PlanarView<'_>,
-        _d: &PlanarView<'_>,
-        _opts: EvalOpts<'_>,
-    ) -> MetricResult<Self::Output> {
-        fail(MetricError::new(ErrorKind::UnsupportedInput))
+fn planar<'a, 'pixels>(frame: &'a FrameView<'pixels>) -> MetricResult<&'a PlanarView<'pixels>> {
+    match frame {
+        FrameView::Planar(view) => Ok(view),
+        _ => fail(MetricError::new(ErrorKind::UnsupportedInput)),
     }
 }
 
@@ -157,21 +153,22 @@ fn copy_plane_tight(p: &PlaneView<'_>) -> Vec<f32> {
     out
 }
 
-impl PreparePlanarReference for LendingButteraugli {
-    type PlanarPrepared = PreparedLendingButteraugli;
+impl PrepareReference for LendingButteraugli {
+    type Prepared = PreparedLendingButteraugli;
 
-    fn estimated_reference_bytes(&self, _width: u32, _height: u32) -> Option<u64> {
+    fn reference_memory(&self, _width: u32, _height: u32) -> Option<ReferenceMemory> {
         self.estimated_bytes
+            .map(|bytes| ReferenceMemory::new(bytes, None))
     }
 
-    fn warm_planar_reference(
-        &mut self,
-        reference: &PlanarView<'_>,
+    fn warm_reference(
+        &self,
+        reference: &FrameView<'_>,
         opts: EvalOpts<'_>,
-    ) -> MetricResult<Self::PlanarPrepared> {
+    ) -> MetricResult<Self::Prepared> {
         opts.checkpoint()?;
         self.stats.prepares.fetch_add(1, Ordering::SeqCst);
-        let planes = reference.planes();
+        let planes = planar(reference)?.planes();
         let r = copy_plane_tight(&planes[0]);
         let g = copy_plane_tight(&planes[1]);
         let b = copy_plane_tight(&planes[2]);
@@ -193,7 +190,7 @@ impl PreparePlanarReference for LendingButteraugli {
     }
 }
 
-impl PlanarWarmReference for PreparedLendingButteraugli {
+impl WarmReference for PreparedLendingButteraugli {
     type Output = OwnedBflyEval;
 
     fn is_deterministic(&self) -> bool {
@@ -206,9 +203,9 @@ impl PlanarWarmReference for PreparedLendingButteraugli {
         self.stats.scratch_releases.fetch_add(1, Ordering::SeqCst);
     }
 
-    fn evaluate_planar(
+    fn evaluate(
         &mut self,
-        candidate: &PlanarView<'_>,
+        candidate: &FrameView<'_>,
         opts: EvalOpts<'_>,
     ) -> MetricResult<Self::Output> {
         assert!(
@@ -217,8 +214,11 @@ impl PlanarWarmReference for PreparedLendingButteraugli {
         );
         opts.checkpoint()?;
         self.stats.owned_calls.fetch_add(1, Ordering::SeqCst);
-        let planes = candidate.planes();
-        if planes[0].stride_bytes() > self.w * 4 {
+        let planes = planar(candidate)?.planes();
+        if planes[0]
+            .as_strided()
+            .is_some_and(|(_, stride)| stride > self.w * 4)
+        {
             self.stats.observed_strided.store(true, Ordering::SeqCst);
         }
         // Read active rows only so any NaN gutter padding is untouched.
@@ -240,14 +240,17 @@ impl PlanarWarmReference for PreparedLendingButteraugli {
 
     fn with_evaluation(
         &mut self,
-        candidate: &PlanarView<'_>,
+        candidate: &FrameView<'_>,
         opts: EvalOpts<'_>,
-        consumer: &mut dyn FnMut(EvaluationRef<'_>),
+        consumer: &mut dyn FnMut(&EvaluationRef<'_>) -> MetricResult<()>,
     ) -> MetricResult<()> {
         opts.checkpoint()?;
         self.stats.lending_calls.fetch_add(1, Ordering::SeqCst);
-        let planes = candidate.planes();
-        if planes[0].stride_bytes() > self.w * 4 {
+        let planes = planar(candidate)?.planes();
+        if planes[0]
+            .as_strided()
+            .is_some_and(|(_, stride)| stride > self.w * 4)
+        {
             self.stats.observed_strided.store(true, Ordering::SeqCst);
         }
         let r = copy_plane_tight(&planes[0]);
@@ -263,8 +266,7 @@ impl PlanarWarmReference for PreparedLendingButteraugli {
             w: self.w as u32,
             h: self.h as u32,
         };
-        consumer(EvaluationRef::new(&borrowed));
-        Ok(())
+        consumer(&EvaluationRef::new(&borrowed))
     }
 }
 
@@ -466,39 +468,28 @@ impl Metric for SubsampledHigherMetric {
     fn id(&self) -> MetricId {
         MetricId::new("q100-grid", Implementation::new("test-q100", "0.1", 1))
     }
-    fn steering_map_key(&self) -> Option<&str> {
+    fn primary_map_key(&self) -> Option<&str> {
         Some("q100_u16_map")
     }
     fn evaluate(
         &mut self,
-        _r: &PixelView<'_>,
-        _d: &PixelView<'_>,
+        _r: &FrameView<'_>,
+        _d: &FrameView<'_>,
         _opts: EvalOpts<'_>,
     ) -> MetricResult<Self::Output> {
         fail(MetricError::new(ErrorKind::UnsupportedInput))
     }
 }
 
-impl PlanarMetric for SubsampledHigherMetric {
-    fn evaluate_planar(
-        &mut self,
-        _r: &PlanarView<'_>,
-        _d: &PlanarView<'_>,
+impl PrepareReference for SubsampledHigherMetric {
+    type Prepared = PreparedSubsampledHigher;
+    fn warm_reference(
+        &self,
+        reference: &FrameView<'_>,
         _opts: EvalOpts<'_>,
-    ) -> MetricResult<Self::Output> {
-        fail(MetricError::new(ErrorKind::UnsupportedInput))
-    }
-}
-
-impl PreparePlanarReference for SubsampledHigherMetric {
-    type PlanarPrepared = PreparedSubsampledHigher;
-    fn warm_planar_reference(
-        &mut self,
-        reference: &PlanarView<'_>,
-        _opts: EvalOpts<'_>,
-    ) -> MetricResult<Self::PlanarPrepared> {
+    ) -> MetricResult<Self::Prepared> {
         Ok(PreparedSubsampledHigher {
-            ref_r: copy_plane_tight(&reference.planes()[0]),
+            ref_r: copy_plane_tight(&planar(reference)?.planes()[0]),
             w: reference.width() as usize,
             h: reference.height() as usize,
             calls: Arc::clone(&self.calls),
@@ -506,18 +497,18 @@ impl PreparePlanarReference for SubsampledHigherMetric {
     }
 }
 
-impl PlanarWarmReference for PreparedSubsampledHigher {
+impl WarmReference for PreparedSubsampledHigher {
     type Output = SubsampledU16Eval;
     fn is_deterministic(&self) -> bool {
         true
     }
-    fn evaluate_planar(
+    fn evaluate(
         &mut self,
-        candidate: &PlanarView<'_>,
+        candidate: &FrameView<'_>,
         _opts: EvalOpts<'_>,
     ) -> MetricResult<Self::Output> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        let cand_r = copy_plane_tight(&candidate.planes()[0]);
+        let cand_r = copy_plane_tight(&planar(candidate)?.planes()[0]);
         let gw = self.w.div_ceil(4);
         let gh = self.h.div_ceil(4);
         let mut cells = vec![1000u16; gw * gh];
@@ -692,35 +683,25 @@ fn psy_determinism_flag_controls_fixpoint_early_stop() {
         fn id(&self) -> MetricId {
             MetricId::new("butteraugli", Implementation::new("zero-test", "0.1", 1))
         }
-        fn steering_map_key(&self) -> Option<&str> {
+        fn primary_map_key(&self) -> Option<&str> {
             Some("diffmap")
         }
         fn evaluate(
             &mut self,
-            _r: &PixelView<'_>,
-            _d: &PixelView<'_>,
+            _r: &FrameView<'_>,
+            _d: &FrameView<'_>,
             _opts: EvalOpts<'_>,
         ) -> MetricResult<Self::Output> {
             fail(MetricError::new(ErrorKind::UnsupportedInput))
         }
     }
-    impl PlanarMetric for ConstantZeroMetric {
-        fn evaluate_planar(
-            &mut self,
-            _r: &PlanarView<'_>,
-            _d: &PlanarView<'_>,
+    impl PrepareReference for ConstantZeroMetric {
+        type Prepared = PreparedZero;
+        fn warm_reference(
+            &self,
+            reference: &FrameView<'_>,
             _opts: EvalOpts<'_>,
-        ) -> MetricResult<Self::Output> {
-            fail(MetricError::new(ErrorKind::UnsupportedInput))
-        }
-    }
-    impl PreparePlanarReference for ConstantZeroMetric {
-        type PlanarPrepared = PreparedZero;
-        fn warm_planar_reference(
-            &mut self,
-            reference: &PlanarView<'_>,
-            _opts: EvalOpts<'_>,
-        ) -> MetricResult<Self::PlanarPrepared> {
+        ) -> MetricResult<Self::Prepared> {
             Ok(PreparedZero {
                 w: reference.width(),
                 h: reference.height(),
@@ -730,23 +711,23 @@ fn psy_determinism_flag_controls_fixpoint_early_stop() {
             })
         }
     }
-    impl PlanarWarmReference for PreparedZero {
+    impl WarmReference for PreparedZero {
         type Output = OwnedBflyEval;
         fn is_deterministic(&self) -> bool {
             self.deterministic
         }
-        fn evaluate_planar(
+        fn evaluate(
             &mut self,
-            _d: &PlanarView<'_>,
+            _d: &FrameView<'_>,
             _opts: EvalOpts<'_>,
         ) -> MetricResult<Self::Output> {
             unreachable!("lending path expected")
         }
         fn with_evaluation(
             &mut self,
-            _d: &PlanarView<'_>,
+            _d: &FrameView<'_>,
             _opts: EvalOpts<'_>,
-            consumer: &mut dyn FnMut(EvaluationRef<'_>),
+            consumer: &mut dyn FnMut(&EvaluationRef<'_>) -> MetricResult<()>,
         ) -> MetricResult<()> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             let eval = BorrowedBflyEval {
@@ -755,8 +736,7 @@ fn psy_determinism_flag_controls_fixpoint_early_stop() {
                 w: self.w,
                 h: self.h,
             };
-            consumer(EvaluationRef::new(&eval));
-            Ok(())
+            consumer(&EvaluationRef::new(&eval))
         }
     }
 

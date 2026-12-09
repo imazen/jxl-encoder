@@ -52,8 +52,16 @@ fn fast_log2f(x: f32) -> f32 {
     let mantissa = f32::from_bits((x_bits.wrapping_sub(exp_shifted << 23)) as u32);
     let exp_val = exp_shifted as f32;
     let frac = mantissa - 1.0;
-    let num = LOG2_P0 + frac * (LOG2_P1 + frac * LOG2_P2);
-    let den = LOG2_Q0 + frac * (LOG2_Q1 + frac * LOG2_Q2);
+    let num = crate::scalarmath::mul_add_f32(
+        crate::scalarmath::mul_add_f32(frac, LOG2_P2, LOG2_P1),
+        frac,
+        LOG2_P0,
+    );
+    let den = crate::scalarmath::mul_add_f32(
+        crate::scalarmath::mul_add_f32(frac, LOG2_Q2, LOG2_Q1),
+        frac,
+        LOG2_Q0,
+    );
     num / den + exp_val
 }
 
@@ -63,8 +71,9 @@ fn fast_log2f(x: f32) -> f32 {
 fn ratio_of_derivatives_scalar(v: f32) -> f32 {
     let v = v.max(0.0);
     let v2 = v * v;
-    let num = K_NUM_MUL * v2 + EPSILON;
-    let den = K_DEN_MUL * v * v2 + K_V_OFFSET;
+    let v3 = v2 * v;
+    let num = crate::scalarmath::mul_add_f32(K_NUM_MUL, v2, EPSILON);
+    let den = crate::scalarmath::mul_add_f32(K_DEN_MUL, v3, K_V_OFFSET);
     den / num
 }
 
@@ -775,6 +784,22 @@ mod expanded_coverage {
                 compute_mask1x1(&data, w, h, &mut act_out);
                 assert_f32_slice_close_ulps_abs(&ref_out, &act_out, 32, 1e-5, perm, label);
             });
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn mask1x1_scalar_bit_exact_with_dispatch() {
+        let (w, h) = (37usize, 29usize);
+        let data: Vec<f32> = (0..w * h)
+            .map(|i| 0.05 + ((i * 73 + 19) % 251) as f32 / 300.0)
+            .collect();
+        let mut s_out = vec![0.0f32; w * h];
+        let mut d_out = vec![0.0f32; w * h];
+        compute_mask1x1_scalar(&data, w, h, &mut s_out);
+        compute_mask1x1(&data, w, h, &mut d_out);
+        for i in 0..w * h {
+            assert_eq!(s_out[i].to_bits(), d_out[i].to_bits(), "mask1x1 idx {i}");
         }
     }
 }
