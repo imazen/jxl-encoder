@@ -2116,6 +2116,7 @@ dependencies = [
  "zenpixels-convert",
  "zenpng",
  "zenpredict",
+ "zenpsy-api",
  "zensim",
  "zensim-gpu",
  "zensim-target",
@@ -5218,6 +5219,18 @@ dependencies = [
  "bytemuck",
  "libm",
  "lz4_flex",
+]
+
+[[package]]
+name = "zenpsy-api"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "15ad4a5cc9a2bbc2ff4f3078db9b92b99d8836ef876e982554da531e6377697f"
+dependencies = [
+ "enough",
+ "how-far",
+ "whereat",
+ "zenpixels 0.6.0",
 ]
 
 [[package]]

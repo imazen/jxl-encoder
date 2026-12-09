@@ -471,6 +471,12 @@ pub(crate) fn maybe_dump_diffmap_stats(
 /// strides on the distorted side; the reference side is always tight
 /// (`width == stride`).
 pub(crate) trait PerceptualBackend: core::fmt::Debug {
+    /// Require errors to fail encoding instead of retaining the previous loop
+    /// state. Default `false` preserves legacy fallback behavior.
+    fn strict_failures(&self) -> bool {
+        false
+    }
+
     /// Whether repeated identical input produces bit-identical scores and
     /// diffmaps, without call-dependent failures or effects needed by later
     /// seeds. Backends must opt in before the loop can omit repeated calls.
@@ -494,6 +500,28 @@ pub(crate) trait PerceptualBackend: core::fmt::Debug {
         Some(0)
     }
 
+    /// Release reusable transient evaluation scratch (pyramids, diffmap pools)
+    /// once the perceptual loop finishes, lowering Peak RSS before entropy/bitstream coding.
+    fn release_scratch(&mut self) {}
+
+    /// Declare source color and display luminance before reference preparation.
+    fn configure_color(
+        &mut self,
+        _color: Option<&crate::headers::color_encoding::ColorEncoding>,
+        _intensity_target: f32,
+    ) -> Result<()> {
+        Ok(())
+    }
+
+    /// Optional lower-is-better loop loss target override for `target_distance`.
+    fn configure_target(
+        &mut self,
+        _target_distance: f32,
+        _target_score_override: Option<f32>,
+    ) -> Result<Option<f32>> {
+        Ok(None)
+    }
+
     /// Cache the reference image. After this returns `Ok(())`,
     /// [`Self::compare_with_reference`] can be called any number of times
     /// with distorted images of the same dimensions.
@@ -507,6 +535,19 @@ pub(crate) trait PerceptualBackend: core::fmt::Debug {
         width: usize,
         height: usize,
     ) -> Result<()>;
+
+    /// Cache the reference image with fresh cooperative cancellation.
+    fn set_reference_with_stop(
+        &mut self,
+        ref_r: &[f32],
+        ref_g: &[f32],
+        ref_b: &[f32],
+        width: usize,
+        height: usize,
+        _stop: &dyn enough::Stop,
+    ) -> Result<()> {
+        self.set_reference(ref_r, ref_g, ref_b, width, height)
+    }
 
     /// Compare against the cached reference, writing the diffmap into the
     /// caller-owned `diffmap_out` buffer (B7a, 2026-05-23). The caller is
@@ -536,6 +577,50 @@ pub(crate) trait PerceptualBackend: core::fmt::Debug {
         height: usize,
         diffmap_out: &mut alloc::vec::Vec<f32>,
     ) -> Result<BackendCompareResult>;
+
+    /// Compare with fresh cooperative cancellation.
+    #[allow(clippy::too_many_arguments)]
+    fn compare_with_stop(
+        &mut self,
+        dist_r: &[f32],
+        dist_g: &[f32],
+        dist_b: &[f32],
+        padded_width: usize,
+        width: usize,
+        height: usize,
+        diffmap_out: &mut alloc::vec::Vec<f32>,
+        _stop: &dyn enough::Stop,
+    ) -> Result<BackendCompareResult> {
+        self.compare_with_reference(
+            dist_r,
+            dist_g,
+            dist_b,
+            padded_width,
+            width,
+            height,
+            diffmap_out,
+        )
+    }
+
+    /// Zero-copy fast path for untraced iterations: evaluate strided planes and
+    /// reduce borrowed spatial maps directly into `tile_dist`, avoiding any
+    /// full-image `diffmap_out` allocation. Returning `None` uses the default
+    /// `compare_with_stop` + inline tile reduction path.
+    #[allow(clippy::too_many_arguments)]
+    fn compare_into_tiles(
+        &mut self,
+        _dist_r: &[f32],
+        _dist_g: &[f32],
+        _dist_b: &[f32],
+        _padded_width: usize,
+        _width: usize,
+        _height: usize,
+        _ac_strategy: &super::ac_strategy::AcStrategyMap,
+        _tile_dist: &mut [f32],
+        _stop: &dyn enough::Stop,
+    ) -> Option<Result<BackendCompareResult>> {
+        None
+    }
 
     /// W44-PHASE3-B5b: returns `Some((divergence_pct, fell_back))` if the
     /// backend ran a divergence check during this cell, else `None`.
@@ -736,6 +821,46 @@ pub(crate) struct ExternalBackend(pub(crate) crate::ExternalMetric);
 
 #[cfg(feature = "__external_metric")]
 impl PerceptualBackend for ExternalBackend {
+    fn strict_failures(&self) -> bool {
+        self.0.with(|m| m.strict_failures())
+    }
+
+    fn supports_fixed_point_stop(&self) -> bool {
+        self.0.with(|m| m.is_deterministic())
+    }
+
+    fn cpu_butteraugli_peak_bytes(&self, width: usize, height: usize) -> Option<usize> {
+        Some(
+            self.0
+                .with(|m| m.estimated_reference_bytes(width, height))
+                .unwrap_or(0),
+        )
+    }
+
+    fn release_scratch(&mut self) {
+        self.0.with(|m| m.release_scratch());
+    }
+
+    fn configure_color(
+        &mut self,
+        color: Option<&crate::headers::color_encoding::ColorEncoding>,
+        intensity_target: f32,
+    ) -> Result<()> {
+        self.0
+            .with(|m| m.configure_color(color, intensity_target))
+            .map_err(|e| crate::error::Error::InvalidInput(format!("external metric color: {e}")))
+    }
+
+    fn configure_target(
+        &mut self,
+        target_distance: f32,
+        target_score_override: Option<f32>,
+    ) -> Result<Option<f32>> {
+        self.0
+            .with(|m| m.configure_target(target_distance, target_score_override))
+            .map_err(|e| crate::error::Error::InvalidInput(format!("external metric target: {e}")))
+    }
+
     fn name(&self) -> &'static str {
         "external"
     }
@@ -752,6 +877,29 @@ impl PerceptualBackend for ExternalBackend {
             .with(|m| m.set_reference(ref_r, ref_g, ref_b, width, height))
             .map_err(|e| {
                 crate::error::Error::InvalidInput(format!("external metric reference: {e}"))
+            })
+    }
+
+    fn set_reference_with_stop(
+        &mut self,
+        ref_r: &[f32],
+        ref_g: &[f32],
+        ref_b: &[f32],
+        width: usize,
+        height: usize,
+        stop: &dyn enough::Stop,
+    ) -> Result<()> {
+        if stop.check().is_err() {
+            return Err(crate::error::Error::Cancelled);
+        }
+        self.0
+            .with(|m| m.set_reference_with_stop(ref_r, ref_g, ref_b, width, height, stop))
+            .map_err(|e| {
+                if stop.check().is_err() {
+                    crate::error::Error::Cancelled
+                } else {
+                    crate::error::Error::InvalidInput(format!("external metric reference: {e}"))
+                }
             })
     }
 
@@ -786,6 +934,97 @@ impl PerceptualBackend for ExternalBackend {
             )));
         }
         Ok(BackendCompareResult { score })
+    }
+
+    fn compare_with_stop(
+        &mut self,
+        dist_r: &[f32],
+        dist_g: &[f32],
+        dist_b: &[f32],
+        padded_width: usize,
+        width: usize,
+        height: usize,
+        diffmap_out: &mut alloc::vec::Vec<f32>,
+        stop: &dyn enough::Stop,
+    ) -> Result<BackendCompareResult> {
+        if stop.check().is_err() {
+            return Err(crate::error::Error::Cancelled);
+        }
+        let score = self
+            .0
+            .with(|m| {
+                m.compare_with_stop(
+                    dist_r,
+                    dist_g,
+                    dist_b,
+                    padded_width,
+                    width,
+                    height,
+                    diffmap_out,
+                    stop,
+                )
+            })
+            .map_err(|e| {
+                if stop.check().is_err() {
+                    crate::error::Error::Cancelled
+                } else {
+                    crate::error::Error::InvalidInput(format!("external metric: {e}"))
+                }
+            })?;
+        if diffmap_out.len() != width * height || !score.is_finite() {
+            return Err(crate::error::Error::InvalidInput(format!(
+                "external metric returned {} diffmap values for {width}×{height} and score {score}",
+                diffmap_out.len()
+            )));
+        }
+        Ok(BackendCompareResult { score })
+    }
+
+    fn compare_into_tiles(
+        &mut self,
+        dist_r: &[f32],
+        dist_g: &[f32],
+        dist_b: &[f32],
+        padded_width: usize,
+        width: usize,
+        height: usize,
+        ac_strategy: &super::ac_strategy::AcStrategyMap,
+        tile_dist: &mut [f32],
+        stop: &dyn enough::Stop,
+    ) -> Option<Result<BackendCompareResult>> {
+        if stop.check().is_err() {
+            return Some(Err(crate::error::Error::Cancelled));
+        }
+        let res = self.0.with(|m| {
+            m.compare_with_tiles(
+                dist_r,
+                dist_g,
+                dist_b,
+                padded_width,
+                width,
+                height,
+                ac_strategy,
+                tile_dist,
+                stop,
+            )
+        })?;
+        Some(
+            res.map_err(|e| {
+                if stop.check().is_err() {
+                    crate::error::Error::Cancelled
+                } else {
+                    crate::error::Error::InvalidInput(format!("external metric: {e}"))
+                }
+            })
+            .and_then(|score| {
+                if !score.is_finite() {
+                    return Err(crate::error::Error::InvalidInput(format!(
+                        "external metric returned non-finite score {score}"
+                    )));
+                }
+                Ok(BackendCompareResult { score })
+            }),
+        )
     }
 }
 

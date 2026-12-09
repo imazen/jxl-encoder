@@ -59,6 +59,8 @@ brotli = { version = "9.0.0", default-features = false, features = ["std"], opti
 # helpers in `vardct::chroma_subsampling`. Gated `chroma-subsampling`
 # so callers that don't ship YCbCr paths don't pull the extra binary.
 zenyuv = { version = "0.1.3", default-features = false, optional = true }
+# Optional zenpsy-api perceptual metric contract (feature `psy-loop`).
+zenpsy-api = { version = "0.1.0", default-features = false, optional = true }
 # Optional dependencies for butteraugli-loop and rate-control features.
 # Rate control uses the pinned current decoder through the existing alias.
 # F32 chooses storage; the controller explicitly requests linear transfer and
@@ -338,6 +340,11 @@ __bench_internals = []
 # the trait may change in any release. Output is byte-identical with the
 # feature on and no metric attached.
 __external_metric = ["butteraugli-loop", "std"]
+# General `zenpsy-api` prepared planar lending loop metric (`PsyLoopMetric`,
+# `PsySteeringPolicy`, `EncodeRequest::with_psy_metric`). Consumes padded-stride
+# linear-RGB planes directly via `zenpixels::PlanarView` and reduces borrowed
+# `MapView`s directly into 8x8 tile distances without full-image diffmap copies.
+psy-loop = ["__external_metric", "dep:zenpsy-api"]
 # Debug hook for capturing the butteraugli loop's INTERNAL reconstruction
 # (the planar linear RGB the loop measures butteraugli against, after the
 # final SetQuantField → transform → quantize → reconstruct → gab → EPF
@@ -3463,6 +3470,11 @@ path = "tests/env_overrides/main.rs"
 [[test]]
 name = "external_metric"
 path = "tests/external_metric.rs"
+
+[[test]]
+name = "psy_loop"
+path = "tests/psy_loop.rs"
+required-features = ["psy-loop", "butteraugli-loop"]
 
 [[test]]
 name = "loop_fixpoint"

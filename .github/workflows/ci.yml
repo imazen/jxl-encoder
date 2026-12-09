@@ -42,8 +42,8 @@ env:
   RAYON_NUM_THREADS: "2"
   # Additive native test closure; GPU/CMS alternatives and process-global hooks
   # stay opt-in. Disabled-feature contracts use their own small closures.
-  CI_FEATURES: jxl-encoder/__expert,jxl-encoder/__internals,jxl-encoder/__pre_quantized,jxl-encoder/__external_metric,jxl-encoder/convenience,jxl-encoder/tuning-override,jxl-encoder/parallel,jxl-encoder/parallel-tree-learning,jxl-encoder/rate-control,jxl-encoder/jpeg-reencoding,jxl-encoder/chroma-subsampling
-  CI_WORKSPACE_FEATURES: jxl-encoder/__expert,jxl-encoder/__internals,jxl-encoder/__pre_quantized,jxl-encoder/__external_metric,jxl-encoder/convenience,jxl-encoder/tuning-override,jxl-encoder/parallel,jxl-encoder/parallel-tree-learning,jxl-encoder/rate-control,jxl-encoder/jpeg-reencoding,jxl-encoder/chroma-subsampling,jxl-encoder-cli/rate-control,jxl-encoder-cli/jpeg-reencoding,jxl-encoder-cli/brotli-metadata
+  CI_FEATURES: jxl-encoder/__expert,jxl-encoder/__internals,jxl-encoder/__pre_quantized,jxl-encoder/__external_metric,jxl-encoder/psy-loop,jxl-encoder/convenience,jxl-encoder/tuning-override,jxl-encoder/parallel,jxl-encoder/parallel-tree-learning,jxl-encoder/rate-control,jxl-encoder/jpeg-reencoding,jxl-encoder/chroma-subsampling
+  CI_WORKSPACE_FEATURES: jxl-encoder/__expert,jxl-encoder/__internals,jxl-encoder/__pre_quantized,jxl-encoder/__external_metric,jxl-encoder/psy-loop,jxl-encoder/convenience,jxl-encoder/tuning-override,jxl-encoder/parallel,jxl-encoder/parallel-tree-learning,jxl-encoder/rate-control,jxl-encoder/jpeg-reencoding,jxl-encoder/chroma-subsampling,jxl-encoder-cli/rate-control,jxl-encoder-cli/jpeg-reencoding,jxl-encoder-cli/brotli-metadata
 
 jobs:
   # Native jobs share one release feature closure for all runtime tests.
@@ -82,7 +82,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: >-
           cargo test --locked --release -p jxl-encoder --features "${{ env.CI_FEATURES }}"
-          --test contracts --test env_overrides --test external_metric --test loop_fixpoint
+          --test contracts --test env_overrides --test external_metric --test loop_fixpoint --test psy_loop
           --test reconstruction_decoder_parity --test fuzz_regression --test rate_control_feature_contract
           --test cmyk_default_disabled_contract --test optional_icc_minimal_contract
           --test w44_213_runtime_tuning_wiring --test w44_221_tier2_knob_expander
@@ -320,7 +320,7 @@ jobs:
           prefix-key: v1-rust
 
       - name: Generate coverage
-        run: cargo llvm-cov --locked --workspace --lcov --output-path lcov.info --exclude jxl-encoder-simd
+        run: cargo llvm-cov --locked --workspace --lcov --output-path lcov.info --features jxl-encoder/psy-loop --exclude jxl-encoder-simd
 
       - name: Upload to Codecov
         uses: codecov/codecov-action@v7
