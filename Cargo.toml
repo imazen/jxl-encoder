@@ -91,3 +91,4 @@ cvvdp-gpu = { git = "https://github.com/imazen/zenmetrics", rev = "168bd59be8a48
 zensim-gpu = { git = "https://github.com/imazen/zenmetrics", rev = "168bd59be8a483acee29a1c1fea34997d687ba1f" }
 zensim = { git = "https://github.com/imazen/zensimx", rev = "ef588fcc30b0bde3c4469aa0f2a298b38070cce5" }
 zenanalyze = { git = "https://github.com/imazen/zenanalyze", rev = "d21abbdd718ca7c9624eec32af57998bce28b91b" }
+zenpredict = { git = "https://github.com/imazen/zenanalyze", rev = "8bf61bc96ab05a7a88d2fa93c00cf0613eb24ae3" }

@@ -5,7 +5,9 @@ use crate::{
     budget::{BudgetGuard, MemoryBudget},
 };
 use alloc::{sync::Arc, vec::Vec};
-use moxcms::{ColorProfile, DataColorSpace, Layout, RenderingIntent, TransformOptions};
+use lcms::api::{
+    ColorSpace, D65, Format, Intent, Plan, PlanOptions, Profile, REC709_PRIMARIES, ToneCurve, flags,
+};
 
 #[derive(Clone, Copy)]
 pub(super) enum Black<'a> {
@@ -83,34 +85,26 @@ pub(super) fn to_linear_srgb(
         _ => {}
     }
     crate::error::check_stop(stop)?;
-    let source = ColorProfile::new_from_slice(profile)
-        .map_err(|error| invalid(&format!("CMYK ICC: {error}")))?;
-    if source.color_space != DataColorSpace::Cmyk {
+    let source = Profile::open(profile).map_err(|error| invalid(&format!("CMYK ICC: {error}")))?;
+    if source.color_space() != ColorSpace::Cmyk {
         return Err(invalid("CMYK conversion requires a CMYK ICC profile"));
     }
-    let mut target = ColorProfile::new_srgb();
-    let curve = moxcms::curve_from_gamma(1.0);
-    target.red_trc = Some(curve.clone());
-    target.green_trc = Some(curve.clone());
-    target.blue_trc = Some(curve);
-    target.cicp = None;
-    // LCMS's relative-colorimetric control uses A2B0 if A2B1 is absent.
-    // The pinned moxcms selector requires the available table explicitly.
-    let options = TransformOptions {
-        rendering_intent: if source.lut_a_to_b_colorimetric.is_some() {
-            RenderingIntent::RelativeColorimetric
-        } else {
-            RenderingIntent::Perceptual
-        },
-        allow_use_cicp_transfer: false,
-        prefer_fixed_point: false,
-        interpolation_method: moxcms::InterpolationMethod::Tetrahedral,
-        allow_extended_range_rgb_xyz: true,
-        ..Default::default()
-    };
-    let transform = source
-        .create_transform_f32(Layout::Rgba, &target, Layout::Rgb, options)
-        .map_err(|error| invalid(&format!("CMYK profile conversion: {error}")))?;
+    let curve =
+        ToneCurve::gamma(1.0).map_err(|error| invalid(&format!("CMYK linear curve: {error}")))?;
+    let target = Profile::rgb(&D65, &REC709_PRIMARIES, [&curve, &curve, &curve])
+        .map_err(|error| invalid(&format!("CMYK target profile: {error}")))?;
+    let options = PlanOptions::new()
+        .intent(Intent::RelativeColorimetric)
+        .flags(flags::NO_OPTIMIZE | flags::NO_CACHE);
+    let plan = Plan::with_options(
+        &source,
+        &target,
+        Format::CMYK_FLT,
+        Format::RGB_FLT,
+        &options,
+    )
+    .map_err(|error| invalid(&format!("CMYK profile conversion: {error}")))?;
+    let mut plan_scratch = plan.scratch();
     let output_bytes = length
         .checked_mul(4)
         .ok_or_else(|| invalid("CMYK output bytes overflow"))?;
@@ -158,11 +152,13 @@ pub(super) fn to_linear_srgb(
             {
                 return Err(invalid("CMYK samples exceed their declared precision"));
             }
+            // Little CMS Format::CMYK_FLT expects ink percentages in 0.0..=100.0.
+            for v in target.iter_mut() {
+                *v *= 100.0;
+            }
         }
         let target = &mut output[row * input.width * 3..][..input.width * 3];
-        transform
-            .transform(&scratch, target)
-            .map_err(|error| invalid(&format!("CMYK row conversion: {error}")))?;
+        plan.apply_pixels(&mut plan_scratch, &scratch, target);
         if target.iter().any(|v| !v.is_finite()) {
             return Err(invalid("CMYK conversion produced non-finite light"));
         }

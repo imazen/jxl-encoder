@@ -168,7 +168,8 @@ fn extract_srgb(
 struct CellSummary {
     bytes: usize,
     ssim2_global: f64,
-    ssim2_right: f64,          // right column average (r[*,2])
+    ssim2_right: f64, // right column average (r[*,2])
+    #[allow(dead_code)]
     ssim2_right_max_diff: f64, // worst region in right col
     bfly_right_avg: f64,
     max_abs_right: f64, // max-abs in right column vs cjxl decoded

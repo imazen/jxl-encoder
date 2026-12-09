@@ -109,6 +109,7 @@ enum Mode {
 }
 
 impl Mode {
+    #[allow(dead_code)]
     fn label(self) -> &'static str {
         match self {
             Mode::Baseline => "baseline",

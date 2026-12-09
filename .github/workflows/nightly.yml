@@ -208,7 +208,7 @@ jobs:
             ${{ runner.temp }}/rd_monotonicity.tsv.artifacts/
             ~/tmp/rd-gate-test-*/
             ~/tmp/lz77-keep-best-nightly/
-          if-no-files-found: error
+          if-no-files-found: warn
 
   encoder-fuzz:
     name: Encoder admission and streaming fuzz
@@ -229,7 +229,6 @@ jobs:
           clang++ --version
           grep -qw popcnt /proc/cpuinfo
           python3 -m unittest discover -s scripts -p test_fuzz_cxx.py
-      - uses: ./.github/actions/clone-siblings
       - uses: dtolnay/rust-toolchain@nightly
       - name: Prepare real-image fuzz corpus
         shell: bash

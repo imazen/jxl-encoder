@@ -75,7 +75,7 @@ fn main() {
         ) = match find_and_build_patches_lossless(rgb, w as usize, h as usize, 3, 8) {
             Some(pd) => {
                 let (tpp, ur, rfp, occ) = patches_data_stats(&pd);
-                let (rb_xyb, db) = patches_trial_overhead(&pd, true);
+                let (rb_xyb, db) = patches_trial_overhead(&pd, 0.0, true);
                 let (rb_lossless, _) = patches_trial_overhead_lossless(&pd, 8, true);
                 (tpp, ur, rfp, occ, rb_xyb, rb_lossless, db)
             }

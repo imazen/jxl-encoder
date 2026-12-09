@@ -46,9 +46,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Clone sibling path-dep repos
-        uses: ./.github/actions/clone-siblings
-
       - name: Sparse-checkout codec corpus (photos and screenshots)
         run: |
           set -euxo pipefail
