@@ -2,10 +2,28 @@
 // Algorithms and constants derived from libjxl (BSD-3-Clause).
 // Licensed under AGPL-3.0-or-later. Commercial licenses at https://www.imazen.io/pricing
 
-//! JPEG XL encoder in pure Rust.
+//! JPEG XL encoder in pure Rust: lossy (VarDCT) and lossless (Modular), built
+//! on libjxl's algorithms and targeting parity with it.
 //!
-//! This crate provides a complete JPEG XL encoder implementation, supporting
-//! both lossless (modular) and lossy (VarDCT) encoding modes.
+//! ```
+//! use jxl_encoder::{LosslessConfig, LossyConfig, PixelLayout};
+//!
+//! let (width, height) = (64, 64);
+//! let pixels = vec![128u8; (width * height * 3) as usize];
+//!
+//! // Lossy: distance 1.0 is visually lossless; lower is higher quality.
+//! let lossy = LossyConfig::new(1.0).encode(&pixels, width, height, PixelLayout::Rgb8)?;
+//!
+//! // Lossless: exact reconstruction.
+//! let lossless = LosslessConfig::new().encode(&pixels, width, height, PixelLayout::Rgb8)?;
+//!
+//! assert!(lossy.starts_with(&[0xFF, 0x0A]) && lossless.starts_with(&[0xFF, 0x0A]));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! [`LossyConfig`] and [`LosslessConfig`] cover most uses. For limits,
+//! cancellation, metadata or per-knob overrides, build an [`EncodeRequest`]
+//! with `encode_request(..)`.
 
 #![forbid(unsafe_code)]
 
