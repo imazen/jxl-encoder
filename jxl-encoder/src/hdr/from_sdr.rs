@@ -363,13 +363,13 @@ impl<'a> HdrFromSdrRequest<'a> {
         };
         let linear_format = PixelFormat::new(
             SampleLayout::RGBAF32,
-            ColorSpace::Rgb {
-                primaries: self.hdr_color.primaries,
-                transfer: UhdrTransfer::Linear,
-                range: SignalRange::Full,
-                alpha: AlphaMode::Straight,
-                diffuse_white: None,
-            },
+            ColorSpace::rgb(
+                self.hdr_color.primaries,
+                UhdrTransfer::Linear,
+                SignalRange::Full,
+                AlphaMode::Straight,
+                None,
+            ),
         )
         .map_err(color_error)?;
         let sdr_view = PixelView::from_bytes(&sdr_linear, self.width, self.height, &linear_format)

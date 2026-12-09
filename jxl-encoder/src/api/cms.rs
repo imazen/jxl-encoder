@@ -145,12 +145,12 @@ pub(super) fn rgb_to_icc(
     } else {
         let dst = PixelFormat::new(
             SampleLayout::RGBF32,
-            ColorSpace::Icc {
-                profile: Arc::from(profile),
-                color_channels: 3,
-                alpha: AlphaMode::None,
-                intent: RenderingIntent::RelativeColorimetric,
-            },
+            ColorSpace::icc(
+                Arc::from(profile),
+                3,
+                AlphaMode::None,
+                RenderingIntent::RelativeColorimetric,
+            ),
         )
         .map_err(|e| config_error(&e))?;
         Some(
