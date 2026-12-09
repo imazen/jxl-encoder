@@ -171,7 +171,7 @@ pub(super) fn prepare(
     Ok(Some((buffer, *layout, guard)))
 }
 
-fn canonicalization_error(
+pub(super) fn canonicalization_error(
     error: zenpixels_convert::At<zenpixels_convert::BufferError>,
 ) -> At<EncodeError> {
     at!(EncodeError::InvalidInput {
@@ -188,7 +188,7 @@ mod tests {
         let request = cfg.encode_request(2, 1, layout);
         prepare(&request, pixels, &crate::budget::MemoryBudget::unbounded())
             .unwrap()
-            .map(|(b, l, _)| (l, b.as_view().as_strided_bytes().to_vec()))
+            .map(|(b, l, _)| (l, b.as_view().to_contiguous_bytes().unwrap().into_owned()))
     }
 
     #[test]
@@ -393,5 +393,39 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn banded_pixel_buf_to_strided_bytes_encodes_identically() {
+        let w = 16u32;
+        let h = 12u32;
+        let fmt =
+            PixelFormat::new(SampleLayout::RGB8, zenpixels_convert::ColorSpace::SRGB).unwrap();
+        let mut single = PixelBuf::new(w, h, fmt.clone()).unwrap();
+        for y in 0..h {
+            let row = single.row_mut(y);
+            for (i, b) in row.iter_mut().enumerate() {
+                *b = ((y as usize * 29 + i * 7) & 0xFF) as u8;
+            }
+        }
+        let mut banded =
+            PixelBuf::new_banded(w, h, fmt, zenpixels_convert::BandSizing::RowsPerBand(4)).unwrap();
+        banded.copy_from(single.as_view()).unwrap();
+        assert!(banded.as_view().as_strided().is_none());
+
+        let (sb, s_stride) = single.as_view().to_strided_bytes().unwrap();
+        let (bb, b_stride) = banded.as_view().to_strided_bytes().unwrap();
+        let cfg = LossyConfig::new(1.0);
+        let jxl_s = cfg
+            .encode_request(w, h, PixelLayout::Rgb8)
+            .with_row_stride(s_stride)
+            .encode(&sb)
+            .unwrap();
+        let jxl_b = cfg
+            .encode_request(w, h, PixelLayout::Rgb8)
+            .with_row_stride(b_stride)
+            .encode(&bb)
+            .unwrap();
+        assert_eq!(jxl_s, jxl_b);
     }
 }

@@ -60,19 +60,11 @@ rust-version = "1.93"
 # bitstreams whose modular global section is empty — the same bitstreams djxl
 # and jxl-rs already accept.
 [patch.crates-io]
-garb = { git = "https://github.com/imazen/garb", rev = "457ff8b9153e9d675a39dc098052b2ffeb6206fa" }
-linear-srgb = { git = "https://github.com/imazen/linear-srgb", rev = "2782cc6a2dbd4efaed95b6650f5f04a677be509e" }
-zenpng = { git = "https://github.com/imazen/zenpng", rev = "a9c119613826e6f16bb5754f693e85ee6e694c83" }
-zenflate = { git = "https://github.com/imazen/zenflate", rev = "a0ea03637a2cc9a193e343018ae2cfb1a6c31edd" }
-# Shared metadata types use the same Git revision as the HDR and JPEG adapters.
-zencodec = { git = "https://github.com/imazen/zencodec", rev = "3a17144386b44ff65a73e08cb37d09ac73cbf243" }
-zenmeta = { git = "https://github.com/imazen/zencodec", rev = "3a17144386b44ff65a73e08cb37d09ac73cbf243" }
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "b82c0969f416513f9b8f02552ce4b254e60b7ee8" }
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "b82c0969f416513f9b8f02552ce4b254e60b7ee8" }
-# Zensim target, zenanalyze, zenpng dev-dep, and older codec-family edges still require 0.3 / zencodec 0.2.
+# zenpixels 0.6.0, zenpixels-convert 0.6.1, zencodec 0.2.0, zenmeta 0.1.0,
+# garb 0.3.0, linear-srgb 0.7.1, and zenflate 0.6.0 resolve from crates.io.
+zenpng = { git = "https://github.com/imazen/zenpng", rev = "14a39390017c35ba817fed035191b981098d8cea" }
+# Zensim target and optional zenmetrics GPU edges still require zenpixels 0.3.
 zenpixels-03 = { package = "zenpixels", git = "https://github.com/imazen/zenpixels", rev = "fde59b96632557592cffa9b7301acd8db96ed078" }
-zenpixels-convert-03 = { package = "zenpixels-convert", git = "https://github.com/imazen/zenpixels", rev = "fde59b96632557592cffa9b7301acd8db96ed078" }
-zencodec-02 = { package = "zencodec", git = "https://github.com/imazen/zencodec", rev = "b0ae9ae2211726c14b7d8fe696fb3c374acc8f83" }
 jxl-oxide = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395e61c1789f70bd1890fb29682e5aca274efa" }
 jxl-color = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395e61c1789f70bd1890fb29682e5aca274efa" }
 jxl-image = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395e61c1789f70bd1890fb29682e5aca274efa" }
@@ -87,33 +79,15 @@ jxl-threadpool = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395
 jxl-jbr = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395e61c1789f70bd1890fb29682e5aca274efa" }
 jxl-oxide-common = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395e61c1789f70bd1890fb29682e5aca274efa" }
 # The JPEG reencoding API uses the paired native JPEG revision.
-zenjpeg = { git = "https://github.com/imazen/zenjpeg", rev = "742f5018d8c50293d1476008f7cd81fc56886839" }
+zenjpeg = { git = "https://github.com/imazen/zenjpeg", rev = "318431b4052cd7577dd0412c72b678416b3e6511" }
 zenjxl-decoder = { git = "https://github.com/imazen/zenjxl-decoder", rev = "71cc45f4d1b1b7c5bcaef5a5c192378150c1cc6c" }
 # Pin the approved pre-allocation accounting API while 0.9.4 is unreleased.
 # A git revision also prevents unrelated local sibling WIP changing the build.
 butteraugli = { git = "https://github.com/imazen/butteraugli", rev = "855009f80a439653fe0ba1ffef7ba7ce654db063" }
-# W44-phase3-B1: GPU butteraugli backend lives in the zenmetrics workspace
-# at `crates/butteraugli-gpu`. `publish = false` so always path-pinned;
-# pulled in via the `gpu-butteraugli` cargo feature in `jxl-encoder/Cargo.toml`.
-butteraugli-gpu = { path = "../zenmetrics/crates/butteraugli-gpu" }
-# cvvdp-gpu lives in the same zenmetrics workspace. Only used by
-# `examples/cvvdp_track_baseline.rs` (RFC `docs/RFC_CVVDP_FORK.md` §5).
-# `publish = false` upstream; path-pinned here.
-cvvdp-gpu = { path = "../zenmetrics/crates/cvvdp-gpu" }
-# zensim-fork Phase 3 (2026-05-25): GPU zensim backend. Path-pinned
-# because zensim-gpu 0.0.1 is `publish = false` (zenmetrics workspace
-# deliverable; Phase 1 commit `1175b49` on zenmetrics master). Wrapped
-# in jxl-encoder via the `zensim-loop-gpu` cargo feature.
-zensim-gpu = { path = "../zenmetrics/crates/zensim-gpu" }
-# zensim 0.3.0 is required transitively by zensim-gpu (its Phase 1
-# `score_from_linear_planes_with_warm_ref_diffmap` delegates to the
-# 0.3-only CPU pipeline). crates.io still serves 0.2.7 as latest, so
-# path-pin to the workspace `~/work/zen/zensimx/zensim` for the
-# zensim-loop / zensim-loop-gpu builds. The jxl-encoder CPU backend
-# (`zensim-loop` feature) also consumes this — APIs we use
-# (`compute_with_ref_and_diffmap_linear_planar`,
-# `precompute_reference_linear_planar`) are stable across 0.2.7 → 0.3,
-# but pinning to 0.3.x here keeps the dep tree consistent with
-# zensim-gpu.
-zensim = { path = "../zensimx/zensim" }
-zenanalyze = { path = "../zenanalyze" }
+# Optional research backends retain the exact source revisions used by the
+# existing CI sibling manifest, without requiring adjacent mutable checkouts.
+butteraugli-gpu = { git = "https://github.com/imazen/zenmetrics", rev = "168bd59be8a483acee29a1c1fea34997d687ba1f" }
+cvvdp-gpu = { git = "https://github.com/imazen/zenmetrics", rev = "168bd59be8a483acee29a1c1fea34997d687ba1f" }
+zensim-gpu = { git = "https://github.com/imazen/zenmetrics", rev = "168bd59be8a483acee29a1c1fea34997d687ba1f" }
+zensim = { git = "https://github.com/imazen/zensimx", rev = "ef588fcc30b0bde3c4469aa0f2a298b38070cce5" }
+zenanalyze = { git = "https://github.com/imazen/zenanalyze", rev = "d21abbdd718ca7c9624eec32af57998bce28b91b" }

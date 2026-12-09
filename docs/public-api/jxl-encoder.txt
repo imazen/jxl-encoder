@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: jxl-encoder.txt 1352 lines (supported surface) | jxl-encoder.features.txt 0 added (features: none) | jxl-encoder.internal.txt 1388 lines (1710 hidden + 188 excluded-feature)
+# files: jxl-encoder.txt 1352 lines (supported surface) | jxl-encoder.features.txt 0 added (features: none) | jxl-encoder.internal.txt 1350 lines (1672 hidden + 188 excluded-feature)
 
 ## summary
 #
@@ -108,7 +108,7 @@ pub api::EncodeError::InvalidConfig
 pub api::EncodeError::InvalidConfig::message: alloc::string::String
 pub api::EncodeError::InvalidInput
 pub api::EncodeError::InvalidInput::message: alloc::string::String
-pub api::EncodeError::Io(std::io::error::Error)
+pub api::EncodeError::Io(core::io::error::Error)
 pub api::EncodeError::JpegParse
 pub api::EncodeError::JpegParse::message: alloc::string::String
 pub api::EncodeError::LimitExceeded
@@ -255,7 +255,7 @@ pub api::AnimationParams::tps_numerator: u32
 pub fn api::EncodeRequest<'a>::encode(self, &[u8]) -> api::Result<alloc::vec::Vec<u8>>
 pub fn api::EncodeRequest<'a>::encode_animation(self, &api::AnimationParams, &[api::AnimationFrame<'_>]) -> api::Result<alloc::vec::Vec<u8>>
 pub fn api::EncodeRequest<'a>::encode_into(self, &[u8], &mut alloc::vec::Vec<u8>) -> api::Result<api::EncodeResult>
-pub fn api::EncodeRequest<'a>::encode_to(self, &[u8], impl std::io::Write) -> api::Result<api::EncodeResult>
+pub fn api::EncodeRequest<'a>::encode_to(self, &[u8], impl core::io::write::Write) -> api::Result<api::EncodeResult>
 pub fn api::EncodeRequest<'a>::encode_with_stats(self, &[u8]) -> api::Result<api::EncodeResult>
 pub fn api::EncodeRequest<'a>::premultiplied_alpha_mode(&self) -> api::PremultipliedAlphaMode
 pub fn api::EncodeRequest<'a>::with_bits_per_sample(self, u32) -> Self
@@ -465,7 +465,7 @@ pub fn api::LosslessConfig::encoder(&self, u32, u32, api::PixelLayout) -> api::R
 pub fn api::LosslessConfig::validate(&self) -> core::result::Result<(), validation::ValidationError>
 pub fn api::LosslessEncoder::finish(self) -> api::Result<alloc::vec::Vec<u8>>
 pub fn api::LosslessEncoder::finish_into(self, &mut alloc::vec::Vec<u8>) -> api::Result<api::EncodeResult>
-pub fn api::LosslessEncoder::finish_to(self, impl std::io::Write) -> api::Result<api::EncodeResult>
+pub fn api::LosslessEncoder::finish_to(self, impl core::io::write::Write) -> api::Result<api::EncodeResult>
 pub fn api::LosslessEncoder::finish_to_seekable(self, impl api::WritableSeek) -> api::Result<api::EncodeResult>
 pub fn api::LosslessEncoder::finish_with_stats(self) -> api::Result<api::EncodeResult>
 pub fn api::LosslessEncoder::height(&self) -> u32
@@ -594,7 +594,7 @@ pub fn api::LossyConfig::encoder(&self, u32, u32, api::PixelLayout) -> api::Resu
 pub fn api::LossyConfig::validate(&self) -> core::result::Result<(), validation::ValidationError>
 pub fn api::LossyEncoder::finish(self) -> api::Result<alloc::vec::Vec<u8>>
 pub fn api::LossyEncoder::finish_into(self, &mut alloc::vec::Vec<u8>) -> api::Result<api::EncodeResult>
-pub fn api::LossyEncoder::finish_to(self, impl std::io::Write) -> api::Result<api::EncodeResult>
+pub fn api::LossyEncoder::finish_to(self, impl core::io::write::Write) -> api::Result<api::EncodeResult>
 pub fn api::LossyEncoder::finish_to_seekable(self, impl api::WritableSeek) -> api::Result<api::EncodeResult>
 pub fn api::LossyEncoder::finish_with_stats(self) -> api::Result<api::EncodeResult>
 pub fn api::LossyEncoder::height(&self) -> u32
@@ -746,7 +746,7 @@ pub EncodeError::InvalidConfig
 pub EncodeError::InvalidConfig::message: alloc::string::String
 pub EncodeError::InvalidInput
 pub EncodeError::InvalidInput::message: alloc::string::String
-pub EncodeError::Io(std::io::error::Error)
+pub EncodeError::Io(core::io::error::Error)
 pub EncodeError::JpegParse
 pub EncodeError::JpegParse::message: alloc::string::String
 pub EncodeError::LimitExceeded
@@ -955,7 +955,7 @@ pub struct EncodeRequest<'a> [also: api]
 pub fn api::EncodeRequest<'a>::encode(self, &[u8]) -> api::Result<alloc::vec::Vec<u8>>
 pub fn api::EncodeRequest<'a>::encode_animation(self, &api::AnimationParams, &[api::AnimationFrame<'_>]) -> api::Result<alloc::vec::Vec<u8>>
 pub fn api::EncodeRequest<'a>::encode_into(self, &[u8], &mut alloc::vec::Vec<u8>) -> api::Result<api::EncodeResult>
-pub fn api::EncodeRequest<'a>::encode_to(self, &[u8], impl std::io::Write) -> api::Result<api::EncodeResult>
+pub fn api::EncodeRequest<'a>::encode_to(self, &[u8], impl core::io::write::Write) -> api::Result<api::EncodeResult>
 pub fn api::EncodeRequest<'a>::encode_with_stats(self, &[u8]) -> api::Result<api::EncodeResult>
 pub fn api::EncodeRequest<'a>::premultiplied_alpha_mode(&self) -> api::PremultipliedAlphaMode
 pub fn api::EncodeRequest<'a>::with_bits_per_sample(self, u32) -> Self
@@ -1141,7 +1141,7 @@ pub fn api::LosslessConfig::validate(&self) -> core::result::Result<(), validati
 pub struct LosslessEncoder [also: api]
 pub fn api::LosslessEncoder::finish(self) -> api::Result<alloc::vec::Vec<u8>>
 pub fn api::LosslessEncoder::finish_into(self, &mut alloc::vec::Vec<u8>) -> api::Result<api::EncodeResult>
-pub fn api::LosslessEncoder::finish_to(self, impl std::io::Write) -> api::Result<api::EncodeResult>
+pub fn api::LosslessEncoder::finish_to(self, impl core::io::write::Write) -> api::Result<api::EncodeResult>
 pub fn api::LosslessEncoder::finish_to_seekable(self, impl api::WritableSeek) -> api::Result<api::EncodeResult>
 pub fn api::LosslessEncoder::finish_with_stats(self) -> api::Result<api::EncodeResult>
 pub fn api::LosslessEncoder::height(&self) -> u32
@@ -1272,7 +1272,7 @@ pub fn api::LossyConfig::validate(&self) -> core::result::Result<(), validation:
 pub struct LossyEncoder [also: api]
 pub fn api::LossyEncoder::finish(self) -> api::Result<alloc::vec::Vec<u8>>
 pub fn api::LossyEncoder::finish_into(self, &mut alloc::vec::Vec<u8>) -> api::Result<api::EncodeResult>
-pub fn api::LossyEncoder::finish_to(self, impl std::io::Write) -> api::Result<api::EncodeResult>
+pub fn api::LossyEncoder::finish_to(self, impl core::io::write::Write) -> api::Result<api::EncodeResult>
 pub fn api::LossyEncoder::finish_to_seekable(self, impl api::WritableSeek) -> api::Result<api::EncodeResult>
 pub fn api::LossyEncoder::finish_with_stats(self) -> api::Result<api::EncodeResult>
 pub fn api::LossyEncoder::height(&self) -> u32
@@ -1315,7 +1315,7 @@ pub const GROUP_DIM: usize
 pub const JXL_SIGNATURE: [u8; 2]
 pub const MAX_FASTER_DECODING: u8 [also: api]
 pub const MAX_PROGRESSIVE_DC: u8 [also: api]
-pub trait WritableSeek: std::io::Write + std::io::Seek [also: api]
+pub trait WritableSeek: core::io::write::Write + core::io::seek::Seek [also: api]
 pub fn calibrated_jxl_quality(f32) -> f32 [also: api]
 pub fn downsample_channel_u8(&[u8], usize, usize, u32) -> alloc::vec::Vec<u8> [also: api]
 pub fn quality_to_distance(f32) -> f32 [also: api]
@@ -1350,7 +1350,7 @@ api::Dct32SearchPolicy: Clone, Copy, Debug, Default, Eq, PartialEq
 api::Dct64SearchPolicy: Clone, Copy, Debug, Default, Eq, PartialEq
 api::DisplayConfig: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 api::EffortGate: Clone, Copy, Debug, Default, Eq, PartialEq
-api::EncodeError: Debug, Display, Error, From<enough::reason::StopReason>, From<std::io::error::Error>, From<validation::ValidationError>
+api::EncodeError: Debug, Display, Error, From<core::io::error::Error>, From<enough::reason::StopReason>, From<validation::ValidationError>
 api::EncodeMode: Clone, Copy, Debug, Default, Eq, PartialEq
 api::EncodeResult: Clone, Debug
 api::EncodeStats: Clone, Debug, Default

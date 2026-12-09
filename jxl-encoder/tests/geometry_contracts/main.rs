@@ -5,8 +5,7 @@
 #[path = "../support/decoded_extras.rs"]
 mod decoded_extras;
 #[cfg(feature = "__expert")]
-#[path = "../support/decoded_frames.rs"]
-mod decoded_frames;
+use decoded_extras::decoded_frames;
 #[path = "../support/decoder_level.rs"]
 mod decoder_level;
 #[cfg(feature = "__expert")]

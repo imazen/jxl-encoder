@@ -8,8 +8,7 @@ mod alpha_samples;
 #[path = "../support/decoded_extras.rs"]
 mod decoded_extras;
 #[cfg(feature = "__expert")]
-#[path = "../support/decoded_frames.rs"]
-mod decoded_frames;
+use decoded_extras::decoded_frames;
 #[cfg(feature = "__expert")]
 #[path = "../support/encoder_policies.rs"]
 mod encoder_policies;
