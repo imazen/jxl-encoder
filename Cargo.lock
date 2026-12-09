@@ -2092,8 +2092,8 @@ dependencies = [
  "jxl-threadpool",
  "jxl-vardct",
  "jxl_transforms 0.4.3",
+ "lcms",
  "linear-srgb 0.6.15",
- "moxcms 0.9.0",
  "moxcms 0.9.2",
  "once_cell",
  "postcard",
@@ -2359,9 +2359,9 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "lcms"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ba0809acf60aa21f0de9213c6b338d444df60d39a7c6b6c45a40b5d38ce89e1a"
+checksum = "c2252c0bcb7c3cee058bc64a6f795920a5fa922acbb69d15edb309eabe45622d"
 dependencies = [
  "archmage",
  "bytemuck",
@@ -2561,15 +2561,6 @@ name = "moxcms"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bb85c154ba489f01b25c0d36ae69a87e4a1c73a72631fc6c0eb6dde34a73e44b"
-dependencies = [
- "num-traits",
- "pxfm",
-]
-
-[[package]]
-name = "moxcms"
-version = "0.9.0"
-source = "git+https://github.com/imazen/moxcms?rev=0425eb09570496c439462a334f116666cb9f39c9#0425eb09570496c439462a334f116666cb9f39c9"
 dependencies = [
  "num-traits",
  "pxfm",

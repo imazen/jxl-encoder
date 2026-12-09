@@ -80,7 +80,7 @@ fn main() {
         let oxide_ok = jxl_oxide::JxlImage::builder()
             .read(reader)
             .ok()
-            .and_then(|mut img| img.render_frame(0).ok())
+            .and_then(|img| img.render_frame(0).ok())
             .map(|render| {
                 let fb = render.image_all_channels();
                 fb.width() == w as usize && fb.height() == h as usize

@@ -16,7 +16,7 @@ jxl-encoder = { path = "../../jxl-encoder" }
 jxl = "0.8.0"
 # Our jxl-rs fork; CI checks out the revision pinned in
 # .github/sibling-revisions.tsv next to this repository.
-zenjxl-decoder = { path = "../../../zenjxl-decoder/zenjxl-decoder" }
+zenjxl-decoder = "0.4.0"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 
 [profile.release]
@@ -25,6 +25,11 @@ debug = 1
 # Unpublished requirements of jxl-encoder on main: the workspace root's
 # patch table, paths rebased to this directory. Keep in sync with it.
 [patch.crates-io]
+# zenpixels 0.6.0, zenpixels-convert 0.6.1, zencodec 0.2.0, zenmeta 0.1.0,
+# garb 0.3.0, linear-srgb 0.7.1, and zenflate 0.6.0 resolve from crates.io.
+zenpng = { git = "https://github.com/imazen/zenpng", rev = "14a39390017c35ba817fed035191b981098d8cea" }
+# Zensim target and optional zenmetrics GPU edges still require zenpixels 0.3.
+zenpixels-03 = { package = "zenpixels", git = "https://github.com/imazen/zenpixels", rev = "fde59b96632557592cffa9b7301acd8db96ed078" }
 jxl-oxide = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395e61c1789f70bd1890fb29682e5aca274efa" }
 jxl-color = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395e61c1789f70bd1890fb29682e5aca274efa" }
 jxl-image = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395e61c1789f70bd1890fb29682e5aca274efa" }
@@ -38,11 +43,17 @@ jxl-vardct = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395e61c
 jxl-threadpool = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395e61c1789f70bd1890fb29682e5aca274efa" }
 jxl-jbr = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395e61c1789f70bd1890fb29682e5aca274efa" }
 jxl-oxide-common = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395e61c1789f70bd1890fb29682e5aca274efa" }
-zenjpeg = { path = "../../../zenjpeg/zenjpeg" }
-zenjxl-decoder = { path = "../../../zenjxl-decoder/zenjxl-decoder" }
-butteraugli = { git = "https://github.com/imazen/butteraugli", rev = "d2466a4eaad67f8008838c0caa452484300214ca" }
-butteraugli-gpu = { path = "../../../zenmetrics/crates/butteraugli-gpu" }
-cvvdp-gpu = { path = "../../../zenmetrics/crates/cvvdp-gpu" }
-zensim-gpu = { path = "../../../zenmetrics/crates/zensim-gpu" }
-zensim = { path = "../../../zensimx/zensim" }
-zenanalyze = { path = "../../../zenanalyze" }
+# The JPEG reencoding API uses the paired native JPEG revision.
+zenjpeg = { git = "https://github.com/imazen/zenjpeg", rev = "318431b4052cd7577dd0412c72b678416b3e6511" }
+zenjxl-decoder = { git = "https://github.com/imazen/zenjxl-decoder", rev = "71cc45f4d1b1b7c5bcaef5a5c192378150c1cc6c" }
+# Pin the approved pre-allocation accounting API while 0.9.4 is unreleased.
+# A git revision also prevents unrelated local sibling WIP changing the build.
+butteraugli = { git = "https://github.com/imazen/butteraugli", rev = "855009f80a439653fe0ba1ffef7ba7ce654db063" }
+# Optional research backends retain the exact source revisions used by the
+# existing CI sibling manifest, without requiring adjacent mutable checkouts.
+butteraugli-gpu = { git = "https://github.com/imazen/zenmetrics", rev = "168bd59be8a483acee29a1c1fea34997d687ba1f" }
+cvvdp-gpu = { git = "https://github.com/imazen/zenmetrics", rev = "168bd59be8a483acee29a1c1fea34997d687ba1f" }
+zensim-gpu = { git = "https://github.com/imazen/zenmetrics", rev = "168bd59be8a483acee29a1c1fea34997d687ba1f" }
+zensim = { git = "https://github.com/imazen/zensimx", rev = "ef588fcc30b0bde3c4469aa0f2a298b38070cce5" }
+zenanalyze = { git = "https://github.com/imazen/zenanalyze", rev = "d21abbdd718ca7c9624eec32af57998bce28b91b" }
+zenpredict = { git = "https://github.com/imazen/zenanalyze", rev = "8bf61bc96ab05a7a88d2fa93c00cf0613eb24ae3" }

@@ -15,7 +15,7 @@ categories = ["multimedia::images", "multimedia::encoding"]
 # `readme` (../README.crates.md, the generated crates.io README) is always
 # packaged by cargo even though it lives at the workspace root, outside this
 # include whitelist. The GitHub README.md stays at the repo root only.
-include = ["/src/**", "/examples/*.rs", "/examples/distance_targeting_probe/decode.rs", "/examples/zensim_diffmap_rd/*.rs", "/tests/*.rs", "/tests/it/**", "/tests/contracts/**", "/tests/alpha_contracts/**", "/tests/geometry_contracts/**", "/tests/color_contracts/**", "/tests/env_overrides/**", "/tests/support/**", "/tests/*.txt", "/tests/fixtures/*.hex", "/tests/fixtures/CMYK_PROFILE.md", "/LICENSE*"]
+include = ["/src/**", "/LICENSE*"]
 # Disable example auto-discovery so internal-only tools (e.g. picker oracle
 # calibration harnesses with sibling-repo path deps) don't break out-of-tree
 # CI builds. Examples must be listed explicitly via [[example]] below.
@@ -31,9 +31,8 @@ autotests = false
 # [patch.crates-io] retains CI's exact source revision until 0.2.0 publishes.
 zenanalyze = { version = "0.2.0", optional = true }
 enough = "0.4.3"
-# CMYK conversion uses the verified private original-LUT repairs; the
-# separate RGB conversion selects its CMS through zenpixels-convert.
-moxcms = { version = "=0.9.0", git = "https://github.com/imazen/moxcms", rev = "0425eb09570496c439462a334f116666cb9f39c9", optional = true, default-features = false, features = ["options", "extended_range", "any_to_any"] }
+# CMYK profile conversion uses our pure-Rust Little CMS 2.20 port (imazen/lcms).
+lcms = { version = "0.1.2", optional = true }
 # Keep the float RGB ICC settings used before the pixel 0.5 migration.
 moxcms-extended = { package = "moxcms", version = "=0.9.2", default-features = false, features = ["options", "extended_range"], optional = true }
 zenpixels-convert = { version = ">=0.6.0, <0.7.0", default-features = false }
@@ -81,7 +80,7 @@ fast-ssim2 = { version = "0.7.1", features = ["imgref"], optional = true }
 # 372-class paths (substrate-probe gated).
 zensim = { version = "0.3.0", optional = true, features = ["custom-profiles", "feature-regime-v2"] }
 # Match zensim's runtime type; candidate inference stays on BakeScorer.
-zenpredict = { version = "0.2.0", git = "https://github.com/imazen/zenanalyze", rev = "8bf61bc96ab05a7a88d2fa93c00cf0613eb24ae3", optional = true }
+zenpredict = { version = "0.2.0", optional = true }
 serde_json = { version = "1.0.150", optional = true }
 sha2 = { version = "0.11.0", optional = true }
 # zensim-fork Phase 3 (2026-05-25): GPU zensim backend for the perceptual
@@ -139,7 +138,7 @@ cvvdp-cpu = { package = "cvvdp", version = "0.1.0", git = "https://github.com/im
 [features]
 # W44-231 learned qf-seed sub-band admission (see vardct/learned_admission.rs)
 learned-admission = ["dep:zenanalyze", "std"]
-std = ["thiserror/std", "archmage/std", "jxl_simd/std", "dep:moxcms"]
+std = ["thiserror/std", "archmage/std", "jxl_simd/std", "dep:lcms"]
 # Dev-only: archmage/testable_dispatch lets benches/tier_isolation.rs disable
 # the baseline SIMD token (NEON on aarch64) so the scalar arm is real rather
 # than a second measurement of the SIMD path.
@@ -430,7 +429,7 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 # jxl-rs (github.com/lilith/jxl-rs) is the PRIMARY decoder for roundtrip tests
 jxl = "0.4.0"
 # ICC regressions include 4 MB profiles, beyond the old decoder's fixed cap.
-jxl-current = { package = "jxl", version = "0.8.0", git = "https://github.com/imazen/jxl-rs-v08", rev = "f9d860756843e813663d51335e8ac11f83d07c09" }
+jxl-current = { package = "jxl", git = "https://github.com/imazen/jxl-rs-v08", rev = "f9d860756843e813663d51335e8ac11f83d07c09" }
 jxl_transforms = "0.4.0"
 # jxl-oxide is secondary — always test jxl-rs first
 jxl-oxide = "0.12.6"

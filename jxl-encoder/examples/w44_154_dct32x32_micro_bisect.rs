@@ -664,7 +664,7 @@ fn main() {
     for v in VARIANTS {
         let s = total_stats.get(v.0).unwrap();
         let (delta, n, fto, otf, ssim2_sum, ssim2_min, ssim2_max) = *s;
-        let avg = if n > 0 { delta as f64 / n as f64 } else { 0.0 };
+        let _avg = if n > 0 { delta as f64 / n as f64 } else { 0.0 };
         let ssim2_avg = if n > 0 && v.0 != "A_dct32_124_w148" {
             ssim2_sum / n as f64
         } else {
