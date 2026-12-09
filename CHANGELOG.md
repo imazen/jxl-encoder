@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### QUEUED BREAKING CHANGES
+
+#### jxl-encoder
+
+- Align native conversion, the shared Orientation identity and checked HDR
+  gain-map metadata with zenpixels 0.6. The serializer uses the matching
+  zenmeta 0.1 contract; historical development/oracle cohorts stay independent.
+
+### Changes
+
+- Pin development and optional research dependencies to the same immutable
+  revisions as CI, removing the need for sibling source paths without changing
+  feature definitions or encoder algorithms.
+
 ### Breaking Changes (0.5.0)
 - **`jxl-encoder-simd` 0.5.0 minimal-surface hard break (replaces #141):**
   - Removed all 104 root token-taking tier exports (`*_avx2`, `*_neon`, `*_wasm128`) and all 4 re-exported `archmage` token/trait names (`SimdToken`, `X64V3Token`, `NeonToken`, `Wasm128Token`) with zero deprecation shims.

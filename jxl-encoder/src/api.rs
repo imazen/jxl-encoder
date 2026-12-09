@@ -6971,15 +6971,18 @@ impl<'a> EncodeRequest<'a> {
                 if let Some(color) = &mut color_encoding {
                     color.want_icc = metadata.icc_profile.is_some();
                 }
+                let (strided_bytes, row_stride) = view
+                    .to_strided_bytes()
+                    .map_err(canonicalize::canonicalization_error)?;
                 let request = EncodeRequest {
                     layout,
-                    row_stride: Some(view.stride_bytes()),
+                    row_stride: Some(row_stride),
                     bits_per_sample,
                     color_encoding,
                     metadata: Some(&metadata),
                     ..self
                 };
-                return request.encode_prepared(view.as_strided_bytes(), preflight);
+                return request.encode_prepared(&strided_bytes, preflight);
             }
         }
         self.encode_prepared(pixels, preflight)

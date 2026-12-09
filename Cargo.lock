@@ -572,6 +572,7 @@ dependencies = [
 [[package]]
 name = "butteraugli-gpu"
 version = "0.0.1"
+source = "git+https://github.com/imazen/zenmetrics?rev=168bd59be8a483acee29a1c1fea34997d687ba1f#168bd59be8a483acee29a1c1fea34997d687ba1f"
 dependencies = [
  "enough",
  "zenforks-cubecl",
@@ -1020,6 +1021,7 @@ dependencies = [
 [[package]]
 name = "cvvdp"
 version = "0.1.0"
+source = "git+https://github.com/imazen/zenmetrics?rev=168bd59be8a483acee29a1c1fea34997d687ba1f#168bd59be8a483acee29a1c1fea34997d687ba1f"
 dependencies = [
  "archmage",
  "magetypes",
@@ -1030,6 +1032,7 @@ dependencies = [
 [[package]]
 name = "cvvdp-gpu"
 version = "0.0.1"
+source = "git+https://github.com/imazen/zenmetrics?rev=168bd59be8a483acee29a1c1fea34997d687ba1f#168bd59be8a483acee29a1c1fea34997d687ba1f"
 dependencies = [
  "cvvdp",
  "enough",
@@ -1574,12 +1577,22 @@ dependencies = [
 [[package]]
 name = "garb"
 version = "0.2.9"
-source = "git+https://github.com/imazen/garb?rev=457ff8b9153e9d675a39dc098052b2ffeb6206fa#457ff8b9153e9d675a39dc098052b2ffeb6206fa"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e0734bf365f566a14a7a4898f9907c3292030fa0c6bbc68ec85c57f9d2eddee5"
 dependencies = [
  "archmage",
  "bytemuck",
  "magetypes",
  "pastey 0.2.3",
+]
+
+[[package]]
+name = "garb"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ce29d5e0ef3d0073d8925ac410f010313e7a402436b0cbbf7e42eec95f751c1"
+dependencies = [
+ "archmage",
 ]
 
 [[package]]
@@ -2079,7 +2092,7 @@ dependencies = [
  "jxl-threadpool",
  "jxl-vardct",
  "jxl_transforms 0.4.3",
- "linear-srgb",
+ "linear-srgb 0.6.15",
  "moxcms 0.9.0",
  "moxcms 0.9.2",
  "once_cell",
@@ -2100,7 +2113,7 @@ dependencies = [
  "zenjxl-decoder 0.3.10",
  "zenjxl-decoder 0.4.0",
  "zenmeta",
- "zenpixels-convert 0.5.0",
+ "zenpixels-convert",
  "zenpng",
  "zenpredict",
  "zenpsy-api",
@@ -2418,11 +2431,23 @@ dependencies = [
 
 [[package]]
 name = "linear-srgb"
-version = "0.6.13"
-source = "git+https://github.com/imazen/linear-srgb?rev=2782cc6a2dbd4efaed95b6650f5f04a677be509e#2782cc6a2dbd4efaed95b6650f5f04a677be509e"
+version = "0.6.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c78311da2a69cea1b2c7e23da07684ad024f0fdd13d96da300a19a3cf361cd13"
 dependencies = [
  "archmage",
- "bytemuck",
+ "magemath",
+ "magetypes",
+ "num-traits",
+]
+
+[[package]]
+name = "linear-srgb"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f0875925502bc058e2420f09a1bf5ec90f27f73837e8ba8f485c999f3933729"
+dependencies = [
+ "archmage",
  "magemath",
  "magetypes",
  "num-traits",
@@ -4738,13 +4763,14 @@ dependencies = [
 [[package]]
 name = "zenanalyze"
 version = "0.2.0"
+source = "git+https://github.com/imazen/zenanalyze?rev=d21abbdd718ca7c9624eec32af57998bce28b91b#d21abbdd718ca7c9624eec32af57998bce28b91b"
 dependencies = [
  "archmage",
- "garb",
- "linear-srgb",
+ "garb 0.2.9",
+ "linear-srgb 0.6.15",
  "magetypes",
- "zenpixels 0.3.1",
- "zenpixels-convert 0.3.1",
+ "zenpixels 0.6.0",
+ "zenpixels-convert",
 ]
 
 [[package]]
@@ -4784,34 +4810,22 @@ dependencies = [
 [[package]]
 name = "zencodec"
 version = "0.2.0"
-source = "git+https://github.com/imazen/zencodec?rev=b0ae9ae2211726c14b7d8fe696fb3c374acc8f83#b0ae9ae2211726c14b7d8fe696fb3c374acc8f83"
-dependencies = [
- "almost-enough",
- "enough",
- "how-far",
- "libm",
- "spin 0.12.3",
- "whereat",
- "zenpixels 0.3.1",
-]
-
-[[package]]
-name = "zencodec"
-version = "0.3.0"
-source = "git+https://github.com/imazen/zencodec?rev=3a17144386b44ff65a73e08cb37d09ac73cbf243#3a17144386b44ff65a73e08cb37d09ac73cbf243"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dab4e272f3da44a1570399832108007da33b25651b5ede25f52aaeb0cd4b8848"
 dependencies = [
  "bytemuck",
  "enough",
  "how-far",
  "spin 0.12.3",
  "whereat",
- "zenpixels 0.5.0",
+ "zenpixels 0.6.0",
 ]
 
 [[package]]
 name = "zenflate"
-version = "0.4.1"
-source = "git+https://github.com/imazen/zenflate?rev=a0ea03637a2cc9a193e343018ae2cfb1a6c31edd#a0ea03637a2cc9a193e343018ae2cfb1a6c31edd"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0009f72be513a6c97ad44ed5f5090715922700aae9bfebf4c2934a0a773e2cf0"
 dependencies = [
  "archmage",
  "enough",
@@ -4959,18 +4973,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "zenhash"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7bea930ffe448288370027407f7e996a9c478c7101b6b802f7c72bc5761b2902"
+dependencies = [
+ "archmage",
+ "whereat",
+]
+
+[[package]]
 name = "zenjpeg"
 version = "0.9.0"
-source = "git+https://github.com/imazen/zenjpeg?rev=742f5018d8c50293d1476008f7cd81fc56886839#742f5018d8c50293d1476008f7cd81fc56886839"
+source = "git+https://github.com/imazen/zenjpeg?rev=318431b4052cd7577dd0412c72b678416b3e6511#318431b4052cd7577dd0412c72b678416b3e6511"
 dependencies = [
  "aligned-vec",
  "archmage",
  "bytemuck",
  "enough",
- "garb",
+ "garb 0.2.9",
  "how-far",
  "imgref",
- "linear-srgb",
+ "linear-srgb 0.6.15",
  "magetypes",
  "memchr",
  "rayon",
@@ -4979,10 +5003,10 @@ dependencies = [
  "thiserror 2.0.21",
  "tinyvec",
  "whereat",
- "zencodec 0.3.0",
+ "zencodec",
  "zenmeta",
- "zenpixels 0.5.0",
- "zenyuv 0.1.3 (git+https://github.com/imazen/zenjpeg?rev=742f5018d8c50293d1476008f7cd81fc56886839)",
+ "zenpixels 0.6.0",
+ "zenyuv 0.1.3 (git+https://github.com/imazen/zenjpeg?rev=318431b4052cd7577dd0412c72b678416b3e6511)",
 ]
 
 [[package]]
@@ -5100,16 +5124,18 @@ dependencies = [
 
 [[package]]
 name = "zenmeta"
-version = "0.2.0"
-source = "git+https://github.com/imazen/zencodec?rev=3a17144386b44ff65a73e08cb37d09ac73cbf243#3a17144386b44ff65a73e08cb37d09ac73cbf243"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f48f9eb3cc5b843c3fdb6186e3fb06b4f08f602c94a7d6d5d1fff0c971afe0f7"
 dependencies = [
- "zencodec 0.3.0",
- "zenpixels 0.5.0",
+ "zencodec",
+ "zenpixels 0.6.0",
 ]
 
 [[package]]
 name = "zenmetrics-gpu-core"
 version = "0.0.1"
+source = "git+https://github.com/imazen/zenmetrics?rev=168bd59be8a483acee29a1c1fea34997d687ba1f#168bd59be8a483acee29a1c1fea34997d687ba1f"
 dependencies = [
  "zenforks-cubecl",
 ]
@@ -5120,19 +5146,6 @@ version = "0.3.1"
 source = "git+https://github.com/imazen/zenpixels?rev=fde59b96632557592cffa9b7301acd8db96ed078#fde59b96632557592cffa9b7301acd8db96ed078"
 dependencies = [
  "bytemuck",
- "imgref",
- "rgb",
- "whereat",
-]
-
-[[package]]
-name = "zenpixels"
-version = "0.5.0"
-source = "git+https://github.com/imazen/zenpixels?rev=b82c0969f416513f9b8f02552ce4b254e60b7ee8#b82c0969f416513f9b8f02552ce4b254e60b7ee8"
-dependencies = [
- "bytemuck",
- "imgref",
- "rgb",
  "whereat",
 ]
 
@@ -5143,61 +5156,46 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5f655a3e7017a7ea205a3cf821c94273d81b5297b41c7ebfb7541e29aa800f6e"
 dependencies = [
  "bytemuck",
- "whereat",
-]
-
-[[package]]
-name = "zenpixels-convert"
-version = "0.3.1"
-source = "git+https://github.com/imazen/zenpixels?rev=fde59b96632557592cffa9b7301acd8db96ed078#fde59b96632557592cffa9b7301acd8db96ed078"
-dependencies = [
- "archmage",
- "bytemuck",
- "garb",
- "libm",
- "linear-srgb",
- "lz4_flex",
- "magetypes",
- "once_cell",
- "paste",
+ "imgref",
  "rgb",
  "whereat",
- "zenpixels 0.3.1",
+ "zenhash",
 ]
 
 [[package]]
 name = "zenpixels-convert"
-version = "0.5.0"
-source = "git+https://github.com/imazen/zenpixels?rev=b82c0969f416513f9b8f02552ce4b254e60b7ee8#b82c0969f416513f9b8f02552ce4b254e60b7ee8"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ba6cb037b9ac2b1813d3e389d001555d8b76255957ebfb83c87479e319e1ef69"
 dependencies = [
  "archmage",
  "bytemuck",
  "enough",
- "garb",
+ "garb 0.3.0",
  "how-far",
  "lcms",
  "libm",
- "linear-srgb",
+ "linear-srgb 0.7.1",
  "lz4_flex",
  "magemath",
  "magetypes",
  "once_cell",
  "whereat",
- "zenpixels 0.5.0",
+ "zenpixels 0.6.0",
 ]
 
 [[package]]
 name = "zenpng"
 version = "0.2.0"
-source = "git+https://github.com/imazen/zenpng?rev=a9c119613826e6f16bb5754f693e85ee6e694c83#a9c119613826e6f16bb5754f693e85ee6e694c83"
+source = "git+https://github.com/imazen/zenpng?rev=14a39390017c35ba817fed035191b981098d8cea#14a39390017c35ba817fed035191b981098d8cea"
 dependencies = [
  "almost-enough",
  "archmage",
  "bytemuck",
  "enough",
- "garb",
+ "garb 0.3.0",
  "imgref",
- "linear-srgb",
+ "linear-srgb 0.7.1",
  "magetypes",
  "memchr",
  "rgb",
@@ -5205,10 +5203,11 @@ dependencies = [
  "safe_unaligned_simd",
  "thiserror 2.0.21",
  "whereat",
- "zencodec 0.2.0",
+ "zencodec",
  "zenflate",
- "zenpixels 0.3.1",
- "zenpixels-convert 0.3.1",
+ "zenmeta",
+ "zenpixels 0.6.0",
+ "zenpixels-convert",
 ]
 
 [[package]]
@@ -5242,7 +5241,7 @@ dependencies = [
  "archmage",
  "imgref",
  "libm",
- "linear-srgb",
+ "linear-srgb 0.6.15",
  "magetypes",
  "rgb",
  "safe_unaligned_simd",
@@ -5254,6 +5253,7 @@ dependencies = [
 [[package]]
 name = "zensim"
 version = "0.3.0"
+source = "git+https://github.com/imazen/zensimx?rev=ef588fcc30b0bde3c4469aa0f2a298b38070cce5#ef588fcc30b0bde3c4469aa0f2a298b38070cce5"
 dependencies = [
  "archmage",
  "archmage-macros",
@@ -5261,7 +5261,7 @@ dependencies = [
  "enough",
  "imgref",
  "libm",
- "linear-srgb",
+ "linear-srgb 0.6.15",
  "magetypes",
  "rayon",
  "rgb",
@@ -5273,6 +5273,7 @@ dependencies = [
 [[package]]
 name = "zensim-experimental"
 version = "0.1.0"
+source = "git+https://github.com/imazen/zensimx?rev=ef588fcc30b0bde3c4469aa0f2a298b38070cce5#ef588fcc30b0bde3c4469aa0f2a298b38070cce5"
 dependencies = [
  "zensim",
 ]
@@ -5280,6 +5281,7 @@ dependencies = [
 [[package]]
 name = "zensim-gpu"
 version = "0.0.1"
+source = "git+https://github.com/imazen/zenmetrics?rev=168bd59be8a483acee29a1c1fea34997d687ba1f#168bd59be8a483acee29a1c1fea34997d687ba1f"
 dependencies = [
  "enough",
  "zenforks-cubecl",
@@ -5290,6 +5292,7 @@ dependencies = [
 [[package]]
 name = "zensim-target"
 version = "0.1.0"
+source = "git+https://github.com/imazen/zensimx?rev=ef588fcc30b0bde3c4469aa0f2a298b38070cce5#ef588fcc30b0bde3c4469aa0f2a298b38070cce5"
 dependencies = [
  "almost-enough",
  "anyhow",
@@ -5313,7 +5316,7 @@ checksum = "6eca8f745696b57918b5529772fa7d0c112a07c86269277928bae2fd1d7aabae"
 dependencies = [
  "archmage",
  "libm",
- "linear-srgb",
+ "linear-srgb 0.6.15",
  "magetypes",
  "safe_unaligned_simd",
 ]
@@ -5321,14 +5324,14 @@ dependencies = [
 [[package]]
 name = "zenyuv"
 version = "0.1.3"
-source = "git+https://github.com/imazen/zenjpeg?rev=742f5018d8c50293d1476008f7cd81fc56886839#742f5018d8c50293d1476008f7cd81fc56886839"
+source = "git+https://github.com/imazen/zenjpeg?rev=318431b4052cd7577dd0412c72b678416b3e6511#318431b4052cd7577dd0412c72b678416b3e6511"
 dependencies = [
  "archmage",
  "imgref",
  "libm",
- "linear-srgb",
  "magetypes",
  "safe_unaligned_simd",
+ "whereat",
 ]
 
 [[package]]

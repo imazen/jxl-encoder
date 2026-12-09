@@ -7148,3 +7148,28 @@ large-area runtime retain separate verdicts and must not be inferred from those
 selected passes. Current evidence and remaining exception regions live in
 [the controller contract](docs/RATE_CONTROL_CONTRACT.md). This API goes through
 its assigned review PR; no release is authorized by this change.
+
+## Known Bugs: native pixel 0.6 contract alignment (resolved 2026-12-06)
+
+[RESOLVED] The native converter's former `<0.6` bound made its reexported
+Orientation incompatible with a pixel 0.6 caller. Its extracted checked
+ISO gain-map metadata also belonged to the old pixel cohort when consumed by
+an aligned serializer. Native conversion now admits `>=0.6,<0.7` and uses the
+paired zenmeta 0.1 metadata contract. Existing framework 0.3/0.2 and pixel
+0.5/0.3 development controls remain separate; no enum cast, float metadata
+bridge, channel-arity change or numerical encoder/RDO edit is required.
+The existing native orientation and gain-map color contract targets remain
+the qualification gates, including their exact stored/displayed samples,
+ISO fractions/headroom/color checks and independent libjxl readers. The
+consolidated test harnesses run these existing orientation and gain-map
+fixtures with libjxl 0.13.
+Root research/dev dependencies use the exact source revisions already listed
+by CI, through git rather than adjacent mutable checkouts. Feature definitions
+and historical oracle pins are unchanged.
+
+The two consolidated modules pass all 19 selected tests on the 0.5.0
+publication base. Strict Clippy passes the library and both harnesses.
+At `a2052e1e`, the color harness failed strict Clippy because it loaded
+`decoded_frames.rs` directly and through `decoded_extras.rs`. The bundled test
+roots now import the helper from `decoded_extras`. The default-disabled CMYK
+root only uses `decoded_extras`, so its redundant module is removed.

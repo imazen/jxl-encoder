@@ -46,6 +46,21 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
+        jpeg_args=()
+        if [[ "$RUNNER_OS" != Linux || "$RUNNER_ARCH" != X64 ]]; then
+          nice -n 19 cmake -S .ci-libjxl/source/third_party/libjpeg-turbo -B .ci-libjxl/jpeg-build \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DENABLE_STATIC=ON -DENABLE_SHARED=OFF \
+            -DWITH_TURBOJPEG=OFF -DWITH_SIMD=OFF
+          nice -n 19 cmake --build .ci-libjxl/jpeg-build --target jpeg-static --parallel 4
+          mkdir -p .ci-libjxl/jpeg-include
+          cp .ci-libjxl/source/third_party/libjpeg-turbo/{jpeglib.h,jmorecfg.h,jerror.h} .ci-libjxl/jpeg-include/
+          cp .ci-libjxl/jpeg-build/jconfig.h .ci-libjxl/jpeg-include/
+          test -s .ci-libjxl/jpeg-build/libjpeg.a
+          jpeg_args=(-DCMAKE_REQUIRE_FIND_PACKAGE_JPEG=ON
+            "-DJPEG_INCLUDE_DIR=$PWD/.ci-libjxl/jpeg-include"
+            "-DJPEG_LIBRARY_RELEASE=$PWD/.ci-libjxl/jpeg-build/libjpeg.a")
+        fi
         nice -n 19 cmake -S .ci-libjxl/source -B .ci-libjxl/build \
           -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF \
           -DJPEGXL_ENABLE_TOOLS=ON -DJPEGXL_ENABLE_BENCHMARK=OFF \
@@ -53,7 +68,7 @@ runs:
           -DJPEGXL_ENABLE_OPENEXR=OFF -DJPEGXL_ENABLE_SJPEG=OFF \
           -DJPEGXL_ENABLE_DOXYGEN=OFF -DJPEGXL_ENABLE_MANPAGES=OFF \
           -DJPEGXL_BUNDLE_LIBPNG=ON -DJPEGXL_ENABLE_SKCMS=ON \
-          -DCMAKE_PROJECT_INCLUDE="$GITHUB_WORKSPACE/scripts/libjxl_original_profile.cmake"
+          -DCMAKE_PROJECT_INCLUDE="$GITHUB_WORKSPACE/scripts/libjxl_original_profile.cmake" "${jpeg_args[@]}"
         mkdir -p .ci-libjxl/tools
         if [[ "$RUNNER_OS" != Linux || "$RUNNER_ARCH" != X64 ]]; then
           nice -n 19 cmake --build .ci-libjxl/build --target cjxl djxl --parallel 4
@@ -76,6 +91,23 @@ runs:
         $replacement = 'set(ZLIB_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/zlib;${CMAKE_CURRENT_BINARY_DIR}/zlib")'
         [IO.File]::WriteAllText($cmakeFile, $cmakeText.Replace($needle, $replacement))
         $cmakeArch = if ($env:RUNNER_ARCH -eq 'ARM64') { 'ARM64' } else { 'x64' }
+        $jpegArgs = @()
+        if ($env:RUNNER_ARCH -eq 'ARM64') {
+          cmake -S .ci-libjxl/source/third_party/libjpeg-turbo -B .ci-libjxl/jpeg-build -G 'Visual Studio 18 2026' -A ARM64 `
+            '-DCMAKE_POLICY_VERSION_MINIMUM=3.5' -DENABLE_STATIC=ON -DENABLE_SHARED=OFF `
+            -DWITH_TURBOJPEG=OFF -DWITH_SIMD=OFF -DWITH_CRT_DLL=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build .ci-libjxl/jpeg-build --config Release --target jpeg-static --parallel 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force .ci-libjxl/jpeg-include | Out-Null
+          foreach ($header in @('jpeglib.h', 'jmorecfg.h', 'jerror.h')) {
+            Copy-Item ".ci-libjxl/source/third_party/libjpeg-turbo/$header" .ci-libjxl/jpeg-include/
+          }
+          Copy-Item .ci-libjxl/jpeg-build/jconfig.h .ci-libjxl/jpeg-include/
+          $jpegLibrary = (Resolve-Path .ci-libjxl/jpeg-build/Release/jpeg-static.lib).Path
+          $jpegInclude = (Resolve-Path .ci-libjxl/jpeg-include).Path
+          $jpegArgs = @('-DCMAKE_REQUIRE_FIND_PACKAGE_JPEG=ON', "-DJPEG_INCLUDE_DIR=$jpegInclude", "-DJPEG_LIBRARY_RELEASE=$jpegLibrary")
+        }
         cmake -S .ci-libjxl/source -B .ci-libjxl/build -G 'Visual Studio 18 2026' -A $cmakeArch `
           -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF `
           -DJPEGXL_ENABLE_TOOLS=ON -DJPEGXL_ENABLE_BENCHMARK=OFF `
@@ -83,7 +115,7 @@ runs:
           -DJPEGXL_ENABLE_OPENEXR=OFF -DJPEGXL_ENABLE_SJPEG=OFF `
           -DJPEGXL_ENABLE_DOXYGEN=OFF -DJPEGXL_ENABLE_MANPAGES=OFF `
           -DJPEGXL_BUNDLE_LIBPNG=ON -DJPEGXL_ENABLE_SKCMS=ON `
-          -DCMAKE_PROJECT_INCLUDE="$env:GITHUB_WORKSPACE/scripts/libjxl_original_profile.cmake"
+          -DCMAKE_PROJECT_INCLUDE="$env:GITHUB_WORKSPACE/scripts/libjxl_original_profile.cmake" @jpegArgs
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $targets = @('jxl-original-profile', 'jxl-cmyk-frames')
         if ($env:RUNNER_ARCH -eq 'ARM64') { $targets += @('cjxl', 'djxl') }
@@ -134,3 +166,14 @@ runs:
           echo "$key=$scratch_path" >> "$GITHUB_ENV"
         done
         echo "JXL_ENCODER_OUTPUT_DIR=$scratch_path/output/jxl-encoder" >> "$GITHUB_ENV"
+
+    - name: Verify exact JPEG reconstruction capability
+      shell: bash
+      run: |
+        set -euo pipefail
+        scratch=$(mktemp -d)
+        trap 'rm -rf -- "$scratch"' EXIT
+        source_jpeg=jxl-encoder/tests/fixtures/jbrd/meta_a_exif.jpg
+        "$CJXL_PATH" "$source_jpeg" "$scratch/check.jxl" --lossless_jpeg=1 --num_threads=1
+        "$DJXL_PATH" "$scratch/check.jxl" "$scratch/check.jpg" --reconstruct_jpeg --num_threads=1
+        cmp "$source_jpeg" "$scratch/check.jpg"
