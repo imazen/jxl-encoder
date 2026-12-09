@@ -426,7 +426,7 @@ serde = { version = "1.0.228", features = ["derive"] }
 # excluding the 3.x-pulling `0.3.x`) keeps `alloc-no-stdlib` on 2.x in
 # Cargo.toml — durable regardless of `--locked` or future upstream drift.
 alloc-stdlib = "0.3.0"
-image = "0.25.10"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "pnm", "bmp", "webp", "tiff", "gif"] }
 # jxl-rs (github.com/lilith/jxl-rs) is the PRIMARY decoder for roundtrip tests
 jxl = "0.4.0"
 # ICC regressions include 4 MB profiles, beyond the old decoder's fixed cap.
@@ -467,14 +467,7 @@ zenbench = "0.1.12"
 # (used by `tests/nonfinite_xyb_repro.rs` to exercise scalar / SSE / AVX2 / etc.
 # fallback paths on the trigger fixtures).
 archmage = { version = "0.9.33", default-features = false, features = ["macros", "std"] }
-# cvvdp-vs-buttloop tracking baseline harness (docs/RFC_CVVDP_FORK.md §5).
-# Path-pinned via workspace [patch.crates-io] to the sibling zenmetrics
-# checkout. Only consumed by `examples/cvvdp_track_baseline.rs`.
-# 64-bit-only: cvvdp-gpu sizes an 8 GiB VRAM budget in usize, which does
-# not compile on 32-bit targets (i686/armv7 cross). The example is only
-# built by 64-bit `cargo test` runs, so nothing is lost on 32-bit.
-[target.'cfg(target_pointer_width = "64")'.dev-dependencies]
-cvvdp-gpu = { version = "0.0.1", default-features = false, features = ["cuda", "cubecl-types"] }
+# cvvdp-gpu is an optional dependency behind the `cvvdp-loop` feature (GPU examples declare required-features).
 
 # codec-corpus uses fd-lock which doesn't compile on WASM
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
@@ -1880,7 +1873,7 @@ required-features = ["__expert", "butteraugli-loop", "cvvdp-loop", "ssim2-loop",
 [[example]]
 name = "zensim_calibration_seed"
 path = "examples/zensim_calibration_seed.rs"
-required-features = ["__expert", "butteraugli-loop", "zensim-loop", "ssim2-loop", "parallel"]
+required-features = ["__expert", "butteraugli-loop", "cvvdp-loop", "zensim-loop", "ssim2-loop", "parallel"]
 
 # Diffmap RD harness (#38, 2026-05-27): encode a corpus with a chosen
 # perceptual-loop metric/diffmap, save decoded outputs + manifest for the

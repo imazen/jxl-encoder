@@ -1,5 +1,19 @@
 name: CI
 
+# Tiered CI designed for ~5-minute PR feedback with 3 concurrent workers and
+# < 4 GB cache footprint (no 10 GB repo cache eviction):
+#   - Default `/ci` or `run-ci` label: 3 workers
+#       1. `lint-and-wasm` (fmt, target checks, clippy, feature graph, WASM scalar+simd128)
+#       2. `linux-x64` (unit tests, doctests, core roundtrips, fast contracts)
+#       3. `linux-arm64` (aarch64 clippy, unit tests, NEON parity, core roundtrips)
+#   - `/ci contracts` or nightly: +2 Linux x64 exhaustive contract workers
+#       4. `full-contracts-core` (full `it`, 15 modular observers, disabled-feature tests, MSRV, zensim-loop, WASM release)
+#       5. `full-contracts-matrix` (alpha, geometry, color, CLI/trybuild contracts)
+#   - `v*` release tags, `/ci full`, `run-ci-full` label: +4 cross-platform workers
+#       6-8. `release-platforms` (macOS ARM64, Windows ARM64, Windows x64)
+#       9. `cross-32bit` (i686 tests + armv7 build)
+#   - `v*` release tags or `/ci coverage`: async `coverage` worker (continue-on-error)
+
 on:
   push:
     tags:
@@ -13,6 +27,21 @@ on:
         required: false
         type: string
         default: ""
+      contracts:
+        description: "Run exhaustive Linux contract suites, MSRV, and zensim-loop"
+        required: false
+        type: boolean
+        default: false
+      full:
+        description: "Run full release matrix (exhaustive contracts + macOS/Windows/32-bit cross)"
+        required: false
+        type: boolean
+        default: false
+      coverage:
+        description: "Run LLVM coverage upload (slow, continue-on-error)"
+        required: false
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       ref:
@@ -20,13 +49,25 @@ on:
         required: false
         type: string
         default: ""
+      contracts:
+        description: "Run exhaustive Linux contract suites, MSRV, and zensim-loop"
+        required: false
+        type: boolean
+        default: false
+      full:
+        description: "Run full release matrix (exhaustive contracts + macOS/Windows/32-bit cross)"
+        required: false
+        type: boolean
+        default: false
+      coverage:
+        description: "Run LLVM coverage upload (slow, continue-on-error)"
+        required: false
+        type: boolean
+        default: false
     secrets:
       CODECOV_TOKEN:
         required: false
 
-# Cancel earlier in-flight runs of this workflow on the same ref when a new
-# trigger arrives. Using `inputs.ref || github.ref` keeps concurrent /ci runs
-# on different PRs isolated while superseding repeated triggers for the same ref.
 concurrency:
   group: ci-${{ github.workflow }}-${{ inputs.ref || github.ref }}
   cancel-in-progress: true
@@ -42,218 +83,29 @@ env:
   RAYON_NUM_THREADS: "2"
   # Additive native test closure; GPU/CMS alternatives and process-global hooks
   # stay opt-in. Disabled-feature contracts use their own small closures.
-  CI_FEATURES: jxl-encoder/__expert,jxl-encoder/__internals,jxl-encoder/__pre_quantized,jxl-encoder/__external_metric,jxl-encoder/convenience,jxl-encoder/tuning-override,jxl-encoder/parallel,jxl-encoder/parallel-tree-learning,jxl-encoder/rate-control,jxl-encoder/jpeg-reencoding,jxl-encoder/chroma-subsampling
-  CI_WORKSPACE_FEATURES: jxl-encoder/__expert,jxl-encoder/__internals,jxl-encoder/__pre_quantized,jxl-encoder/__external_metric,jxl-encoder/convenience,jxl-encoder/tuning-override,jxl-encoder/parallel,jxl-encoder/parallel-tree-learning,jxl-encoder/rate-control,jxl-encoder/jpeg-reencoding,jxl-encoder/chroma-subsampling,jxl-encoder-cli/rate-control,jxl-encoder-cli/jpeg-reencoding,jxl-encoder-cli/brotli-metadata
+  CI_FEATURES: jxl-encoder/__expert,jxl-encoder/__internals,jxl-encoder/__pre_quantized,jxl-encoder/__external_metric,jxl-encoder/convenience,jxl-encoder/tuning-override,jxl-encoder/parallel,jxl-encoder/parallel-tree-learning,jxl-encoder/rate-control,jxl-encoder/jpeg-reencoding,jxl-encoder/chroma-subsampling,jxl-encoder/hdr-gainmap,jxl-encoder/brotli-metadata
+  CI_WORKSPACE_FEATURES: jxl-encoder/__expert,jxl-encoder/__internals,jxl-encoder/__pre_quantized,jxl-encoder/__external_metric,jxl-encoder/convenience,jxl-encoder/tuning-override,jxl-encoder/parallel,jxl-encoder/parallel-tree-learning,jxl-encoder/rate-control,jxl-encoder/jpeg-reencoding,jxl-encoder/chroma-subsampling,jxl-encoder/hdr-gainmap,jxl-encoder-cli/rate-control,jxl-encoder-cli/jpeg-reencoding,jxl-encoder-cli/brotli-metadata
 
 jobs:
-  # Native jobs share one release feature closure for all runtime tests.
-  build-x64:
-    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
-    name: Build x64 (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref || '' }}
-      - name: Clone sibling path-dep repos
-        uses: ./.github/actions/clone-siblings
-      - name: Set up libjxl v0.13 reference tools
-        uses: ./.github/actions/setup-libjxl
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: v3-unified-release
-
-      - name: Workspace unit tests and SIMD parity
-        run: cargo test --locked --workspace --release --features "${{ env.CI_WORKSPACE_FEATURES }}" --lib --bins
-      - name: Core roundtrips, native paths and subsampled geometry
-        run: >-
-          cargo test --locked --release -p jxl-encoder --features "${{ env.CI_FEATURES }}"
-          --test it --test contracts -- ans_roundtrip:: lossy_alpha_roundtrip::
-          high_bit_depth_int:: hash_lock_features:: native_orientation:: subsampled_odd_shapes::
-      - name: Remaining default and process-isolated contracts (Linux)
-        if: matrix.os == 'ubuntu-latest'
-        run: >-
-          cargo test --locked --release -p jxl-encoder --features "${{ env.CI_FEATURES }}"
-          --test contracts --test env_overrides --test external_metric --test loop_fixpoint
-          --test reconstruction_decoder_parity --test fuzz_regression --test rate_control_feature_contract
-          --test cmyk_default_disabled_contract --test optional_icc_minimal_contract
-          --test w44_213_runtime_tuning_wiring --test w44_221_tier2_knob_expander
-          --test w44_221_tier2_knob_nondefault --test w44_222_decoder_roundtrip
-          --test w44_222_with_knobs_builder --test w44_228b_per_stratum_knobs
-      # Compile minimal configurations; execute only their disabled-feature contracts.
-      - name: Minimal feature graph checks (Linux)
-        if: matrix.os == 'ubuntu-latest'
-        run: |
-          cargo check --locked -p jxl-encoder --no-default-features
-          cargo check --locked -p jxl-encoder --no-default-features --features std,convenience,__expert,__internals,__pre_quantized
-          cargo check --locked -p jxl-encoder --no-default-features --features std,jpeg-reencoding
-          cargo check --locked -p jxl-encoder --no-default-features --features rate-control
-      - name: CMYK with the root std feature disabled (Linux)
-        if: matrix.os == 'ubuntu-latest'
-        run: >-
-          cargo test --locked --release -p jxl-encoder --no-default-features
-          --features __expert,convenience --test cmyk_default_disabled_contract
-      - name: Default-disabled optional ICC and row conversion (Linux)
-        if: matrix.os == 'ubuntu-latest'
-        run: |
-          cargo test --locked --release -p jxl-encoder --no-default-features --features __expert,jpeg-reencoding,chroma-subsampling --test optional_icc_minimal_contract
-          cargo test --locked --release -p jxl-encoder --no-default-features --features __expert,jpeg-reencoding,chroma-subsampling --lib api::cms::
-      - name: Rate control without buttloop (Linux)
-        if: matrix.os == 'ubuntu-latest'
-        run: >-
-          cargo test --locked --release -p jxl-encoder --no-default-features
-          --features std,rate-control,__expert --test rate_control_feature_contract
-
-  # Native ARM64: retain SIMD, core roundtrips and OS/path contracts.
-  # Platform-independent production matrices run in the Ubuntu expert shards.
-  build-native:
-    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
-    name: Build native (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-24.04-arm, name: Linux }
-          - { os: macos-latest, name: macOS }
-          - { os: windows-11-arm, name: "Windows ARM" }
-
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref || '' }}
-      - name: Clone sibling path-dep repos
-        uses: ./.github/actions/clone-siblings
-      - name: Set up libjxl v0.13 reference tools
-        uses: ./.github/actions/setup-libjxl
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: v3-unified-release
-
-      - name: Workspace unit tests and SIMD parity
-        run: cargo test --locked --workspace --release --features "${{ env.CI_WORKSPACE_FEATURES }}" --lib --bins
-      - name: Core roundtrips, native paths and subsampled geometry
-        run: >-
-          cargo test --locked --release -p jxl-encoder --features "${{ env.CI_FEATURES }}"
-          --test it --test contracts -- ans_roundtrip:: lossy_alpha_roundtrip::
-          high_bit_depth_int:: hash_lock_features:: native_orientation:: subsampled_odd_shapes::
-
   # ==========================================================================
-  # Cross-compiled testing with QEMU emulation (32-bit targets)
+  # Tier 1 (PR `/ci` default): 3 workers targeting ~4-5 min on warm cache
   # ==========================================================================
-  build-cross:
-    name: Cross (${{ matrix.target }})
-    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
+  lint-and-wasm:
+    name: Lint & WASM
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.label.name == 'run-ci' ||
+      github.event.label.name == 'run-ci-full'
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { target: i686-unknown-linux-gnu, run_tests: true }
-          # armv7: build-only (QEMU emulation is very slow; i686 already validates 32-bit)
-          - { target: armv7-unknown-linux-gnueabihf, run_tests: false }
-
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || '' }}
 
-      - name: Clone sibling path-dep repos
-        uses: ./.github/actions/clone-siblings
-
-      - name: Set up libjxl v0.13 reference tools
-        if: matrix.run_tests
-        uses: ./.github/actions/setup-libjxl
-
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
-
-      - name: Install cross
-        uses: taiki-e/install-action@cross
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: v1-rust
-
-      # Cross-compile uses no-default-features to avoid butteraugli's
-      # linear-srgb dependency issues on some cross targets.
-      # zenjxl-tuning-runner is a Linux-fleet-only sweep binary; its
-      # parquet/zstd C deps don't build on the old cross images, so it
-      # is excluded here (native jobs still build + test it).
-      - name: Build (cross)
-        run: cross build --locked --workspace --exclude zenjxl-tuning-runner --release --no-default-features --features "std" --target ${{ matrix.target }}
-
-      # The runner's default seccomp policy refuses i686 subprocess spawning
-      # with ENOSYS; paired same-image controls isolate that policy. Keep the
-      # setting on these execution steps, including every decoder assertion.
-      - name: Verify i686 reference subprocess execution
-        if: matrix.run_tests
-        env:
-          CROSS_CONTAINER_OPTS: --security-opt seccomp=unconfined
-        run: cross test --locked --manifest-path tools/reference-exec-probe/Cargo.toml --release --target ${{ matrix.target }}
-
-      - name: Test lib (cross/i686)
-        if: matrix.run_tests
-        env:
-          CROSS_CONTAINER_OPTS: --security-opt seccomp=unconfined
-        run: cross test --locked --workspace --exclude zenjxl-tuning-runner --release --no-default-features --features "std" --lib --target ${{ matrix.target }}
-
-      - name: High-precision alpha prefix coding (cross/i686)
-        if: matrix.run_tests
-        env:
-          CROSS_CONTAINER_OPTS: --security-opt seccomp=unconfined
-        run: >-
-          cross test --locked -p jxl-encoder --release --no-default-features
-          --features std,convenience,__expert --test alpha_contracts
-          --target ${{ matrix.target }} alpha_large_multiplier_contract::alpha_large_multiplier_still_writer
-
-      - name: Optional ICC rows and default-disabled feature graph (cross/i686)
-        if: matrix.run_tests
-        env:
-          CROSS_CONTAINER_OPTS: --security-opt seccomp=unconfined
-        run: |
-          cross test --locked -p jxl-encoder --release --no-default-features --features __expert,jpeg-reencoding,chroma-subsampling --lib api::cms:: --target ${{ matrix.target }}
-          cross test --locked -p jxl-encoder --release --no-default-features --features __expert,jpeg-reencoding,chroma-subsampling --test optional_icc_minimal_contract --target ${{ matrix.target }}
-
-  # ==========================================================================
-  # WASM Runtime Tests (wasm32-wasip1 + simd128)
-  # ==========================================================================
-  test-wasm:
-    name: WASM (${{ matrix.name }})
-    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: scalar, rustflags: "" }
-          - { name: simd128, rustflags: "-C target-feature=+simd128" }
-
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref || '' }}
-
-      - name: Clone sibling path-dep repos
-        uses: ./.github/actions/clone-siblings
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
+          components: rustfmt, clippy
           targets: wasm32-wasip1, wasm32-unknown-unknown
 
       - name: Install wasmtime
@@ -262,46 +114,395 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: v1-rust
+          shared-key: v4-lint-wasm
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') }}
 
-      # WASM uses no-default-features: butteraugli and other optional deps
-      # don't support wasm32 targets. zenjxl-tuning-runner is excluded:
-      # its parquet dependency pulls zstd-sys (C), which has no
-      # wasm32-wasip1 build.
-      - name: Build for WASM
-        env:
-          RUSTFLAGS: ${{ matrix.rustflags }}
-        run: cargo build --locked --workspace --exclude zenjxl-tuning-runner --release --no-default-features --features "std" --target wasm32-wasip1
+      # Scope fmt to workspace members only (never --all over path deps).
+      - name: Verify workflow targets and formatting
+        run: |
+          python3 scripts/check_ci_test_targets.py
+          python3 -m unittest discover -s scripts -p test_ci_test_harnesses.py
+          cargo fmt -p jxl-encoder -p jxl-encoder-cli -p jxl-encoder-macros -p jxl-encoder-simd -p zenjxl-tuning-runner -- --check
 
-      # Browsers run wasm32-unknown-unknown, where std has no clock: the
-      # encoder's timers go through crate::clock (a stand-in there), and this
-      # build keeps that stand-in in step with how the encoder uses it.
-      - name: Build for the browser target
-        env:
-          RUSTFLAGS: ${{ matrix.rustflags }}
-        run: cargo build --locked -p jxl-encoder --release --no-default-features --features "std" --target wasm32-unknown-unknown
+      - name: Clippy (workspace default + optional features)
+        run: |
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo clippy --locked -p jxl-encoder --features "hdr-gainmap,jpeg-reencoding,parallel,chroma-subsampling,rate-control" --lib --tests -- -D warnings
 
-      - name: Test jxl-encoder-simd (SIMD-vs-scalar tests)
+      - name: Minimal feature graph and optional callers
+        run: |
+          cargo check --locked -p jxl-encoder --no-default-features
+          cargo check --locked -p jxl-encoder --no-default-features --features std,convenience,__expert,__internals,__pre_quantized
+          cargo check --locked -p jxl-encoder --no-default-features --features std,jpeg-reencoding
+          cargo check --locked -p jxl-encoder --no-default-features --features rate-control
+          cargo check --locked -p jxl-encoder --no-default-features --features hdr-gainmap
+          cargo check --locked -p jxl-encoder --features __expert,parallel,rate-control --example bench_buffering_rss_rate_control
+          cargo check --locked -p jxl-encoder --features __expert,__pre_quantized,parallel,rate-control --test it
+          cargo check --locked -p jxl-encoder-cli --features rate-control --all-targets
+          cargo check --locked -p jxl-encoder --features "__expert,parallel,butteraugli-loop,ssim2-loop" --examples
+
+      - name: WASM scalar check and SIMD parity (wasmtime)
         env:
-          RUSTFLAGS: ${{ matrix.rustflags }}
           CARGO_TARGET_WASM32_WASIP1_RUNNER: "wasmtime run --dir=."
-        run: cargo test --locked -p jxl-encoder-simd --release --target wasm32-wasip1 --lib
+        run: |
+          cargo check --locked --workspace --exclude zenjxl-tuning-runner --no-default-features --features "std" --target wasm32-wasip1
+          cargo check --locked -p jxl-encoder --no-default-features --features "std" --target wasm32-unknown-unknown
+          cargo test --locked -p jxl-encoder-simd --release --target wasm32-wasip1 --lib
+
+      - name: WASM simd128 check and SIMD parity (wasmtime)
+        env:
+          RUSTFLAGS: "-C target-feature=+simd128"
+          CARGO_TARGET_WASM32_WASIP1_RUNNER: "wasmtime run --dir=."
+        run: |
+          cargo check --locked -p jxl-encoder --no-default-features --features "std" --target wasm32-unknown-unknown
+          cargo test --locked -p jxl-encoder-simd --release --target wasm32-wasip1 --lib
+
+  linux-x64:
+    name: Linux x64
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.label.name == 'run-ci' ||
+      github.event.label.name == 'run-ci-full'
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || '' }}
+
+      - name: Install mold linker
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq mold
+
+      - name: Set up libjxl v0.13 reference tools
+        uses: ./.github/actions/setup-libjxl
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: v4-linux-x64
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') }}
+
+      # Exclude Linux-fleet-only zenjxl-tuning-runner (arrow/parquet/zstd-sys)
+      # from the fast release build; its 21 unit tests run in full-contracts-core.
+      - name: Workspace unit tests, SIMD parity, and doctests
+        run: |
+          cargo test --locked -p jxl-encoder-simd --release --lib
+          cargo test --locked -p jxl-encoder -p jxl-encoder-cli -p jxl-encoder-macros --release --features "${{ env.CI_WORKSPACE_FEATURES }}" --lib --bins
+          cargo test --locked -p jxl-encoder --release --features "${{ env.CI_FEATURES }}" --doc
+
+      - name: Core roundtrips, native paths, and fast contracts
+        run: |
+          cargo test --locked --release -p jxl-encoder --features "${{ env.CI_FEATURES }}" \
+            --test it --test contracts -- ans_roundtrip:: lossy_alpha_roundtrip:: \
+            high_bit_depth_int:: hash_lock_features:: native_orientation:: subsampled_odd_shapes::
+          cargo test --locked --release -p jxl-encoder --features "${{ env.CI_FEATURES }}" \
+            --test contracts --test env_overrides --test external_metric --test loop_fixpoint \
+            --test reconstruction_decoder_parity --test fuzz_regression --test rate_control_feature_contract \
+            --test cmyk_default_disabled_contract --test optional_icc_minimal_contract \
+            --test w44_213_runtime_tuning_wiring --test w44_221_tier2_knob_expander \
+            --test w44_221_tier2_knob_nondefault --test w44_222_decoder_roundtrip \
+            --test w44_222_with_knobs_builder --test w44_228b_per_stratum_knobs
+
+  linux-arm64:
+    name: Linux ARM64
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.label.name == 'run-ci' ||
+      github.event.label.name == 'run-ci-full'
+    runs-on: ubuntu-24.04-arm
+    env:
+      RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || '' }}
+
+      - name: Install mold linker
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq mold
+
+      - name: Set up libjxl v0.13 reference tools
+        uses: ./.github/actions/setup-libjxl
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: v4-linux-arm64
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') }}
+
+      - name: Clippy (aarch64)
+        run: cargo clippy --locked --workspace --exclude zenjxl-tuning-runner --all-targets -- -D warnings
+
+      - name: Workspace unit tests and NEON SIMD parity
+        run: |
+          cargo test --locked -p jxl-encoder-simd --release --lib
+          cargo test --locked -p jxl-encoder -p jxl-encoder-cli -p jxl-encoder-macros --release --features "${{ env.CI_WORKSPACE_FEATURES }}" --lib --bins
+
+      - name: Core roundtrips, native paths, and subsampled geometry
+        run: >-
+          cargo test --locked --release -p jxl-encoder --features "${{ env.CI_FEATURES }}"
+          --test it --test contracts -- ans_roundtrip:: lossy_alpha_roundtrip::
+          high_bit_depth_int:: hash_lock_features:: native_orientation:: subsampled_odd_shapes::
 
   # ==========================================================================
-  # Code Coverage
+  # Tier 2 (`/ci contracts`, `/ci full`, `v*` tags, nightly): 2 Linux workers
+  # Reuses `v4-linux-x64` warm cache (`save-if: false`) to prevent cache thrash.
+  # ==========================================================================
+  full-contracts-core:
+    name: Full contracts (core, MSRV, zensim)
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') ||
+      inputs.contracts == true ||
+      inputs.full == true ||
+      (github.event_name == 'pull_request' && github.event.label.name == 'run-ci-full')
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || '' }}
+
+      - name: Install mold and JPEG fixtures tool
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq mold libjpeg-turbo-progs
+
+      - name: Set up libjxl v0.13 reference tools
+        uses: ./.github/actions/setup-libjxl
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: wasm32-wasip1, wasm32-unknown-unknown
+
+      - uses: taiki-e/install-action@cargo-hack
+
+      - name: Cache cargo (read shared v4-linux-x64)
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: v4-linux-x64
+          save-if: false
+
+      - name: Provision legacy JPEG reconstruction fixtures
+        shell: bash
+        run: |
+          echo "JXL_ENCODER_OUTPUT_DIR=${{ runner.temp }}/issue144-contracts" >> "$GITHUB_ENV"
+          cargo run --locked --release -p jxl-encoder --features "${{ env.CI_FEATURES }}" --example jpeg_fixture_setup -- "$RUNNER_TEMP/jpeg-corpus-root"
+          echo "CODEC_CORPUS_DIR=$(cat "$RUNNER_TEMP/jpeg-corpus-root")" >> "$GITHUB_ENV"
+
+      - name: Complete it suite, modular observers, and lossless oracle roundtrips
+        run: |
+          cargo test --locked --release -p jxl-encoder --features "${{ env.CI_FEATURES }}" --test it
+          cargo test --locked --release -p jxl-encoder --features "${{ env.CI_FEATURES }}" --lib \
+            -- reference_property_contract delta_palette_contract internal_2x_border_model reconstruction_model_routes \
+            --include-ignored --test-threads=1
+          cargo test --locked --release -p jxl-encoder --features "${{ env.CI_FEATURES }}" --example lossless_pareto_calibrate
+
+      - name: Disabled-feature runtime contracts (no_std / optional ICC / rate-control)
+        run: |
+          cargo test --locked --release -p jxl-encoder --no-default-features --features __expert,convenience --test cmyk_default_disabled_contract
+          cargo test --locked --release -p jxl-encoder --no-default-features --features __expert,jpeg-reencoding,chroma-subsampling --test optional_icc_minimal_contract
+          cargo test --locked --release -p jxl-encoder --no-default-features --features __expert,jpeg-reencoding,chroma-subsampling --lib api::cms::
+          cargo test --locked --release -p jxl-encoder --no-default-features --features std,rate-control,__expert --test rate_control_feature_contract
+
+      - name: Zensim-loop clippy and attribution smoke
+        run: |
+          cargo clippy --locked --workspace --all-targets --features zensim-loop -- -D warnings
+          cargo test --release --locked -p jxl-encoder --features zensim-loop,parallel --test zensim_attr_smoke --test zensim_h_arms_smoke -- --test-threads=1
+
+      - name: Tuning runner unit tests, debug-assert guards, MSRV, and WASM release builds
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/scratch-target
+        run: |
+          cargo test --locked -p zenjxl-tuning-runner --lib --bins
+          cargo test --locked -p jxl-encoder --lib -- skip_props_swap_with_property_key_panics_in_debug rejects_sentinel_index_on_insert
+          cargo hack check --locked --rust-version --workspace
+          RUSTFLAGS="" cargo build --locked --workspace --exclude zenjxl-tuning-runner --release --no-default-features --features "std" --target wasm32-wasip1
+          RUSTFLAGS="" cargo build --locked -p jxl-encoder --release --no-default-features --features "std" --target wasm32-unknown-unknown
+          RUSTFLAGS="-C target-feature=+simd128" cargo build --locked --workspace --exclude zenjxl-tuning-runner --release --no-default-features --features "std" --target wasm32-wasip1
+          RUSTFLAGS="-C target-feature=+simd128" cargo build --locked -p jxl-encoder --release --no-default-features --features "std" --target wasm32-unknown-unknown
+
+      - name: Retain failed production streams and diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: issue144-contracts-core
+          path: ${{ runner.temp }}/issue144-contracts
+          if-no-files-found: warn
+
+  full-contracts-matrix:
+    name: Full contracts (alpha, geometry, color, CLI)
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') ||
+      inputs.contracts == true ||
+      inputs.full == true ||
+      (github.event_name == 'pull_request' && github.event.label.name == 'run-ci-full')
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || '' }}
+
+      - name: Install mold linker
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq mold
+
+      - name: Set up libjxl v0.13 reference tools
+        uses: ./.github/actions/setup-libjxl
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo (read shared v4-linux-x64)
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: v4-linux-x64
+          save-if: false
+
+      - name: Provision real prepared-frame patch witnesses
+        shell: bash
+        run: |
+          echo "TEST_FEATURES=${{ env.CI_FEATURES }},jxl-encoder/corpus-tests" >> "$GITHUB_ENV"
+          echo "JXL_ENCODER_OUTPUT_DIR=${{ runner.temp }}/issue144-contracts" >> "$GITHUB_ENV"
+          cargo run --locked --release -p jxl-encoder --features "${{ env.CI_FEATURES }},jxl-encoder/corpus-tests" --example prepared_frame_fixture_setup -- "$RUNNER_TEMP/prepared-corpus-root"
+          echo "CODEC_CORPUS_DIR=$(cat "$RUNNER_TEMP/prepared-corpus-root")" >> "$GITHUB_ENV"
+
+      - name: Alpha precision, multipliers, and progressive bands
+        run: |
+          cargo test --locked --release -p jxl-encoder --features "${{ env.TEST_FEATURES }}" --test alpha_contracts
+          python3 scripts/check_progressive_alpha_headers.py \
+            "${{ runner.temp }}/issue144-contracts/alpha-squeeze-progressive" \
+            "${{ runner.temp }}/issue144-contracts/progressive-alpha-headers.json" --find-run
+
+      - name: Geometry, squeeze, animation, and frame headers
+        run: cargo test --locked --release -p jxl-encoder --features "${{ env.TEST_FEATURES }}" --test geometry_contracts
+
+      - name: Color profiles, CMYK, source interpretation, and JPEG callers
+        run: |
+          cargo test --locked --release -p jxl-encoder --features "${{ env.TEST_FEATURES }}" --test color_contracts
+          cargo test --locked --release -p jxl-encoder --features "${{ env.TEST_FEATURES }}" \
+            --test contracts native_orientation::original_icc_orientation_control -- --exact
+
+      - name: CLI and macro integration contracts
+        run: >-
+          cargo test --locked -p jxl-encoder -p jxl-encoder-cli -p jxl-encoder-macros --release
+          --features "${{ env.CI_WORKSPACE_FEATURES }},jxl-encoder/corpus-tests"
+          --test cli_passthrough_smoke --test delta_palette --test gamma_input --test icc_model
+          --test jpeg_sampling --test modular_width --test progressive_ac --test rate_control_gaborish_gate
+          --test rate_control_request --test shifted_alpha --test strategy_flag --test streaming_input_output
+          --test trybuild
+
+      - name: Retain failed production streams and diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: issue144-contracts-matrix
+          path: ${{ runner.temp }}/issue144-contracts
+          if-no-files-found: warn
+
+  # ==========================================================================
+  # Tier 3 (`v*` release tags, `/ci full`, `run-ci-full`): cross-platform
+  # ==========================================================================
+  release-platforms:
+    name: Release platform (${{ matrix.name }})
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') ||
+      inputs.full == true ||
+      (github.event_name == 'pull_request' && github.event.label.name == 'run-ci-full')
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, name: macOS, cache_key: macos-arm64 }
+          - { os: windows-11-arm, name: "Windows ARM", cache_key: windows-arm64 }
+          - { os: windows-latest, name: "Windows x64", cache_key: windows-x64 }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || '' }}
+
+      - name: Set up libjxl v0.13 reference tools
+        uses: ./.github/actions/setup-libjxl
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: v4-${{ matrix.cache_key }}
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') }}
+
+      - name: Workspace unit tests and SIMD parity
+        run: |
+          cargo test --locked -p jxl-encoder-simd --release --lib
+          cargo test --locked -p jxl-encoder -p jxl-encoder-cli -p jxl-encoder-macros --release --features "${{ env.CI_WORKSPACE_FEATURES }}" --lib --bins
+
+      - name: Core roundtrips, native paths, and subsampled geometry
+        run: >-
+          cargo test --locked --release -p jxl-encoder --features "${{ env.CI_FEATURES }}"
+          --test it --test contracts -- ans_roundtrip:: lossy_alpha_roundtrip::
+          high_bit_depth_int:: hash_lock_features:: native_orientation:: subsampled_odd_shapes::
+
+  cross-32bit:
+    name: Cross 32-bit (i686 + armv7)
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') ||
+      inputs.full == true ||
+      (github.event_name == 'pull_request' && github.event.label.name == 'run-ci-full')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || '' }}
+
+      - name: Set up libjxl v0.13 reference tools
+        uses: ./.github/actions/setup-libjxl
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: i686-unknown-linux-gnu, armv7-unknown-linux-gnueabihf
+
+      - name: Install cross
+        uses: taiki-e/install-action@cross
+
+      - name: Build armv7 (build-only)
+        run: cross build --locked --workspace --exclude zenjxl-tuning-runner --release --no-default-features --features "std" --target armv7-unknown-linux-gnueabihf
+
+      - name: Build and test i686
+        env:
+          CROSS_CONTAINER_OPTS: --security-opt seccomp=unconfined
+        run: |
+          cross build --locked --workspace --exclude zenjxl-tuning-runner --release --no-default-features --features "std" --target i686-unknown-linux-gnu
+          cross test --locked --manifest-path tools/reference-exec-probe/Cargo.toml --release --target i686-unknown-linux-gnu
+          cross test --locked --workspace --exclude zenjxl-tuning-runner --release --no-default-features --features "std" --lib --target i686-unknown-linux-gnu
+          cross test --locked -p jxl-encoder --release --no-default-features --features std,convenience,__expert --test alpha_contracts --target i686-unknown-linux-gnu alpha_large_multiplier_contract::alpha_large_multiplier_still_writer
+          cross test --locked -p jxl-encoder --release --no-default-features --features __expert,jpeg-reencoding,chroma-subsampling --lib api::cms:: --target i686-unknown-linux-gnu
+          cross test --locked -p jxl-encoder --release --no-default-features --features __expert,jpeg-reencoding,chroma-subsampling --test optional_icc_minimal_contract --target i686-unknown-linux-gnu
+
+  # ==========================================================================
+  # Coverage (`v*` release tags or explicit `/ci coverage`; never blocks PRs)
   # ==========================================================================
   coverage:
     name: Coverage
-    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.coverage == true
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || '' }}
-
-      - name: Clone sibling path-dep repos
-        uses: ./.github/actions/clone-siblings
 
       - name: Set up libjxl v0.13 reference tools
         uses: ./.github/actions/setup-libjxl
@@ -314,13 +515,8 @@ jobs:
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
 
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: v1-rust
-
       - name: Generate coverage
-        run: cargo llvm-cov --locked --workspace --lcov --output-path lcov.info --exclude jxl-encoder-simd
+        run: cargo llvm-cov --locked --workspace --lcov --output-path lcov.info --exclude jxl-encoder-simd --exclude zenjxl-tuning-runner
 
       - name: Upload to Codecov
         uses: codecov/codecov-action@v7
@@ -329,238 +525,3 @@ jobs:
           fail_ci_if_error: false
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-
-  # ==========================================================================
-  # Clippy (x64 + aarch64, default + zensim-loop features)
-  # ==========================================================================
-  # ==========================================================================
-  # Expert-feature tests: the `__expert` / `__internals` gated surface
-  # (the `sweep` module's unique-config tests, `internal_params`
-  # propagation, the W44-194 divergence-table drift test + Libjxl
-  # per-cell byte-lock). These are gated out of the default build, so the
-  # other jobs do not cover them.
-  # ==========================================================================
-  expert-tests:
-    name: Expert tests (${{ matrix.shard }})
-    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [core, alpha, geometry, color]
-    # Each shard has a single runtime feature closure. Corpus-dependent
-    # geometry/color tests get fixtures before execution; the core's large
-    # resource probes remain the caller-controlled nightly workload.
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref || '' }}
-      - name: Clone sibling path-dep repos
-        uses: ./.github/actions/clone-siblings
-      - name: Set up libjxl v0.13 reference tools
-        uses: ./.github/actions/setup-libjxl
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: v3-unified-release
-
-      - name: Select shard feature closure
-        shell: bash
-        run: |
-          echo "TEST_FEATURES=${{ env.CI_FEATURES }}${{ (matrix.shard == 'geometry' || matrix.shard == 'color') && ',jxl-encoder/corpus-tests' || '' }}" >> "$GITHUB_ENV"
-          echo "JXL_ENCODER_OUTPUT_DIR=${{ runner.temp }}/issue144-contracts" >> "$GITHUB_ENV"
-      - name: Provision legacy JPEG reconstruction fixtures
-        if: matrix.shard == 'core'
-        shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libjpeg-turbo-progs
-          cargo run --locked --release -p jxl-encoder --features "${{ env.TEST_FEATURES }}" --example jpeg_fixture_setup -- "$RUNNER_TEMP/jpeg-corpus-root"
-          echo "CODEC_CORPUS_DIR=$(cat "$RUNNER_TEMP/jpeg-corpus-root")" >> "$GITHUB_ENV"
-      - name: Provision real prepared-frame patch witnesses
-        if: matrix.shard == 'geometry' || matrix.shard == 'color'
-        shell: bash
-        run: |
-          cargo run --locked --release -p jxl-encoder --features "${{ env.TEST_FEATURES }}" --example prepared_frame_fixture_setup -- "$RUNNER_TEMP/prepared-corpus-root"
-          echo "CODEC_CORPUS_DIR=$(cat "$RUNNER_TEMP/prepared-corpus-root")" >> "$GITHUB_ENV"
-      - name: Core library and complete it suite
-        if: matrix.shard == 'core'
-        run: cargo test --locked --release -p jxl-encoder --features "${{ env.TEST_FEATURES }}" --lib --test it
-      - name: Selected modular and decoder reconstruction observers
-        if: matrix.shard == 'core'
-        # These observers capture/override process-global modular state.
-        run: >-
-          cargo test --locked --release -p jxl-encoder --features "${{ env.TEST_FEATURES }}" --lib
-          -- reference_property_contract delta_palette_contract internal_2x_border_model reconstruction_model_routes
-          --include-ignored --test-threads=1
-      - name: Lossless oracle artifact roundtrips
-        if: matrix.shard == 'core'
-        run: cargo test --locked --release -p jxl-encoder --features "${{ env.TEST_FEATURES }}" --example lossless_pareto_calibrate
-      - name: Alpha precision, multipliers and progressive bands
-        if: matrix.shard == 'alpha'
-        run: cargo test --locked --release -p jxl-encoder --features "${{ env.TEST_FEATURES }}" --test alpha_contracts
-      - name: Geometry, squeeze, animation and frame headers
-        if: matrix.shard == 'geometry'
-        run: cargo test --locked --release -p jxl-encoder --features "${{ env.TEST_FEATURES }}" --test geometry_contracts
-      - name: Check progressive alpha wire controls
-        if: matrix.shard == 'alpha'
-        run: >-
-          python3 scripts/check_progressive_alpha_headers.py
-          "${{ runner.temp }}/issue144-contracts/alpha-squeeze-progressive"
-          "${{ runner.temp }}/issue144-contracts/progressive-alpha-headers.json" --find-run
-      - name: Color profiles, CMYK, source interpretation and JPEG callers
-        if: matrix.shard == 'color'
-        run: cargo test --locked --release -p jxl-encoder --features "${{ env.TEST_FEATURES }}" --test color_contracts
-      - name: Orientation in original ICC color space
-        if: matrix.shard == 'color'
-        run: >-
-          cargo test --locked --release -p jxl-encoder --features "${{ env.TEST_FEATURES }}"
-          --test contracts native_orientation::original_icc_orientation_control -- --exact
-      - name: CLI and macro integration contracts
-        if: matrix.shard == 'color'
-        run: >-
-          cargo test --locked --workspace --release
-          --features "${{ env.CI_WORKSPACE_FEATURES }},jxl-encoder/corpus-tests"
-          --test cli_passthrough_smoke --test delta_palette --test gamma_input --test icc_model
-          --test jpeg_sampling --test modular_width --test progressive_ac --test rate_control_gaborish_gate
-          --test rate_control_request --test shifted_alpha --test strategy_flag --test streaming_input_output
-          --test trybuild
-      - name: Retain failed production streams and diagnostics
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: issue144-contracts-${{ matrix.shard }}
-          path: ${{ runner.temp }}/issue144-contracts
-          if-no-files-found: warn
-
-  clippy:
-    name: Clippy (${{ matrix.name }})
-    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-latest, name: x64 }
-          - { os: ubuntu-24.04-arm, name: aarch64 }
-
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref || '' }}
-
-      - name: Clone sibling path-dep repos
-        uses: ./.github/actions/clone-siblings
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: v1-rust
-
-      - name: Clippy (default features)
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
-
-      # These two misuse guards are cfg(debug_assertions); keep them strict
-      # even though the full runtime suites use release builds.
-      - name: Debug assertion misuse contracts
-        if: matrix.name == 'x64'
-        run: >-
-          cargo test --locked -p jxl-encoder --lib --
-          skip_props_swap_with_property_key_panics_in_debug rejects_sentinel_index_on_insert
-
-      - name: Check optional rate-control expert callers
-        run: |
-          cargo check --locked -p jxl-encoder --features __expert,parallel,rate-control --example bench_buffering_rss_rate_control
-          cargo check --locked -p jxl-encoder --features __expert,__pre_quantized,parallel,rate-control --test it
-      - name: Check optional rate-control CLI
-        run: cargo check --locked -p jxl-encoder-cli --features rate-control --all-targets
-
-      - name: Clippy (zensim-loop)
-        run: cargo clippy --locked --workspace --all-targets --features zensim-loop -- -D warnings
-
-      - name: Zensim attribution and candidate binding
-        run: cargo test --release --locked -p jxl-encoder --features zensim-loop,parallel --test zensim_attr_smoke --test zensim_h_arms_smoke -- --test-threads=1
-
-      # `__expert` is not in either clippy lane above, and that is why the 19
-      # examples importing `jxl_encoder::effort::{EntropyMulTable,
-      # LossyInternalParams}` sat broken (E0603 — `effort` is `pub(crate)`)
-      # without CI noticing: every one of them is `__expert`-gated in
-      # Cargo.toml, so no default-feature job ever built them.
-      #
-      # This is `check`, NOT `clippy`, deliberately. The `__expert` example set
-      # carries substantial pre-existing lint debt (78 examples, 56 of them
-      # `undocumented_unsafe_blocks` around edition-2024 `set_var`), so a
-      # `-D warnings` lane here would be red on arrival and would have to be
-      # earned file by file. `check` is green today and catches the
-      # compile-breakage class that actually rotted.
-      - name: Check (__expert examples compile)
-        run: cargo check --locked -p jxl-encoder --features "__expert,parallel,butteraugli-loop,ssim2-loop" --examples
-
-
-  # ==========================================================================
-  # Format check
-  # ==========================================================================
-  fmt:
-    name: Format
-    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref || '' }}
-
-      - name: Clone sibling path-dep repos
-        uses: ./.github/actions/clone-siblings
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt
-
-      # NOT `cargo fmt --all`: --all also formats local path-dependency
-      # repos (the cloned siblings), which both fails on their layout
-      # quirks and gates our CI on their formatting state. Scope to this
-      # workspace's own members.
-      - name: Verify workflow and recipe test targets
-        run: |
-          python3 scripts/check_ci_test_targets.py
-          python3 -m unittest discover -s scripts -p test_ci_test_harnesses.py
-      - name: Format check
-        run: >-
-          cargo fmt
-          -p jxl-encoder
-          -p jxl-encoder-cli
-          -p jxl-encoder-macros
-          -p jxl-encoder-simd
-          -p zenjxl-tuning-runner
-          -- --check
-
-  msrv:
-    name: MSRV
-    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref || '' }}
-
-      - name: Clone sibling path-dep repos
-        uses: ./.github/actions/clone-siblings
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - uses: taiki-e/install-action@cargo-hack
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-
-      - name: Check MSRV
-        run: cargo hack check --locked --rust-version --workspace
