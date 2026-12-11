@@ -83,7 +83,7 @@ zenjpeg = { git = "https://github.com/imazen/zenjpeg", rev = "318431b4052cd7577d
 zenjxl-decoder = { git = "https://github.com/imazen/zenjxl-decoder", rev = "71cc45f4d1b1b7c5bcaef5a5c192378150c1cc6c" }
 # Pin the approved pre-allocation accounting API while 0.9.4 is unreleased.
 # A git revision also prevents unrelated local sibling WIP changing the build.
-butteraugli = { git = "https://github.com/imazen/butteraugli", rev = "855009f80a439653fe0ba1ffef7ba7ce654db063" }
+butteraugli = { git = "https://github.com/imazen/butteraugli", rev = "70256017d43cc8129d8a4ceace87fc5a61f0a925" }
 # Optional research backends retain the exact source revisions used by the
 # existing CI sibling manifest, without requiring adjacent mutable checkouts.
 butteraugli-gpu = { git = "https://github.com/imazen/zenmetrics", rev = "168bd59be8a483acee29a1c1fea34997d687ba1f" }

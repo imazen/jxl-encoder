@@ -559,10 +559,11 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 [[package]]
 name = "butteraugli"
 version = "0.9.4"
-source = "git+https://github.com/imazen/butteraugli?rev=855009f80a439653fe0ba1ffef7ba7ce654db063#855009f80a439653fe0ba1ffef7ba7ce654db063"
+source = "git+https://github.com/imazen/butteraugli?rev=70256017d43cc8129d8a4ceace87fc5a61f0a925#70256017d43cc8129d8a4ceace87fc5a61f0a925"
 dependencies = [
  "archmage",
  "enough",
+ "how-far",
  "imgref",
  "magetypes",
  "rayon",
