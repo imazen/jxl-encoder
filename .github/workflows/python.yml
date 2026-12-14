@@ -1,0 +1,57 @@
+name: Python adapter
+
+on:
+  pull_request:
+    paths: &paths
+      - 'python/**'
+      - 'jxl-encoder/**'
+      - 'jxl-encoder-simd/**'
+      - 'Cargo.toml'
+      - '.github/workflows/python.yml'
+  push:
+    branches: [main]
+    paths: *paths
+
+jobs:
+  pytest:
+    if: github.repository_owner == 'imazen'
+    runs-on: ubuntu-latest
+    env:
+      OMP_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: imazen/zenpixels
+          ref: 9d9d6b999cd6c3c7f1a41d6d5388b8ca23e6866e
+          path: .ci-zenpixels
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install independent JPEG XL decoders
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lzip
+          curl --fail --location --retry 3 https://github.com/libjxl/libjxl/releases/download/v0.13.0/jxl-linux-x86_64-static.tar.lz -o libjxl.tar.lz
+          echo '637599dae477dbb4e6d6ee71b0554e8a65c20dc25fd2892cf2bebb935d54d527  libjxl.tar.lz' | sha256sum --check
+          tar --lzip -xf libjxl.tar.lz tools/djxl
+          cargo install --locked --git https://github.com/imazen/jxl-rs-v08 --rev f9d860756843e813663d51335e8ac11f83d07c09 --root "$RUNNER_TEMP/jxl-rs" --no-default-features --features all-simd --bin jxl_cli jxl_cli
+          echo "DJXL_PATH=$PWD/tools/djxl" >> "$GITHUB_ENV"
+          echo "JXL_RS_PATH=$RUNNER_TEMP/jxl-rs/bin/jxl_cli" >> "$GITHUB_ENV"
+      - name: Build all three packages in one environment
+        run: |
+          python -m venv .venv
+          source .venv/bin/activate
+          python -m pip install maturin numpy pillow pytest pytest-cov
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/py-target"
+          maturin develop --release -m .ci-zenpixels/python/zenpixels-py/Cargo.toml
+          maturin develop --release -m .ci-zenpixels/python/zenpsy-py/Cargo.toml
+          maturin develop --release -m python/jxl-encoder-py/Cargo.toml
+      - name: Test the adapter and execute both examples
+        working-directory: python/jxl-encoder-py
+        run: |
+          source ../../.venv/bin/activate
+          pytest --cov=jxl_encoder_py --cov-branch --cov-report=term-missing --cov-fail-under=100

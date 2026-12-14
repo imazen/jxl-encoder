@@ -13,6 +13,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 jxl-encoder = { path = "../../jxl-encoder", features = ["psy-loop"] }
+linear-srgb = { version = "0.7.1", default-features = false, features = ["std"] }
 numpy = "0.30.0"
 pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py39"] }
 zenpsy-api = { version = "0.1.1", features = ["std", "implementer-helpers"] }
