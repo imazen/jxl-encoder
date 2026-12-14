@@ -637,7 +637,7 @@ fn lossy_config(cell: &Cell) -> LossyConfig {
             "progressive" => c.with_progressive(if v == "ac" {
                 ProgressiveMode::QuantizedAcFullAc
             } else {
-                ProgressiveMode::DcVlfLfAc
+                ProgressiveMode::Quantized3Pass
             }),
             "lf_frame" => c.with_lf_frame(true),
             "progressive_dc" => c.with_progressive_dc(v.parse().unwrap()),

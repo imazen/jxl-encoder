@@ -85,7 +85,7 @@ fn visible_reconstruction_matches_both_decoders() {
                     .zip([recon.r[i], recon.g[i], recon.b[i]])
                     .enumerate()
                 {
-                    let linear = decode::srgb_to_linear(*encoded);
+                    let linear = linear_srgb::precise::srgb_to_linear(*encoded);
                     assert!(
                         (linear - internal).abs() < 1e-3,
                         "{width}x{height}, effort={effort}, strategy={strategy}, EPF={epf}, gab={gab}: pixel {i} channel {c}: {linear} vs {internal}"

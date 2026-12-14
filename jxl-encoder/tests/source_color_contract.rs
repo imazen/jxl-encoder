@@ -316,7 +316,7 @@ fn check_source_white_paths(animation: bool) {
                         [
                             ProgressiveMode::Single,
                             ProgressiveMode::QuantizedAcFullAc,
-                            ProgressiveMode::DcVlfLfAc,
+                            ProgressiveMode::Quantized3Pass,
                         ][index % 3],
                     );
                 let request = || {

@@ -76,7 +76,7 @@ pub struct SplittableSamples<'a> {
     /// Per-predictor residual tokens: `residual_tokens[pred][sample]`.
     pub residual_tokens: &'a mut [Vec<u8>],
     /// Per-property quantized values: `props[prop][sample]`.
-    pub props: &'a mut [super::tree_learn::PropColumn],
+    pub(crate) props: &'a mut [super::tree_learn::PropColumn],
     /// Per-property bucket indices: `bucket_indices[prop][sample]`.
     /// Mirrors `PreQuantizedProps::bucket_indices`.
     pub bucket_indices: &'a mut [Vec<u8>],

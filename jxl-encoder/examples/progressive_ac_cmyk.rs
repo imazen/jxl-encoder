@@ -103,7 +103,7 @@ fn main() {
                 for progressive in [
                     ProgressiveMode::Single,
                     ProgressiveMode::QuantizedAcFullAc,
-                    ProgressiveMode::DcVlfLfAc,
+                    ProgressiveMode::Quantized3Pass,
                 ] {
                     let config = LossyConfig::new(1.0)
                         .with_effort(4)
@@ -167,7 +167,7 @@ fn probe_animation(out: &Path, metadata: &ImageMetadata<'_>) {
             for progressive in [
                 ProgressiveMode::Single,
                 ProgressiveMode::QuantizedAcFullAc,
-                ProgressiveMode::DcVlfLfAc,
+                ProgressiveMode::Quantized3Pass,
             ] {
                 let case = out.join(format!("animation-{layout:?}-{policy}-{progressive:?}"));
                 std::fs::create_dir(&case).unwrap();

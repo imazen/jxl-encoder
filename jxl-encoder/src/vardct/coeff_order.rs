@@ -204,6 +204,8 @@ fn init_order_buckets(fallible: bool) -> Result<Vec<Vec<Vec<i64>>>> {
     for ch in &mut counts[8] {
         *ch = crate::budget::vec_i64_zeroed_fallible(fallible, 2048)?;
     }
+    // Buckets 9 (DCT128x128: 16384) and 10 (DCT128x64/DCT64x128: 8192) are resized lazily
+    // when encountered so frames without DCT128 pay zero extra allocation.
     Ok(counts)
 }
 
@@ -518,9 +520,12 @@ pub fn count_zero_coefficients(
             2 => 256,    // DCT16x16
             3 => 1024,   // DCT32x32
             4 => 128,    // DCT8x16/DCT16x8
+            5 => 256,    // DCT32x8/DCT8x32
             6 => 512,    // DCT32x16/DCT16x32
             7 => 4096,   // DCT64x64
             8 => 2048,   // DCT64x32/DCT32x64
+            9 => 16384,  // DCT128x128
+            10 => 8192,  // DCT128x64/DCT64x128
             _ => continue,
         };
         if bucket_counts[0].len() < size {
@@ -604,6 +609,24 @@ pub fn compute_custom_orders_with_options(
     disable_medium_buckets: bool,
     unconditional_emit: bool,
 ) -> (Vec<Vec<Vec<u32>>>, u32) {
+    compute_custom_orders_with_tuning(
+        zero_counts,
+        disable_large_buckets,
+        disable_medium_buckets,
+        unconditional_emit,
+        false,
+        None,
+    )
+}
+
+pub(crate) fn compute_custom_orders_with_tuning(
+    zero_counts: &[Vec<Vec<i64>>],
+    disable_large_buckets: bool,
+    disable_medium_buckets: bool,
+    unconditional_emit: bool,
+    allow_bucket1: bool,
+    savings_factor_override: Option<f64>,
+) -> (Vec<Vec<Vec<u32>>>, u32) {
     let mut orders: Vec<Vec<Vec<u32>>> = (0..NUM_ORDER_BUCKETS)
         .map(|_| vec![Vec::new(); 3])
         .collect();
@@ -653,7 +676,7 @@ pub fn compute_custom_orders_with_options(
         // content admits orders that cost more than they save — e.g.
         // +226 B on mg_rgb_f16 noise e7), while strict parity must emit
         // whatever `is_nondefault` produces.
-        if bucket == 1 && !unconditional_emit {
+        if bucket == 1 && !unconditional_emit && !allow_bucket1 {
             continue;
         }
 
@@ -842,6 +865,7 @@ pub fn compute_custom_orders_with_options(
                 .unwrap_or(1.0);
             #[cfg(not(feature = "std"))]
             let savings_factor: f64 = 1.0;
+            let savings_factor = savings_factor_override.unwrap_or(savings_factor);
 
             // W44-201 production gate: skip buckets 3 (DCT32x32) and 6
             // (DCT32x16/DCT16x32) from custom-order admission when the
@@ -934,6 +958,126 @@ fn expected_trailing_zeros(order: &[u32], zero_rates: &[f64], llf: usize, size: 
     expected
 }
 
+/// ExtraSlow adopts a scan only when its expected shorter token walk pays
+/// for the permutation. The first-pass tally uses unrounded counts and
+/// preserves natural scan order on ties.
+#[cfg(feature = "adaptive-rdo")]
+pub(super) fn extraslow_orders(
+    zero_counts: &[Vec<Vec<i64>>],
+    layout: &AcStrategyMap,
+    blocks: (usize, usize),
+) -> (Vec<Vec<Vec<u32>>>, u32) {
+    let counts = extraslow_block_counts(layout, blocks);
+    derive_extraslow_orders(zero_counts, &counts)
+}
+
+/// Frequency candidate for the writer's lossless size comparison. The
+/// estimated permutation gate remains confined to provisional trellis prices.
+#[cfg(feature = "adaptive-rdo")]
+pub(super) fn extraslow_order_proposal(
+    zero_counts: &[Vec<Vec<i64>>],
+    layout: &AcStrategyMap,
+    blocks: (usize, usize),
+) -> (Vec<Vec<Vec<u32>>>, u32) {
+    let counts = extraslow_block_counts(layout, blocks);
+    let mut map = vec![vec![Vec::new(); 3]; NUM_ORDER_BUCKETS];
+    let mut mask = 0;
+    for bucket in 0..=6 {
+        if counts[bucket] < 64 {
+            continue;
+        }
+        let (cx, cy) = bucket_to_cx_cy(bucket);
+        let natural = natural_coeff_order(cx, cy);
+        let llf = cx * cy;
+        for (c, order) in map[bucket].iter_mut().enumerate() {
+            order.clone_from(&natural);
+            order[llf..].sort_by_key(|&raw| zero_counts[bucket][c][raw as usize]);
+            if *order != natural {
+                mask |= 1 << bucket;
+            }
+        }
+    }
+    (map, mask)
+}
+
+#[cfg(feature = "adaptive-rdo")]
+fn extraslow_block_counts(
+    layout: &AcStrategyMap,
+    blocks: (usize, usize),
+) -> [u32; NUM_ORDER_BUCKETS] {
+    let mut counts = [0u32; NUM_ORDER_BUCKETS];
+    for y in 0..blocks.1 {
+        for x in 0..blocks.0 {
+            if layout.is_first(x, y) {
+                counts[strategy_bucket(layout.strategy_code(x, y)) as usize] += 1;
+            }
+        }
+    }
+    counts
+}
+
+#[cfg(feature = "adaptive-rdo")]
+fn derive_extraslow_orders(
+    zero_counts: &[Vec<Vec<i64>>],
+    blocks: &[u32; NUM_ORDER_BUCKETS],
+) -> (Vec<Vec<Vec<u32>>>, u32) {
+    const MIN_BLOCKS: u32 = 64;
+    const SAVING_PER_SKIPPED_SYMBOL: f64 = 0.2;
+    const BITS_PER_PERMUTATION_SYMBOL: f64 = 5.0;
+    const ADMISSION_MARGIN: f64 = 1.5;
+
+    let mut orders = vec![vec![Vec::new(); 3]; NUM_ORDER_BUCKETS];
+    let mut mask = 0;
+    for bucket in 0..=6 {
+        let blocks = blocks[bucket];
+        if blocks < MIN_BLOCKS {
+            continue;
+        }
+        let (cx, cy) = bucket_to_cx_cy(bucket);
+        let llf = cx * cy;
+        let natural = natural_coeff_order(cx, cy);
+        let positions = natural_coeff_order_lut(cx, cy);
+        let inv_blocks = 1.0 / f64::from(blocks);
+        let mut saved = 0.0;
+        let mut cost = 0.0;
+        let mut adopted = false;
+        let candidate = core::array::from_fn::<_, 3, _>(|channel| {
+            let zeros = &zero_counts[bucket][channel];
+            let mut sorted = natural.clone();
+            sorted[llf..].sort_by_key(|&raw| zeros[raw as usize]);
+            let walk = |order: &[u32]| {
+                let mut no_later_nonzero = 1.0;
+                let mut symbols = 0.0;
+                for &raw in order[llf..].iter().rev() {
+                    symbols += 1.0 - no_later_nonzero;
+                    let nonzeros = i64::from(blocks) - zeros[raw as usize];
+                    let p = (nonzeros as f64 * inv_blocks).clamp(0.0, 1.0);
+                    no_later_nonzero *= 1.0 - p;
+                }
+                symbols
+            };
+            let gain = walk(&natural) - walk(&sorted);
+            let delta = gain * f64::from(blocks) * SAVING_PER_SKIPPED_SYMBOL;
+            let zigzag: Vec<_> = sorted.iter().map(|&raw| positions[raw as usize]).collect();
+            let headers = tokenize_permutation(&zigzag, llf, zigzag.len()).len() as f64
+                * BITS_PER_PERMUTATION_SYMBOL;
+            if gain > 0.0 && delta > headers * ADMISSION_MARGIN {
+                adopted = true;
+                saved += delta;
+                cost += headers;
+                sorted
+            } else {
+                natural.clone()
+            }
+        });
+        if adopted && saved > cost * ADMISSION_MARGIN {
+            mask |= 1 << bucket;
+            orders[bucket] = Vec::from(candidate);
+        }
+    }
+    (orders, mask)
+}
+
 /// Convert order bucket index to (cx, cy) for natural order generation.
 fn bucket_to_cx_cy(bucket: usize) -> (usize, usize) {
     match bucket {
@@ -941,15 +1085,39 @@ fn bucket_to_cx_cy(bucket: usize) -> (usize, usize) {
         // libjxl kStrategyOrder bucket 1: IDENTITY/DCT2X2/DCT4X4/DCT4X8/
         // DCT8X4/AFV0-3 — all 1x1-block strategies sharing the 8x8 zigzag.
         1 => (1, 1),
-        2 => (2, 2), // DCT16x16: 2x2 blocks
-        3 => (4, 4), // DCT32x32: 4x4 blocks
-        4 => (2, 1), // DCT8x16/DCT16x8: 2x1 blocks (after CoefficientLayout)
-        5 => (4, 1), // DCT32x8/DCT8x32: 4x1 blocks (after CoefficientLayout) — not implemented
-        6 => (4, 2), // DCT32x16/DCT16x32: 4x2 blocks (after CoefficientLayout)
-        7 => (8, 8), // DCT64x64: 8x8 blocks
-        8 => (8, 4), // DCT64x32/DCT32x64: 8x4 blocks (after CoefficientLayout)
-        _ => (0, 0), // Not supported by our encoder
+        2 => (2, 2),   // DCT16x16: 2x2 blocks
+        3 => (4, 4),   // DCT32x32: 4x4 blocks
+        4 => (2, 1),   // DCT8x16/DCT16x8: 2x1 blocks (after CoefficientLayout)
+        5 => (4, 1),   // DCT32x8/DCT8x32: 4x1 blocks (after CoefficientLayout) — not implemented
+        6 => (4, 2),   // DCT32x16/DCT16x32: 4x2 blocks (after CoefficientLayout)
+        7 => (8, 8),   // DCT64x64: 8x8 blocks
+        8 => (8, 4),   // DCT64x32/DCT32x64: 8x4 blocks (after CoefficientLayout)
+        9 => (16, 16), // DCT128x128: 16x16 blocks
+        10 => (16, 8), // DCT128x64/DCT64x128: 16x8 blocks (after CoefficientLayout)
+        _ => (0, 0),   // Not supported by our encoder
     }
+}
+
+#[cfg(all(test, feature = "adaptive-rdo"))]
+#[test]
+fn adaptive_rdo_prices_admit_frequent_late_coefficients() {
+    let mut counts = vec![vec![Vec::new(); 3]; NUM_ORDER_BUCKETS];
+    let mut blocks = [0; NUM_ORDER_BUCKETS];
+    blocks[0] = 1024;
+    blocks[1] = 63;
+    for bucket in [0, 1] {
+        counts[bucket] = vec![vec![i64::from(blocks[bucket]); 64]; 3];
+        counts[bucket][1][63] = 0;
+    }
+    let (orders, mask) = derive_extraslow_orders(&counts, &blocks);
+    let natural = natural_coeff_order(1, 1);
+    let mut luma = vec![0, 63];
+    luma.extend_from_slice(&natural[1..63]);
+    assert_eq!(mask, 1);
+    assert_eq!(orders[0], [natural.clone(), luma, natural]);
+    assert!(orders[1].iter().all(Vec::is_empty));
+    assert!(orders[9].iter().all(Vec::is_empty));
+    assert!(orders[10].iter().all(Vec::is_empty));
 }
 
 /// Tokenize coefficient orders as Lehmer codes.
@@ -1354,6 +1522,72 @@ pub fn get_custom_order(
     Some(order)
 }
 
+/// Build a generalized TOC permutation for single- or multi-pass VarDCT frames.
+///
+/// Returns `permutation[logical_index] = on_disk_position` matching ISO/IEC 18181-1:
+/// - `permutation[0] = 0` (`LfGlobal` ALWAYS first)
+/// - `permutation[1..1+num_dc_groups]`: optional DC-group permutation (or identity)
+/// - `permutation[1 + num_dc_groups] = 1 + num_dc_groups` (`HfGlobal` ALWAYS ahead
+///   of every `HfGroup`, preserving the streaming progressive-decode contract)
+/// - For each pass `p in 0..num_passes`, permutes that pass's `num_groups` AC
+///   sections according to `ac_group_order` (`ac_group_order[on_disk] = orig_gid`).
+pub(crate) fn build_multi_pass_toc_permutation(
+    num_dc_groups: usize,
+    num_groups: usize,
+    num_passes: usize,
+    dc_group_order: Option<&[u32]>,
+    ac_group_order: &[u32],
+) -> Vec<u32> {
+    debug_assert_eq!(
+        ac_group_order.len(),
+        num_groups,
+        "ac_group_order must cover every AC group"
+    );
+    let mut inv_ac = vec![0u32; num_groups];
+    for (on_disk_pos, &orig_idx) in ac_group_order.iter().enumerate() {
+        inv_ac[orig_idx as usize] = on_disk_pos as u32;
+    }
+
+    let prefix_len = 2 + num_dc_groups;
+    let total = prefix_len + num_passes * num_groups;
+    let mut permutation = Vec::with_capacity(total);
+
+    // 0: LfGlobal
+    permutation.push(0);
+
+    // 1..1+num_dc_groups: LfGroups
+    if let Some(dc_order) = dc_group_order {
+        debug_assert_eq!(
+            dc_order.len(),
+            num_dc_groups,
+            "dc_group_order must cover every DC group"
+        );
+        let mut inv_dc = vec![0u32; num_dc_groups];
+        for (on_disk_pos, &orig_idx) in dc_order.iter().enumerate() {
+            inv_dc[orig_idx as usize] = on_disk_pos as u32;
+        }
+        for &val in &inv_dc {
+            permutation.push(1 + val);
+        }
+    } else {
+        for g in 0..num_dc_groups {
+            permutation.push((1 + g) as u32);
+        }
+    }
+
+    // 1 + num_dc_groups: HfGlobal (must precede all HfGroups)
+    permutation.push((1 + num_dc_groups) as u32);
+
+    // Per-pass HfGroups
+    for pass in 0..num_passes {
+        let base = (prefix_len + pass * num_groups) as u32;
+        for &val in &inv_ac {
+            permutation.push(base + val);
+        }
+    }
+    permutation
+}
+
 /// Build the TOC permutation for center-first AC group ordering.
 ///
 /// Returns `permutation[logical_index] = on_disk_position`, matching libjxl's
@@ -1377,31 +1611,13 @@ pub fn get_custom_order(
 /// So do not "simplify" this into a permutation over all sections. The
 /// streaming work (refactor #11 chunk 8) permutes the TOC for its seek-back
 /// path and must preserve this prefix.
+#[allow(dead_code)]
 pub(crate) fn build_center_first_toc_permutation(
     num_dc_groups: usize,
     num_groups: usize,
     ac_group_order: &[u32],
 ) -> Vec<u32> {
-    debug_assert_eq!(
-        ac_group_order.len(),
-        num_groups,
-        "ac_group_order must cover every AC group"
-    );
-    // inv[orig_idx] = on_disk_pos among the AC groups.
-    let mut inv_ac = vec![0u32; num_groups];
-    for (on_disk_pos, &orig_idx) in ac_group_order.iter().enumerate() {
-        inv_ac[orig_idx as usize] = on_disk_pos as u32;
-    }
-    let prefix_len = 2 + num_dc_groups;
-    let mut permutation = Vec::with_capacity(prefix_len + num_groups);
-    for i in 0..prefix_len {
-        permutation.push(i as u32);
-    }
-    let prefix_u32 = prefix_len as u32;
-    for &val in &inv_ac[..num_groups] {
-        permutation.push(prefix_u32 + val);
-    }
-    permutation
+    build_multi_pass_toc_permutation(num_dc_groups, num_groups, 1, None, ac_group_order)
 }
 
 #[cfg(test)]

@@ -511,6 +511,8 @@ cargo clippy --workspace -- -D warnings    # lint
   (Caleb Etemesi, MIT/Apache-2.0/Zlib) — a working pure-Rust JXL lossless
   encoder (~2.5k lines) that was the inspiration to extend into lossy encoding
   and the features above.
+- **Radzivon Bartoshyk (`awxkee`)** (BSD-3-Clause) — `moxcms`; see
+  `LICENSE-BSD3-THIRD-PARTY`.
 - **[jxl-rs](https://github.com/libjxl/jxl-rs)** (BSD-3-Clause) — primary
   roundtrip validation decoder.
 - **[jxl-oxide](https://github.com/tirr-c/jxl-oxide)** — secondary validation
@@ -542,8 +544,11 @@ work without venture capital or rug-pulls.
 See
 [LICENSE-COMMERCIAL](https://github.com/imazen/jxl-encoder/blob/main/LICENSE-COMMERCIAL)
 for details. Upstream code from
-[libjxl/libjxl](https://github.com/libjxl/libjxl) is licensed under BSD-3-Clause;
-our additions are dual-licensed (AGPL-3.0-or-later or commercial) as above.
+[libjxl/libjxl](https://github.com/libjxl/libjxl) is licensed under BSD-3-Clause.
+Use of `moxcms` is covered by the BSD-3-Clause terms in
+`LICENSE-BSD3-THIRD-PARTY`, `jxl-encoder/LICENSE-BSD3-THIRD-PARTY`, and
+`jxl-encoder-simd/LICENSE-BSD3-THIRD-PARTY`. Our additions are
+dual-licensed (AGPL-3.0-or-later or commercial) as above.
 
 ## Part of the Imazen Ecosystem
 

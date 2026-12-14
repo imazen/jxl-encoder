@@ -11,7 +11,7 @@ pub(crate) mod channel;
 pub(crate) mod encode;
 mod encode_primitives;
 mod encode_transforms;
-mod encode_tree;
+pub(crate) mod encode_tree;
 // Float-sample packing (imazen/jxl-encoder#109). `float_to_int_sample` is the
 // production f32 path (`ModularImage::from_float_native`).
 // `int_to_float_sample` and `is_valid_float_format` are the decoder-side
@@ -40,6 +40,14 @@ pub(crate) mod squeeze;
 pub(crate) mod tree;
 pub(crate) mod tree_learn;
 pub(crate) mod tree_learn_split;
+#[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
+pub(crate) mod tree_revisit;
+#[cfg(all(
+    feature = "std",
+    feature = "ssim2-loop",
+    feature = "__internal_recon_hook"
+))]
+pub(crate) mod tree_trellis;
 
 // #76 (0.4.0): every re-export below except `RctType` is crate-internal
 // (`pub(crate) use`). `RctType` is the one modular type on the supported

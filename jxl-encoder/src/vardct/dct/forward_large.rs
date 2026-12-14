@@ -5,9 +5,10 @@
 //! Forward DCT transforms for sizes 32x32 and larger.
 
 use super::constants::*;
-use super::forward::dct1d_16;
-use super::inverse::{idct1d_4, idct1d_8};
+use super::forward::{dct1d_8, dct1d_16};
+use super::inverse::{idct1d_4, idct1d_8, idct1d_16};
 use crate::vardct::common::{as_array_mut, as_array_ref};
+use alloc::vec;
 
 pub fn dct1d_32(mem: &mut [f32]) {
     let mut tmp = [0.0f32; 32];
@@ -591,4 +592,356 @@ pub fn dct_32x64_lj(input: &[f32], output: &mut [f32]) {
     let mut t = [0.0f32; 2048];
     crate::vardct::common::transpose_block::<32, 64>(&input[..2048], &mut t);
     dct_64x32(&t, output);
+}
+
+// =============================================================================
+// DCT32x8 and DCT8x32 support (1x4 and 4x1 block strips)
+// =============================================================================
+
+/// Compute scaled 32x8 DCT (32 rows, 8 columns; 1x4 blocks).
+///
+/// Input: 32x8 block in row-major order (256 floats).
+/// Output: 8x32 DCT coefficients (stride 32, ROWS=32 >= COLS=8 => no final transpose).
+pub fn dct_32x8(input: &[f32; 256], output: &mut [f32; 256]) {
+    let mut temp = [0.0f32; 256];
+    let mut row_buf = [0.0f32; 8];
+    for r in 0..32 {
+        row_buf.copy_from_slice(&input[r * 8..r * 8 + 8]);
+        dct1d_8(&mut row_buf);
+        for c in 0..8 {
+            temp[c * 32 + r] = row_buf[c] * (1.0 / 8.0);
+        }
+    }
+    for r in 0..8 {
+        let slice = &mut output[r * 32..r * 32 + 32];
+        slice.copy_from_slice(&temp[r * 32..r * 32 + 32]);
+        dct1d_32(slice);
+        for v in slice.iter_mut() {
+            *v *= 1.0 / 32.0;
+        }
+    }
+}
+
+/// Compute scaled 8x32 DCT (8 rows, 32 columns; 4x1 blocks).
+///
+/// Input: 8x32 block in row-major order (256 floats).
+/// Output: 8x32 DCT coefficients (stride 32, ROWS=8 < COLS=32 => WITH final transpose).
+pub fn dct_8x32(input: &[f32; 256], output: &mut [f32; 256]) {
+    let mut temp = [0.0f32; 256];
+    let mut row_buf = [0.0f32; 32];
+    for r in 0..8 {
+        row_buf.copy_from_slice(&input[r * 32..r * 32 + 32]);
+        dct1d_32(&mut row_buf);
+        for c in 0..32 {
+            temp[c * 8 + r] = row_buf[c] * (1.0 / 32.0);
+        }
+    }
+    let mut col_buf = [0.0f32; 8];
+    for r in 0..32 {
+        col_buf.copy_from_slice(&temp[r * 8..r * 8 + 8]);
+        dct1d_8(&mut col_buf);
+        for c in 0..8 {
+            output[c * 32 + r] = col_buf[c] * (1.0 / 8.0);
+        }
+    }
+}
+
+/// libjxl-order `ComputeScaledDCT<32, 8>`: vertical-32 first via `dct_8x32` on transposed input.
+#[inline]
+pub fn dct_32x8_lj(input: &[f32; 256], output: &mut [f32; 256]) {
+    let mut t = [0.0f32; 256];
+    crate::vardct::common::transpose_block::<32, 8>(input, &mut t);
+    dct_8x32(&t, output);
+}
+
+/// libjxl-order `ComputeScaledDCT<8, 32>`: vertical-8 first via `dct_32x8` on transposed input.
+#[inline]
+pub fn dct_8x32_lj(input: &[f32; 256], output: &mut [f32; 256]) {
+    let mut t = [0.0f32; 256];
+    crate::vardct::common::transpose_block::<8, 32>(input, &mut t);
+    dct_32x8(&t, output);
+}
+
+/// Extract 4 DC values from 32x8 DCT coefficients (1x4 LLF at `coeffs[0..4]`).
+#[inline]
+pub fn dc_from_dct_32x8(coeffs: &[f32; 256]) -> [f32; 4] {
+    let mut block = [0.0f32; 4];
+    for ix in 0..4 {
+        block[ix] = coeffs[ix] * DCT_RESAMPLE_SCALE_32_TO_4[ix] * 4.0;
+    }
+    idct1d_4(&mut block);
+    block
+}
+
+/// Extract 4 DC values from 8x32 DCT coefficients (1x4 LLF at `coeffs[0..4]`).
+#[inline]
+pub fn dc_from_dct_8x32(coeffs: &[f32; 256]) -> [f32; 4] {
+    dc_from_dct_32x8(coeffs)
+}
+
+// =============================================================================
+// DCT128x128, DCT128x64, and DCT64x128 support (ISO/IEC 18181-1)
+// =============================================================================
+
+/// Fast 1D forward DCT for N=128 (Perera-Liu radix-2 butterfly, matches `dct1d_64`).
+pub fn dct1d_128(mem: &mut [f32]) {
+    let mut tmp = [0.0f32; 128];
+
+    // AddReverse for first half
+    for i in 0..64 {
+        tmp[i] = mem[i] + mem[127 - i];
+    }
+    // SubReverse for second half
+    for i in 0..64 {
+        tmp[64 + i] = mem[i] - mem[127 - i];
+    }
+
+    // DCT on first half
+    dct1d_64(&mut tmp[0..64]);
+
+    // Multiply second half by WcMultipliers<128>
+    for i in 0..64 {
+        tmp[64 + i] *= WC_MULTIPLIERS_128[i];
+    }
+
+    // DCT on second half
+    dct1d_64(&mut tmp[64..128]);
+
+    // B transform on second half
+    tmp[64] = SQRT2 * tmp[64] + tmp[65];
+    for i in 1..63 {
+        tmp[64 + i] += tmp[64 + i + 1];
+    }
+
+    // InverseEvenOdd: interleave
+    for i in 0..64 {
+        mem[2 * i] = tmp[i];
+        mem[2 * i + 1] = tmp[64 + i];
+    }
+}
+
+/// Compute scaled 128x128 DCT (128 rows, 128 columns; 16x16 blocks).
+///
+/// Input: 128x128 block in row-major order (16384 floats).
+/// Output: 128x128 DCT coefficients (no final transpose, ROWS == COLS).
+pub fn dct_128x128(input: &[f32], output: &mut [f32]) {
+    debug_assert!(input.len() >= 16384);
+    debug_assert!(output.len() >= 16384);
+
+    let mut temp = vec![0.0f32; 16384];
+    let mut row_buf = [0.0f32; 128];
+    for r in 0..128 {
+        row_buf.copy_from_slice(&input[r * 128..r * 128 + 128]);
+        dct1d_128(&mut row_buf);
+        for c in 0..128 {
+            temp[c * 128 + r] = row_buf[c] * (1.0 / 128.0);
+        }
+    }
+    for r in 0..128 {
+        let slice = &mut output[r * 128..r * 128 + 128];
+        slice.copy_from_slice(&temp[r * 128..r * 128 + 128]);
+        dct1d_128(slice);
+        for v in slice.iter_mut() {
+            *v *= 1.0 / 128.0;
+        }
+    }
+}
+
+/// Compute scaled 128x64 DCT (128 rows, 64 columns; 8x16 blocks).
+///
+/// Input: 128x64 block in row-major order (8192 floats).
+/// Output: 64x128 DCT coefficients (stride 128, ROWS=128 >= COLS=64 => no final transpose).
+pub fn dct_128x64(input: &[f32], output: &mut [f32]) {
+    debug_assert!(input.len() >= 8192);
+    debug_assert!(output.len() >= 8192);
+
+    let mut temp = vec![0.0f32; 8192];
+    let mut row_buf = [0.0f32; 64];
+    for r in 0..128 {
+        row_buf.copy_from_slice(&input[r * 64..r * 64 + 64]);
+        dct1d_64(&mut row_buf);
+        for c in 0..64 {
+            temp[c * 128 + r] = row_buf[c] * (1.0 / 64.0);
+        }
+    }
+    for r in 0..64 {
+        let slice = &mut output[r * 128..r * 128 + 128];
+        slice.copy_from_slice(&temp[r * 128..r * 128 + 128]);
+        dct1d_128(slice);
+        for v in slice.iter_mut() {
+            *v *= 1.0 / 128.0;
+        }
+    }
+}
+
+/// Compute scaled 64x128 DCT (64 rows, 128 columns; 16x8 blocks).
+///
+/// Input: 64x128 block in row-major order (8192 floats).
+/// Output: 64x128 DCT coefficients (stride 128, ROWS=64 < COLS=128 => WITH final transpose).
+pub fn dct_64x128(input: &[f32], output: &mut [f32]) {
+    debug_assert!(input.len() >= 8192);
+    debug_assert!(output.len() >= 8192);
+
+    let mut temp = vec![0.0f32; 8192];
+    let mut row_buf = [0.0f32; 128];
+    for r in 0..64 {
+        row_buf.copy_from_slice(&input[r * 128..r * 128 + 128]);
+        dct1d_128(&mut row_buf);
+        for c in 0..128 {
+            temp[c * 64 + r] = row_buf[c] * (1.0 / 128.0);
+        }
+    }
+    let mut col_buf = [0.0f32; 64];
+    for r in 0..128 {
+        col_buf.copy_from_slice(&temp[r * 64..r * 64 + 64]);
+        dct1d_64(&mut col_buf);
+        for c in 0..64 {
+            output[c * 128 + r] = col_buf[c] * (1.0 / 64.0);
+        }
+    }
+}
+
+/// libjxl-order `ComputeScaledDCT<128, 128>`: transpose-in -> kernel -> transpose-out.
+pub fn dct_128x128_lj(input: &[f32], output: &mut [f32]) {
+    let mut t = vec![0.0f32; 16384];
+    for r in 0..128 {
+        for c in 0..128 {
+            t[c * 128 + r] = input[r * 128 + c];
+        }
+    }
+    let mut u = vec![0.0f32; 16384];
+    dct_128x128(&t, &mut u);
+    for r in 0..128 {
+        for c in 0..128 {
+            output[c * 128 + r] = u[r * 128 + c];
+        }
+    }
+}
+
+/// libjxl-order `ComputeScaledDCT<128, 64>`: vertical-128 first via `dct_64x128` on transposed input.
+pub fn dct_128x64_lj(input: &[f32], output: &mut [f32]) {
+    let mut t = vec![0.0f32; 8192];
+    for r in 0..128 {
+        for c in 0..64 {
+            t[c * 128 + r] = input[r * 64 + c];
+        }
+    }
+    dct_64x128(&t, output);
+}
+
+/// libjxl-order `ComputeScaledDCT<64, 128>`: vertical-64 first via `dct_128x64` on transposed input.
+pub fn dct_64x128_lj(input: &[f32], output: &mut [f32]) {
+    let mut t = vec![0.0f32; 8192];
+    for r in 0..64 {
+        for c in 0..128 {
+            t[c * 64 + r] = input[r * 128 + c];
+        }
+    }
+    dct_128x64(&t, output);
+}
+
+/// Extract 256 DC values from 128x128 DCT coefficients (16x16 blocks, row-major).
+///
+/// LLF region is 16x16 at `[iy * 128 + ix]` for `iy, ix in 0..16`.
+/// Applies `DCT_RESAMPLE_SCALE_128_TO_16` on each axis, then a 16x16 IDCT.
+pub fn dc_from_dct_128x128(coeffs: &[f32]) -> [f32; 256] {
+    debug_assert!(coeffs.len() >= 16384);
+
+    let mut block = [0.0f32; 256];
+    for iy in 0..16 {
+        for ix in 0..16 {
+            block[iy * 16 + ix] = coeffs[iy * 128 + ix]
+                * DCT_RESAMPLE_SCALE_128_TO_16[iy]
+                * DCT_RESAMPLE_SCALE_128_TO_16[ix];
+        }
+    }
+
+    for iy in 0..16 {
+        idct1d_16(&mut block[iy * 16..(iy + 1) * 16]);
+    }
+    let mut transposed = [0.0f32; 256];
+    for iy in 0..16 {
+        for ix in 0..16 {
+            transposed[ix * 16 + iy] = block[iy * 16 + ix];
+        }
+    }
+    for iy in 0..16 {
+        idct1d_16(&mut transposed[iy * 16..(iy + 1) * 16]);
+    }
+
+    transposed
+}
+
+/// Extract 128 DC values from 128x64 DCT coefficients (16 block rows x 8 block cols).
+///
+/// `dct_128x64` output is 64x128 (stride 128, no final transpose):
+///   row = horiz freq (64-dim, 8 blocks), col = vert freq (128-dim, 16 blocks).
+/// LLF region is 8x16 at `[iy * 128 + ix]`. Applies `S64[iy] * S128[ix]` then
+/// 8x16 IDCT (skipping final transpose to produce 16x8 spatial DC order).
+pub fn dc_from_dct_128x64(coeffs: &[f32]) -> [f32; 128] {
+    debug_assert!(coeffs.len() >= 8192);
+
+    let mut block = [0.0f32; 128];
+    for iy in 0..8 {
+        for ix in 0..16 {
+            block[iy * 16 + ix] = coeffs[iy * 128 + ix]
+                * DCT_RESAMPLE_SCALE_64_TO_8[iy]
+                * DCT_RESAMPLE_SCALE_128_TO_16[ix];
+        }
+    }
+
+    for iy in 0..8 {
+        idct1d_16(&mut block[iy * 16..(iy + 1) * 16]);
+    }
+    let mut transposed = [0.0f32; 128];
+    for iy in 0..8 {
+        for ix in 0..16 {
+            transposed[ix * 8 + iy] = block[iy * 16 + ix];
+        }
+    }
+    for iy in 0..16 {
+        idct1d_8(&mut transposed[iy * 8..(iy + 1) * 8]);
+    }
+
+    transposed
+}
+
+/// Extract 128 DC values from 64x128 DCT coefficients (8 block rows x 16 block cols).
+///
+/// `dct_64x128` output is 64x128 (stride 128, WITH final transpose):
+///   row = vert freq (64-dim, 8 blocks), col = horiz freq (128-dim, 16 blocks).
+/// LLF region is 8x16 at `[iy * 128 + ix]`. Applies `S64[iy] * S128[ix]` then
+/// 8x16 IDCT WITH final transpose back to 8x16 spatial DC order.
+pub fn dc_from_dct_64x128(coeffs: &[f32]) -> [f32; 128] {
+    debug_assert!(coeffs.len() >= 8192);
+
+    let mut block = [0.0f32; 128];
+    for iy in 0..8 {
+        for ix in 0..16 {
+            block[iy * 16 + ix] = coeffs[iy * 128 + ix]
+                * DCT_RESAMPLE_SCALE_64_TO_8[iy]
+                * DCT_RESAMPLE_SCALE_128_TO_16[ix];
+        }
+    }
+
+    for iy in 0..8 {
+        idct1d_16(&mut block[iy * 16..(iy + 1) * 16]);
+    }
+    let mut transposed = [0.0f32; 128];
+    for iy in 0..8 {
+        for ix in 0..16 {
+            transposed[ix * 8 + iy] = block[iy * 16 + ix];
+        }
+    }
+    for iy in 0..16 {
+        idct1d_8(&mut transposed[iy * 8..(iy + 1) * 8]);
+    }
+    let mut result = [0.0f32; 128];
+    for iy in 0..16 {
+        for ix in 0..8 {
+            result[ix * 16 + iy] = transposed[iy * 8 + ix];
+        }
+    }
+
+    result
 }

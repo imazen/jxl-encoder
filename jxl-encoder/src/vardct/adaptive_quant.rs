@@ -1313,6 +1313,115 @@ pub fn compute_quant_field_float_free(
     )
 }
 
+/// A fast-E3 trial over the existing 8x8 block responses. The constant seed
+/// removes the erosion map. Centering keeps the inherited mean AC precision.
+#[cfg(feature = "__external_metric")]
+pub(super) fn e3_local_ac_field(
+    planes: [&[f32]; 3],
+    stride: usize,
+    blocks: (usize, usize),
+    iqf_distance: f32,
+    flat: f32,
+    field: &mut [f32],
+) -> crate::error::Result<()> {
+    let (cols, rows) = blocks;
+    debug_assert_eq!(Some(field.len()), cols.checked_mul(rows));
+    field.fill(1.0);
+    per_block_modulations(
+        planes[0],
+        planes[1],
+        planes[2],
+        stride,
+        iqf_distance,
+        1.0,
+        0,
+        0,
+        cols,
+        rows,
+        field,
+        cols,
+    );
+    let mut sum = 0.0_f64;
+    for &v in field.iter() {
+        if !v.is_finite() || v <= 0.0 {
+            return Err(crate::error::Error::InvalidInput(
+                "nonpositive or nonfinite local AC response".into(),
+            ));
+        }
+        sum += f64::from(v);
+    }
+    let count = field.len() as f64;
+    let mean = sum / count;
+    let mut fraction_sum = 0.0_f64;
+    for v in field.iter_mut() {
+        let response = f64::from(*v);
+        *v = (response / (response + mean)) as f32;
+        fraction_sum += f64::from(*v);
+    }
+    let center = fraction_sum / count;
+    for v in field {
+        *v = (f64::from(flat) * (1.0 + (f64::from(*v) - center))) as f32;
+    }
+    Ok(())
+}
+
+/// Allocate one raw precision unit within each opposed pair of DCT8 blocks.
+/// Both arms use the same responses and the same multiset of signaled levels.
+#[cfg(feature = "__external_metric")]
+pub(super) fn e3_integer_ac(
+    planes: [&[f32]; 3],
+    stride: usize,
+    blocks: (usize, usize),
+    iqf_distance: f32,
+    response: &mut [f32],
+    raw: &mut [u8],
+    reverse: bool,
+) -> crate::error::Result<()> {
+    let (cols, rows) = blocks;
+    debug_assert_eq!(cols.checked_mul(rows), Some(raw.len()));
+    debug_assert_eq!(response.len(), raw.len());
+    let Some(&flat) = raw.first() else {
+        return Ok(());
+    };
+    if !(2..=254).contains(&flat) || raw.iter().any(|&v| v != flat) {
+        return Ok(());
+    }
+    response.fill(1.0);
+    per_block_modulations(
+        planes[0],
+        planes[1],
+        planes[2],
+        stride,
+        iqf_distance,
+        1.0,
+        0,
+        0,
+        cols,
+        rows,
+        response,
+        cols,
+    );
+    if response.iter().any(|&v| !v.is_finite() || v <= 0.0) {
+        return Err(crate::error::Error::InvalidInput(
+            "invalid E3 block response".into(),
+        ));
+    }
+    for left in 0..raw.len() / 2 {
+        let right = raw.len() - 1 - left;
+        if response[left] == response[right] {
+            continue;
+        }
+        let (finer, coarser) = if (response[left] > response[right]) != reverse {
+            (left, right)
+        } else {
+            (right, left)
+        };
+        raw[finer] = flat + 1;
+        raw[coarser] = flat - 1;
+    }
+    Ok(())
+}
+
 /// Convert float quant field to u8 raw_quant values.
 ///
 /// Matches libjxl's ClampVal: `static_cast<int32_t>(clamp(qf * inv_scale + 0.5, 1.0, 256.0))`
@@ -1459,6 +1568,80 @@ mod tests {
 
         store_min4(100.0, &mut min0, &mut min1, &mut min2, &mut min3);
         assert_eq!(min3, 7.0);
+    }
+
+    #[cfg(feature = "__external_metric")]
+    #[test]
+    fn e3_local_ac_redistributes_precision_at_the_same_block_mean() {
+        let flat = 4.0;
+        // Equal sample histograms. One arrangement has a single vertical
+        // edge, the other alternates at every pixel in both directions.
+        let synthesize = |stride: usize, mixed: bool, flip: bool| {
+            let mut x = vec![f32::NAN; stride * 8];
+            let mut y = x.clone();
+            for row in 0..8 {
+                for col in 0..16 {
+                    let checker = mixed && ((col >= 8) != flip);
+                    let high = if checker {
+                        (row + col) % 2 == 0
+                    } else {
+                        col % 8 < 4
+                    };
+                    x[row * stride + col] = 0.0;
+                    y[row * stride + col] = if high { 0.7 } else { 0.3 };
+                }
+            }
+            let mut field = [flat; 2];
+            e3_local_ac_field([&x, &y, &y], stride, (2, 1), 2.0, flat, &mut field).unwrap();
+            field
+        };
+        assert_eq!(synthesize(23, false, false), [flat; 2]);
+        let mixed = synthesize(16, true, false);
+        assert_eq!(mixed, synthesize(23, true, false));
+        assert_eq!([mixed[1], mixed[0]], synthesize(23, true, true));
+        assert!(mixed[0] > flat && mixed[1] < flat);
+        assert!((mixed[0] + mixed[1] - 2.0 * flat).abs() <= 2.0 * f32::EPSILON * flat);
+        let raw = quantize_quant_field(&mixed, 16.0);
+        assert!(raw[0] > 64 && raw[1] < 64);
+    }
+
+    #[cfg(feature = "__external_metric")]
+    #[test]
+    fn e3_integer_ac_conserves_raw_units_on_strided_blocks() {
+        fn field(stride: usize, uniform: bool, reverse: bool, input: [u8; 3]) -> [u8; 3] {
+            let mut x = vec![f32::NAN; stride * 8];
+            let mut y = x.clone();
+            for row in 0..8 {
+                for col in 0..24 {
+                    let high = if uniform || col < 16 {
+                        col % 8 < 4
+                    } else {
+                        (row + col) % 2 == 0
+                    };
+                    x[row * stride + col] = 0.0;
+                    y[row * stride + col] = if high { 0.7 } else { 0.3 };
+                }
+            }
+            let mut raw = input;
+            e3_integer_ac(
+                [&x, &y, &y],
+                stride,
+                (3, 1),
+                1.86,
+                &mut [0.0; 3],
+                &mut raw,
+                reverse,
+            )
+            .unwrap();
+            raw
+        }
+        assert_eq!(field(24, false, false, [5; 3]), [6, 5, 4]);
+        assert_eq!(field(31, false, false, [5; 3]), [6, 5, 4]);
+        assert_eq!(field(31, false, true, [5; 3]), [4, 5, 6]);
+        assert_eq!(field(31, true, false, [5; 3]), [5; 3]);
+        for raw in [[1; 3], [255; 3], [5, 4, 5]] {
+            assert_eq!(field(31, false, false, raw), raw);
+        }
     }
 
     #[test]

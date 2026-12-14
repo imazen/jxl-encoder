@@ -5463,7 +5463,7 @@ fn test_progressive_3pass_roundtrip() {
 
     // Encode with 3-pass progressive
     let config = LossyConfig::new(1.0)
-        .with_progressive(ProgressiveMode::DcVlfLfAc)
+        .with_progressive(ProgressiveMode::Quantized3Pass)
         .with_effort(5);
     #[cfg(feature = "butteraugli-loop")]
     let config = config.with_butteraugli_iters(0);

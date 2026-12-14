@@ -68,6 +68,7 @@ pub enum EncoderMode {
 /// (equivalent to [`crate::LossyConfig::with_patches`]`(false)` for the scan step
 /// — note that the rest of the patches pipeline including `enable_patches`
 /// gating still applies; this only suppresses the detector).
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PatchesDispatch {
     /// Skip the scan on photo content (`median(mask1x1) <= 95`); run on
@@ -86,37 +87,53 @@ pub enum PatchesDispatch {
 
 // ── ProgressiveMode ──────────────────────────────────────────────────────────
 
-/// Progressive encoding mode for VarDCT.
+/// Progressive encoding mode for lossy VarDCT frames.
 ///
-/// Progressive encoding splits AC coefficients across multiple passes by
-/// reducing precision. Decoders can render a coarse preview after early passes,
-/// improving user experience for web delivery.
-///
-/// The shift mechanism works by right-shifting quantized coefficients before
-/// encoding in early passes. The decoder left-shifts and accumulates, so the
-/// final result is exact (lossless reconstruction of the quantized coefficients).
+/// All multi-pass modes emit standard ISO/IEC 18181-1 `Passes` frames decodable
+/// by any conformant decoder while preserving bit-exact final pixel
+/// reconstruction vs [`Self::Single`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum ProgressiveMode {
     /// Single pass (default). No progressive rendering.
     #[default]
     Single,
-    /// 2-pass quantized progressive.
+    /// True 3-pass ISO/IEC 18181-1 frequency-band progressive
+    /// (`shifts = [0, 0]`, `ds_downsample = [4, 2]`, `ds_last_pass = [0, 1]`):
+    ///
+    /// - Pass 0: 2x2-equivalent VLF coefficients (`ds = 4`)
+    /// - Pass 1: 4x4-equivalent LF coefficients (`ds = 2`)
+    /// - Pass 2: remaining full-resolution HF coefficients (`ds = 1`)
+    Spectral,
+    /// Spatially-disjoint 3-pass Spectral + Salient-vs-Background progressive
+    /// (`shifts = [0, 0]`, `ds_downsample = [2]`, `ds_last_pass = [0]`):
+    ///
+    /// - Pass 0: global 4x4-equivalent VLF + LF coefficients (`ds = 2`)
+    /// - Pass 1: full-resolution HF coefficients for salient subjects & faces
+    /// - Pass 2: full-resolution HF coefficients for background regions
+    ///
+    /// Automatically falls back to [`Self::Spectral`] when no focal salience
+    /// map is available or the image fails the focal contrast gate (flat/UI).
+    SalienceSpectral,
+    /// 2-pass quantized progressive (`shifts = [1]`, `ds_downsample = [2]`, `ds_last_pass = [0]`).
     ///
     /// - Pass 0: All AC coefficients right-shifted by 1 bit (coarse)
     /// - Pass 1: Residual at full precision
     ///
     /// Provides quick 2x-downsampled preview, then full quality refinement.
     QuantizedAcFullAc,
-    /// 3-pass progressive (DC/VLF → LF → Full AC).
+    /// 3-pass precision-split progressive (`shifts = [2, 0]`, `ds_downsample = [8, 4]`,
+    /// `ds_last_pass = [0, 1]`).
     ///
     /// - Pass 0: All AC coefficients right-shifted by 2 bits (very coarse, 8x downsample hint)
     /// - Pass 1: Residual at full precision (4x downsample hint)
     /// - Pass 2: Final pass (the color residual is already zero after pass 1;
     ///   modular extra channels can still have remaining bands)
     ///
-    /// This is a precision-split preset. Libjxl v0.12's CLI three-pass preset
-    /// instead splits coefficient frequencies and uses 4x/2x preview hints.
-    DcVlfLfAc,
+    /// For true frequency-band progressive (`2x2 VLF -> 4x4 LF -> full HF`) or
+    /// saliency-prioritized progressive delivery, prefer [`Self::Spectral`] or
+    /// [`Self::SalienceSpectral`].
+    Quantized3Pass,
 }
 
 /// Chroma subsampling mode for lossy VarDCT encoding (issue #47).
@@ -145,6 +162,7 @@ pub enum ProgressiveMode {
 /// return [`crate::EncodeError::InvalidConfig`]. Without the feature pair,
 /// non-Full444 requests return an explicit missing-feature error.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ChromaSubsampling {
     /// **Default.** Full-resolution chroma (4:4:4). Y, Cb, Cr each sampled
     /// at every pixel, through the standard XYB encoder.
@@ -235,6 +253,7 @@ impl ChromaSubsampling {
 /// content keeps the search (the mask-mean discriminator only fires
 /// on smooth); CID22 GRAND + W44-202 photo cells unchanged in the
 /// flip validation. Hash-locks re-baked per the protocol.
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum EpfDispatch {
     /// Always run the per-block sharpness selection when
@@ -282,6 +301,7 @@ pub enum EpfDispatch {
 /// **Default**: [`PixelLossDispatch::AlwaysOn`]. Flipping the
 /// default to `Auto` is a separate chunk after a wider corpus bench;
 /// until that lands callers who want the speed-up opt in explicitly.
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PixelLossDispatch {
     /// **Default.** Always include the pixel-domain loss term in the
@@ -344,6 +364,7 @@ pub enum PixelLossDispatch {
 /// **Default**: [`SinglePassEntropyDispatch::AlwaysTwoPass`].
 /// Bitstream byte-identical to historical builds; callers opt in
 /// via [`crate::LossyConfig::with_single_pass_entropy_dispatch`].
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SinglePassEntropyDispatch {
     /// **Default.** Always run the two-pass dynamic entropy path
@@ -446,6 +467,7 @@ pub enum SinglePassEntropyDispatch {
 ///   (`EpfDispatch`, `PixelLossDispatch`, `SinglePassEntropyDispatch`,
 ///   `PatchesDispatch`) absorbed as direct fields.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub enum EncoderStrategy {
     /// **Strict libjxl-parity mode — all-divergence bundle.** See enum
     /// doc-comment. Lossless coverage is limited to the two policies above.
@@ -463,7 +485,53 @@ pub enum EncoderStrategy {
     Aggressive,
     /// **Custom.** Caller picks every dial. See
     /// [`EncoderImprovementsCustom`].
+    #[doc(hidden)]
     Custom(Box<EncoderImprovementsCustom>),
+}
+
+/// Perceptual rate-distortion tuning target for lossy (VarDCT) encoding.
+///
+/// Defaults to [`Self::Standard`], which preserves baseline bitstream output
+/// byte-for-byte across every effort level. Non-default variants select
+/// encoder-only rate-distortion calibration (quantization-field seeding,
+/// DC/chroma balance, coefficient RDOQ, and loop-filter parameters) while
+/// emitting standard ISO/IEC 18181-1 compliant codestreams with default
+/// quantization matrices and no decode-time regression.
+///
+/// The perceptual targets fall back to [`Self::Standard`] on ineligible
+/// routes. [`Self::AdaptiveRdo`] reports an error when its input requirements
+/// are unmet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum LossyTuning {
+    /// Default encoder behavior — 100% byte-identical to standard encoding.
+    #[default]
+    Standard,
+    /// Balanced multi-metric perceptual trade-off across structure, edges,
+    /// and color fidelity.
+    Balanced,
+    /// Optimized for Butteraugli worst-case perceptual distance.
+    Butteraugli,
+    /// Optimized for SSIMULACRA2 perceptual quality.
+    Ssim2,
+    /// Optimized for Zensim (`ZensimProfile::A`, Revision 7) perceptual quality.
+    Zensim,
+    /// Optimized for ColorVideoVDP perceptual quality.
+    Cvvdp,
+    /// Uses the reference adaptive-RDO initial XYB conversion, adaptive quantization,
+    /// chroma-from-luma fit, and transform selection policies.
+    ///
+    /// Enable `adaptive-rdo` to refine regional coefficients with
+    /// SSIMULACRA2 and round DC levels against the selected Modular tree.
+    /// The `adaptive-rdo-polish` feature adds the source-order spatial
+    /// trials, the ColorVideoVDP veto, and the final header races.
+    /// The encoder writes the selected frame once. Codestreams can differ
+    /// from the reference adaptive-RDO pipeline.
+    ///
+    /// Requires the `std` feature, effort 12 or 13, and an opaque sRGB8 still
+    /// (RGB or BGR) with no ICC profile, resampling, extras, progressive passes,
+    /// faster-decoding tier, strict libjxl strategy, or target-size rate control.
+    AdaptiveRdo,
 }
 
 /// W22-1 screenshot entropy-mul lift policy.
@@ -471,6 +539,7 @@ pub enum EncoderStrategy {
 /// Lifts `IDENTITY` / `DCT2X2` / `AFV` / `DCT4X8` entropy_mul on
 /// screenshot-class content to suppress small-transform artefacts at
 /// sharp glyph edges. See `docs/LIBJXL_DIVERGENCES.md` Section B.
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ScreenshotEntropyMulPolicy {
     /// **Default.** Auto-fire via `median(mask1x1) > 95` when the
@@ -495,6 +564,7 @@ pub enum ScreenshotEntropyMulPolicy {
 /// nested sub-gates narrow admission to the specific photo classes
 /// (1189261 / 1420710 / 1531677). See `docs/LIBJXL_DIVERGENCES.md`
 /// Section B.
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HighDPhotoEntropyMulPolicy {
     /// **Default.** Auto-fire via `d >= 4.0 AND mask1x1 < SMOOTH_THRESHOLD`
@@ -515,6 +585,7 @@ pub enum HighDPhotoEntropyMulPolicy {
 /// Auto-suppresses DCT64-class search on screenshot-class content via
 /// `median(mask1x1) >= 99.5`. See `docs/LIBJXL_DIVERGENCES.md`
 /// Section B (W44-65/68 row).
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Dct64SearchPolicy {
     /// **Default.** Auto-suppress via `median(mask1x1) >= 99.5`.
@@ -538,6 +609,7 @@ pub enum Dct64SearchPolicy {
 /// `m3_colourfulness >= 60 AND edge_density < 0.05` auto-discriminator
 /// to keep DCT32 on codec_wiki-class smooth screen content while
 /// dropping it on the other screenshot classes.
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Dct32SearchPolicy {
     /// **Default.** Follow W44-68 (`try_dct32` dropped together with
@@ -559,6 +631,7 @@ pub enum Dct32SearchPolicy {
 /// Orthogonal to [`Dct64SearchPolicy`] (that one is screenshot
 /// suppression; this one is photo admission inside the
 /// small-image-pixel smart-dispatch gate).
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SmoothPhotoDct64Policy {
     /// **Default.** Auto-admit via the smooth-photo classifier (edge
@@ -579,6 +652,7 @@ pub enum SmoothPhotoDct64Policy {
 /// predicate: `is_screenshot AND (d >= 3.5 OR (m3 < 30 AND d >= 2.0))`.
 /// Promoted from env-var `JXL_BUTTLOOP_INITIAL_QF_SCALE` (Chunk F will
 /// wire the env-var fallback).
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum ButtloopQfSeedPolicy {
     /// Legacy enum default: auto-fire per the W44-105/107/108 gate at
@@ -603,6 +677,7 @@ pub enum ButtloopQfSeedPolicy {
 /// at adaptive-quant time. Default per-effort scales: `2.0` at e5/e6,
 /// `3.0` at e7. Promoted from env-var
 /// `JXL_W44_109_ADAPTIVE_QUANT_QF_SCALE`.
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum AdaptiveQuantQfSeedPolicy {
     /// Legacy enum default: auto-fire on screenshot-class at e ∈ \[5, 7\]
@@ -634,6 +709,7 @@ pub enum AdaptiveQuantQfSeedPolicy {
 /// Promoted from env-vars `JXL_W44_117_DISABLE` (selects
 /// [`Self::LegacyUniform4`]) and `JXL_W44_120_EPF_SEED_MIN_DISTANCE`
 /// (overrides the `min_distance` field on [`Self::AutoW44_117`]).
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 // `PerIterRecompute` is hidden but intentionally constructible — harness
 // sweeps and the W44-118 Mode D bisect both use it. clippy interprets the
@@ -678,6 +754,7 @@ impl Default for EpfSharpnessSeed {
 /// N) or no effort gate at all. This enum models the four states
 /// cleanly so [`EncoderStrategy::Libjxl`] can flip to libjxl's gate
 /// without ambiguity.
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum EffortGate {
     /// **Default.** Use the jxl-encoder threshold (Section A "Ours"
@@ -781,6 +858,7 @@ impl EffortGate {
 /// per-gate divergence-table metadata (consumed by the W44-194
 /// build-script that will auto-generate `docs/LIBJXL_DIVERGENCES.md`)
 /// + the W44-120 dual-env-var supplemental fallback.
+#[doc(hidden)]
 pub use crate::gate_registry::CustomEncoderImprovements as EncoderImprovementsCustom;
 
 /// `pub(crate)` re-export of the macro-generated
@@ -799,6 +877,7 @@ pub(crate) use crate::gate_registry::CustomResolvedImprovements as ResolvedImpro
 /// `with_*_hint(Option<bool>)` setters; use `EncoderStrategy::Custom`
 /// with [`EncoderImprovementsCustom`] when full per-divergence control
 /// is needed.
+#[doc(hidden)]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StrategyOverrides {
     /// Override for the W22-1 screenshot entropy_mul lift gate. `None`

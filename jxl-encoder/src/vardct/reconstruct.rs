@@ -16,25 +16,20 @@
 use super::ac_strategy::{
     AcStrategyMap, RAW_STRATEGY_AFV0, RAW_STRATEGY_AFV1, RAW_STRATEGY_AFV2, RAW_STRATEGY_AFV3,
     RAW_STRATEGY_DCT2X2, RAW_STRATEGY_DCT4X4, RAW_STRATEGY_DCT4X8, RAW_STRATEGY_DCT8,
-    RAW_STRATEGY_DCT8X4, RAW_STRATEGY_DCT8X16, RAW_STRATEGY_DCT16X8, RAW_STRATEGY_DCT16X16,
-    RAW_STRATEGY_DCT16X32, RAW_STRATEGY_DCT32X16, RAW_STRATEGY_DCT32X32, RAW_STRATEGY_DCT32X64,
-    RAW_STRATEGY_DCT64X32, RAW_STRATEGY_DCT64X64, RAW_STRATEGY_IDENTITY,
+    RAW_STRATEGY_DCT8X4, RAW_STRATEGY_DCT8X16, RAW_STRATEGY_DCT8X32, RAW_STRATEGY_DCT16X8,
+    RAW_STRATEGY_DCT16X16, RAW_STRATEGY_DCT16X32, RAW_STRATEGY_DCT32X8, RAW_STRATEGY_DCT32X16,
+    RAW_STRATEGY_DCT32X32, RAW_STRATEGY_DCT32X64, RAW_STRATEGY_DCT64X32, RAW_STRATEGY_DCT64X64,
+    RAW_STRATEGY_DCT64X128, RAW_STRATEGY_DCT128X64, RAW_STRATEGY_DCT128X128, RAW_STRATEGY_IDENTITY,
 };
 use super::chroma_from_luma::{CflMap, ytob_ratio, ytox_ratio};
 use super::common::*;
 use super::dct::*;
 use super::frame::DistanceParams;
-use super::quant::{INV_DC_QUANT, quant_weights};
 use super::quantize::adjust_quant_bias;
 
 /// Undo the forward opsin transform's `intensity_target / 255` scale before
 /// comparing with normalized linear-light reference pixels. Only visible
 /// samples participate; row padding is not an image neighbor.
-#[cfg(any(
-    feature = "butteraugli-loop",
-    feature = "ssim2-loop",
-    feature = "zensim-loop"
-))]
 pub(crate) fn normalize_metric_rgb(
     planes: [&mut [f32]; 3],
     width: usize,
@@ -116,10 +111,12 @@ pub(crate) fn dequant_dc_grid(
 ) -> [Vec<f32>; 3] {
     let dc_mul = (1u32 << params.extra_dc_precision) as f32;
     let inv_factor = [
-        INV_DC_QUANT[0] * params.scale_dc * dc_mul,
-        INV_DC_QUANT[1] * params.scale_dc * dc_mul,
-        INV_DC_QUANT[2] * params.scale_dc * dc_mul,
+        params.inv_dc_quant[0] * params.scale_dc * dc_mul,
+        params.inv_dc_quant[1] * params.scale_dc * dc_mul,
+        params.inv_dc_quant[2] * params.scale_dc * dc_mul,
     ];
+    let dc_cfl_factor_x = params.dc_cfl_factor(0);
+    let dc_cfl_factor_b = params.dc_cfl_factor(2);
     let mut out = [
         vec![0.0f32; xsize_blocks * ysize_blocks],
         vec![0.0f32; xsize_blocks * ysize_blocks],
@@ -128,10 +125,10 @@ pub(crate) fn dequant_dc_grid(
     for (by, row) in quant_dc[0][..ysize_blocks].iter().enumerate() {
         for (bx, &dc_x) in row[..xsize_blocks].iter().enumerate() {
             let i = by * xsize_blocks + bx;
-            out[0][i] = dc_x as f32 / inv_factor[0];
-            out[1][i] = quant_dc[1][by][bx] as f32 / inv_factor[1];
-            out[2][i] =
-                (quant_dc[2][by][bx] as f32 + quant_dc[1][by][bx] as f32 * 0.5) / inv_factor[2];
+            let dc_y = quant_dc[1][by][bx] as f32;
+            out[0][i] = (dc_x as f32 + dc_y * dc_cfl_factor_x) / inv_factor[0];
+            out[1][i] = dc_y / inv_factor[1];
+            out[2][i] = (quant_dc[2][by][bx] as f32 + dc_y * dc_cfl_factor_b) / inv_factor[2];
         }
     }
     out
@@ -185,6 +182,113 @@ pub(crate) fn adaptive_dc_smooth(
     *dc = smoothed;
 }
 
+/// Exact reverse-mode adjoint (and Gauss-Newton diagonal curvature transport)
+/// of [`adaptive_dc_smooth`]. Maps `(g_out, h_out)` wrt smoothed DC back to
+/// `(g_in, h_in)` wrt pre-smoothed dequantized DC, including the exact
+/// piecewise-linear derivative through `factor = max(0, 3 - 4 * gap)` on
+/// transition blocks (`0.5 < gap < 0.75`).
+pub(crate) fn adaptive_dc_smooth_adjoint(
+    dc_in: &[Vec<f32>; 3],
+    xsize: usize,
+    ysize: usize,
+    dc_factors: &[f32; 3],
+    g_out: &[Vec<f32>; 3],
+    h_out: &[Vec<f32>; 3],
+) -> ([Vec<f32>; 3], [Vec<f32>; 3]) {
+    const W1: f32 = 0.20345139757231578;
+    const W2: f32 = 0.0334829185968739;
+    const W0: f32 = 1.0 - 4.0 * (W1 + W2);
+    if ysize <= 2 || xsize <= 2 {
+        return (g_out.clone(), h_out.clone());
+    }
+    let n = xsize * ysize;
+    let mut g_in: [Vec<f32>; 3] = core::array::from_fn(|_| alloc::vec![0.0f32; n]);
+    let mut h_in: [Vec<f32>; 3] = core::array::from_fn(|_| alloc::vec![0.0f32; n]);
+
+    // Borders pass through unchanged.
+    for y in 0..ysize {
+        for x in 0..xsize {
+            if y == 0 || y + 1 == ysize || x == 0 || x + 1 == xsize {
+                let i = y * xsize + x;
+                for c in 0..3 {
+                    g_in[c][i] = g_out[c][i];
+                    h_in[c][i] = h_out[c][i];
+                }
+            }
+        }
+    }
+
+    for y in 1..ysize - 1 {
+        for x in 1..xsize - 1 {
+            let i = y * xsize + x;
+            let sides = [i - 1, i + 1, i - xsize, i + xsize];
+            let corners = [i - xsize - 1, i - xsize + 1, i + xsize - 1, i + xsize + 1];
+
+            let mut gap = 0.5f32;
+            let mut gap_ch: Option<usize> = None;
+            let mut diff = [0.0f32; 3];
+            for c in 0..3 {
+                let ch = &dc_in[c];
+                let center = ch[i];
+                let side = ch[sides[0]] + ch[sides[1]] + ch[sides[2]] + ch[sides[3]];
+                let corner = ch[corners[0]] + ch[corners[1]] + ch[corners[2]] + ch[corners[3]];
+                let sm = center * W0 + side * W1 + corner * W2;
+                let d = center - sm;
+                diff[c] = d;
+                let g_c = d.abs() / dc_factors[c];
+                if g_c > gap {
+                    gap = g_c;
+                    gap_ch = Some(c);
+                }
+            }
+            let factor = (3.0 - 4.0 * gap).max(0.0);
+            let wc = (1.0 - factor) + factor * W0;
+            let ws = factor * W1;
+            let wk = factor * W2;
+            let wc2 = wc * wc;
+            let ws2 = ws * ws;
+            let wk2 = wk * wk;
+
+            for c in 0..3 {
+                let go = g_out[c][i];
+                let ho = h_out[c][i];
+                g_in[c][i] += wc * go;
+                h_in[c][i] += wc2 * ho;
+                if factor > 0.0 {
+                    for &s_idx in &sides {
+                        g_in[c][s_idx] += ws * go;
+                        h_in[c][s_idx] += ws2 * ho;
+                    }
+                    for &k_idx in &corners {
+                        g_in[c][k_idx] += wk * go;
+                        h_in[c][k_idx] += wk2 * ho;
+                    }
+                }
+            }
+
+            // Exact piecewise-linear derivative through `factor = 3 - 4 * gap` when 0.5 < gap < 0.75.
+            if factor > 0.0
+                && let Some(c_max) = gap_ch
+            {
+                let d_max = diff[c_max];
+                if d_max != 0.0 {
+                    let g_factor =
+                        -(g_out[0][i] * diff[0] + g_out[1][i] * diff[1] + g_out[2][i] * diff[2]);
+                    let g_dmax = (-4.0 * g_factor) * d_max.signum() / dc_factors[c_max];
+                    g_in[c_max][i] += g_dmax * (1.0 - W0);
+                    for &s_idx in &sides {
+                        g_in[c_max][s_idx] -= g_dmax * W1;
+                    }
+                    for &k_idx in &corners {
+                        g_in[c_max][k_idx] -= g_dmax * W2;
+                    }
+                }
+            }
+        }
+    }
+    (g_in, h_in)
+}
+
 /// Reconstruct XYB pixel planes from quantized coefficients.
 ///
 /// This simulates the decoder's output BEFORE gaborish smooth and EPF.
@@ -225,6 +329,44 @@ pub(crate) fn reconstruct_xyb(
     // (horizontal-frequency inverse first) via the `*_lj` wrappers.
     strict_dct_order: bool,
 ) -> [Vec<f32>; 3] {
+    let num_pixels = xsize_blocks * ysize_blocks * BLOCK_DIM * BLOCK_DIM;
+    let mut planes = core::array::from_fn(|_| jxl_simd::vec_f32_dirty(num_pixels));
+    reconstruct_xyb_into(
+        quant_dc,
+        quant_ac,
+        params,
+        quant_field,
+        cfl_map,
+        ac_strategy,
+        xsize_blocks,
+        ysize_blocks,
+        dc_smoothing,
+        strict_qm,
+        strict_dct_order,
+        [0, 0, xsize_blocks, ysize_blocks],
+        &mut planes,
+    );
+    planes
+}
+
+/// Replace the pixels of a transform-closed block rectangle in existing XYB
+/// planes. Smoothing still reads the surrounding DC grid before reconstruction.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn reconstruct_xyb_into(
+    quant_dc: &[Vec<Vec<i32>>; 3],
+    quant_ac: &[Vec<Vec<[i32; DCT_BLOCK_SIZE]>>; 3],
+    params: &DistanceParams,
+    quant_field: &[u8],
+    cfl_map: &CflMap,
+    ac_strategy: &AcStrategyMap,
+    xsize_blocks: usize,
+    ysize_blocks: usize,
+    dc_smoothing: bool,
+    strict_qm: bool,
+    strict_dct_order: bool,
+    [x0, y0, x1, y1]: [usize; 4],
+    planes: &mut [Vec<f32>; 3],
+) {
     // 7b.1a (#74): band-parallel reconstruction. Bands of
     // TILE_DIM_IN_BLOCKS (8) block rows = 64 px — transforms are
     // tile-contained vertically (the AC strategy search selects within
@@ -234,15 +376,35 @@ pub(crate) fn reconstruct_xyb(
     // region via the arch token (Copy + Send), mirroring how libjxl
     // pool-threads ReconstructImage inside its EPF sharpness search.
     let padded_width = xsize_blocks * BLOCK_DIM;
-    let padded_height = ysize_blocks * BLOCK_DIM;
-    let num_pixels = padded_width * padded_height;
-    let mut planes = [
-        jxl_simd::vec_f32_dirty(num_pixels),
-        jxl_simd::vec_f32_dirty(num_pixels),
-        jxl_simd::vec_f32_dirty(num_pixels),
-    ];
-
-    let band_blocks = 8usize; // = ac_strategy TILE_DIM_IN_BLOCKS (64 px tiles)
+    let mut crosses_8 = false;
+    let mut crosses_32 = false;
+    for by in y0..y1 {
+        for bx in x0..x1 {
+            if ac_strategy.is_first(bx, by) {
+                let cy = ac_strategy.covered_blocks_y(bx, by);
+                let end_by = by + cy - 1;
+                if by / 8 != end_by / 8 {
+                    crosses_8 = true;
+                }
+                if by / GROUP_DIM_IN_BLOCKS != end_by / GROUP_DIM_IN_BLOCKS {
+                    crosses_32 = true;
+                    break;
+                }
+            }
+        }
+        if crosses_32 {
+            break;
+        }
+    }
+    // 32-block (256px) bands match JXL AC groups so any legal DCT128/shifted transform is
+    // band-contained; unaligned local crops fall back cleanly to a single band.
+    let band_blocks = if crosses_32 {
+        ysize_blocks.max(1)
+    } else if crosses_8 {
+        GROUP_DIM_IN_BLOCKS
+    } else {
+        8usize
+    };
     let band_px_len = band_blocks * BLOCK_DIM * padded_width;
 
     // Decoder-faithful DC grid (strict libjxl parity): dequantize once,
@@ -255,9 +417,9 @@ pub(crate) fn reconstruct_xyb(
         // divisor). At e8+ (edp=1) the gap is therefore measured in
         // units 2× coarser than the stored ints.
         let dc_factors = [
-            1.0 / (INV_DC_QUANT[0] * params.scale_dc),
-            1.0 / (INV_DC_QUANT[1] * params.scale_dc),
-            1.0 / (INV_DC_QUANT[2] * params.scale_dc),
+            1.0 / (params.inv_dc_quant[0] * params.scale_dc),
+            1.0 / (params.inv_dc_quant[1] * params.scale_dc),
+            1.0 / (params.inv_dc_quant[2] * params.scale_dc),
         ];
         adaptive_dc_smooth(&mut grid, xsize_blocks, ysize_blocks, &dc_factors);
         Some(grid)
@@ -267,8 +429,15 @@ pub(crate) fn reconstruct_xyb(
     let dc_grid = dc_grid.as_ref();
 
     let run_band = |band_idx: usize, band: &mut [&mut [f32]; 3]| {
-        let by_start = band_idx * band_blocks;
-        let by_end = (by_start + band_blocks).min(ysize_blocks);
+        let band_start = band_idx * band_blocks;
+        let by_start = band_start.max(y0);
+        let by_end = (band_start + band_blocks).min(y1);
+        if by_start >= by_end {
+            return;
+        }
+        let offset = (by_start - band_start) * BLOCK_DIM * padded_width;
+        let [a, b, c] = band;
+        let band = &mut [&mut a[offset..], &mut b[offset..], &mut c[offset..]];
         #[cfg(target_arch = "x86_64")]
         {
             use archmage::SimdToken;
@@ -283,6 +452,7 @@ pub(crate) fn reconstruct_xyb(
                     cfl_map,
                     ac_strategy,
                     xsize_blocks,
+                    (x0, x1),
                     by_start,
                     by_end,
                     band,
@@ -305,6 +475,7 @@ pub(crate) fn reconstruct_xyb(
                     cfl_map,
                     ac_strategy,
                     xsize_blocks,
+                    (x0, x1),
                     by_start,
                     by_end,
                     band,
@@ -327,6 +498,7 @@ pub(crate) fn reconstruct_xyb(
                     cfl_map,
                     ac_strategy,
                     xsize_blocks,
+                    (x0, x1),
                     by_start,
                     by_end,
                     band,
@@ -344,6 +516,7 @@ pub(crate) fn reconstruct_xyb(
             cfl_map,
             ac_strategy,
             xsize_blocks,
+            (x0, x1),
             by_start,
             by_end,
             band,
@@ -355,7 +528,7 @@ pub(crate) fn reconstruct_xyb(
     #[cfg(feature = "parallel")]
     {
         use rayon::prelude::*;
-        let [ref mut p0, ref mut p1, ref mut p2] = planes;
+        let [p0, p1, p2] = planes;
         let c0: Vec<&mut [f32]> = p0.par_chunks_mut(band_px_len).collect();
         let c1: Vec<&mut [f32]> = p1.par_chunks_mut(band_px_len).collect();
         let c2: Vec<&mut [f32]> = p2.par_chunks_mut(band_px_len).collect();
@@ -370,7 +543,7 @@ pub(crate) fn reconstruct_xyb(
     }
     #[cfg(not(feature = "parallel"))]
     {
-        let [ref mut p0, ref mut p1, ref mut p2] = planes;
+        let [p0, p1, p2] = planes;
         for (band_idx, ((b0, b1), b2)) in p0
             .chunks_mut(band_px_len)
             .zip(p1.chunks_mut(band_px_len))
@@ -381,8 +554,6 @@ pub(crate) fn reconstruct_xyb(
             run_band(band_idx, &mut band);
         }
     }
-
-    planes
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -398,6 +569,7 @@ fn reconstruct_xyb_avx2(
     cfl_map: &CflMap,
     ac_strategy: &AcStrategyMap,
     xsize_blocks: usize,
+    x_bounds: (usize, usize),
     by_start: usize,
     by_end: usize,
     planes: &mut [&mut [f32]; 3],
@@ -413,6 +585,7 @@ fn reconstruct_xyb_avx2(
         cfl_map,
         ac_strategy,
         xsize_blocks,
+        x_bounds,
         by_start,
         by_end,
         planes,
@@ -434,6 +607,7 @@ fn reconstruct_xyb_neon(
     cfl_map: &CflMap,
     ac_strategy: &AcStrategyMap,
     xsize_blocks: usize,
+    x_bounds: (usize, usize),
     by_start: usize,
     by_end: usize,
     planes: &mut [&mut [f32]; 3],
@@ -449,6 +623,7 @@ fn reconstruct_xyb_neon(
         cfl_map,
         ac_strategy,
         xsize_blocks,
+        x_bounds,
         by_start,
         by_end,
         planes,
@@ -470,6 +645,7 @@ fn reconstruct_xyb_wasm128(
     cfl_map: &CflMap,
     ac_strategy: &AcStrategyMap,
     xsize_blocks: usize,
+    x_bounds: (usize, usize),
     by_start: usize,
     by_end: usize,
     planes: &mut [&mut [f32]; 3],
@@ -485,6 +661,7 @@ fn reconstruct_xyb_wasm128(
         cfl_map,
         ac_strategy,
         xsize_blocks,
+        x_bounds,
         by_start,
         by_end,
         planes,
@@ -504,6 +681,7 @@ fn reconstruct_xyb_impl(
     cfl_map: &CflMap,
     ac_strategy: &AcStrategyMap,
     xsize_blocks: usize,
+    x_bounds: (usize, usize),
     by_start: usize,
     by_end: usize,
     planes: &mut [&mut [f32]; 3],
@@ -527,8 +705,8 @@ fn reconstruct_xyb_impl(
     let b_dm_mul = (1.0f32 / 1.25f32).powf(params.b_qm_scale as f32 - 2.0);
 
     // Pre-allocate scratch buffers to avoid per-block heap allocations.
-    // Max block size is 4096 (DCT64x64 = 64x64 coefficients).
-    const MAX_BLOCK_SIZE: usize = 4096;
+    // Max block size is 16384 (DCT128x128 = 128x128 coefficients).
+    const MAX_BLOCK_SIZE: usize = 16384;
     let mut dequant_scratch = [
         jxl_simd::vec_f32_dirty(MAX_BLOCK_SIZE),
         jxl_simd::vec_f32_dirty(MAX_BLOCK_SIZE),
@@ -539,7 +717,7 @@ fn reconstruct_xyb_impl(
 
     // Process all first-blocks
     for by in by_start..by_end {
-        for bx in 0..xsize_blocks {
+        for bx in x_bounds.0..x_bounds.1 {
             if !ac_strategy.is_first(bx, by) {
                 continue;
             }
@@ -577,7 +755,14 @@ fn reconstruct_xyb_impl(
                         0,
                     )
                 } else {
-                    as_array_ref(quant_weights(RAW_STRATEGY_DCT8 as usize, 0), 0)
+                    as_array_ref(
+                        super::quant::quant_weights_for(
+                            params.custom_dequant.as_deref(),
+                            RAW_STRATEGY_DCT8 as usize,
+                            0,
+                        ),
+                        0,
+                    )
                 };
                 let weights_y: &[f32; 64] = if strict_qm {
                     as_array_ref(
@@ -585,7 +770,14 @@ fn reconstruct_xyb_impl(
                         0,
                     )
                 } else {
-                    as_array_ref(quant_weights(RAW_STRATEGY_DCT8 as usize, 1), 0)
+                    as_array_ref(
+                        super::quant::quant_weights_for(
+                            params.custom_dequant.as_deref(),
+                            RAW_STRATEGY_DCT8 as usize,
+                            1,
+                        ),
+                        0,
+                    )
                 };
                 let weights_b: &[f32; 64] = if strict_qm {
                     as_array_ref(
@@ -593,7 +785,14 @@ fn reconstruct_xyb_impl(
                         0,
                     )
                 } else {
-                    as_array_ref(quant_weights(RAW_STRATEGY_DCT8 as usize, 2), 0)
+                    as_array_ref(
+                        super::quant::quant_weights_for(
+                            params.custom_dequant.as_deref(),
+                            RAW_STRATEGY_DCT8 as usize,
+                            2,
+                        ),
+                        0,
+                    )
                 };
 
                 let mut dq_x = uninit_buf::<64>();
@@ -658,16 +857,17 @@ fn reconstruct_xyb_impl(
                     dq_x[0] = g[0][di];
                     dq_b[0] = g[2][di];
                 } else {
-                    let dc_cfl_factor_b: f32 = 0.5;
+                    let dc_cfl_factor_x: f32 = params.dc_cfl_factor(0);
+                    let dc_cfl_factor_b: f32 = params.dc_cfl_factor(2);
                     // W44-AUDIT-8 Phase 5: symmetric inverse — multiply
                     // inv_factor by `dc_mul = 1 << extra_dc_precision` so
                     // the encoder-side reconstruction matches the decoder
                     // (`mul = 1.0 / dc_mul` applied to stored quant_dc).
                     let dc_mul = (1u32 << params.extra_dc_precision) as f32;
                     let inv_factor = [
-                        INV_DC_QUANT[0] * params.scale_dc * dc_mul,
-                        INV_DC_QUANT[1] * params.scale_dc * dc_mul,
-                        INV_DC_QUANT[2] * params.scale_dc * dc_mul,
+                        params.inv_dc_quant[0] * params.scale_dc * dc_mul,
+                        params.inv_dc_quant[1] * params.scale_dc * dc_mul,
+                        params.inv_dc_quant[2] * params.scale_dc * dc_mul,
                     ];
                     let dc_stored = [
                         quant_dc[0][by][bx] as f32,
@@ -675,7 +875,7 @@ fn reconstruct_xyb_impl(
                         quant_dc[2][by][bx] as f32,
                     ];
                     dq_y[0] = dc_stored[1] / inv_factor[1];
-                    dq_x[0] = dc_stored[0] / inv_factor[0];
+                    dq_x[0] = (dc_stored[0] + dc_stored[1] * dc_cfl_factor_x) / inv_factor[0];
                     dq_b[0] = (dc_stored[2] + dc_stored[1] * dc_cfl_factor_b) / inv_factor[2];
                 }
 
@@ -729,7 +929,11 @@ fn reconstruct_xyb_impl(
                 let weights = if strict_qm {
                     super::quant::dequant_matrix_lj(raw_strategy as usize, c)
                 } else {
-                    quant_weights(raw_strategy as usize, c)
+                    super::quant::quant_weights_for(
+                        params.custom_dequant.as_deref(),
+                        raw_strategy as usize,
+                        c,
+                    )
                 };
 
                 // Nested loops eliminate per-element integer divisions.
@@ -870,7 +1074,7 @@ fn reconstruct_xyb_impl(
 /// applies a small forward DCT, scales by resample factors, and writes
 /// into the LLF positions of the coefficient block.
 #[allow(clippy::too_many_arguments)]
-fn restore_llf_from_dc(
+pub(super) fn restore_llf_from_dc(
     coeffs: &mut [f32],
     quant_dc_ch: &[Vec<i32>],
     quant_dc_y: &[Vec<i32>], // Y channel DC for CfL on B channel
@@ -884,10 +1088,10 @@ fn restore_llf_from_dc(
     _block_width: usize,
     dc_grid: Option<&[Vec<f32>; 3]>,
 ) {
-    let dc_cfl_factor: f32 = if channel == 2 { 0.5 } else { 0.0 };
+    let dc_cfl_factor: f32 = params.dc_cfl_factor(channel);
     // W44-AUDIT-8 Phase 5: symmetric inverse — see other reconstruct.rs sites.
     let dc_mul = (1u32 << params.extra_dc_precision) as f32;
-    let inv_factor = INV_DC_QUANT[channel] * params.scale_dc * dc_mul;
+    let inv_factor = params.inv_dc_quant[channel] * params.scale_dc * dc_mul;
     let xsize_blocks = quant_dc_ch[0].len();
 
     // Helper: dequantize a DC value with CfL correction. When `dc_grid`
@@ -1128,6 +1332,34 @@ fn restore_llf_from_dc(
             }
         }
 
+        RAW_STRATEGY_DCT32X8 => {
+            // 4x1 DC values (4 rows, 1 col) -> 1x4 LLF at coeffs[0..4]
+            let mut block = [
+                dequant_dc(0, 0),
+                dequant_dc(1, 0),
+                dequant_dc(2, 0),
+                dequant_dc(3, 0),
+            ];
+            dct1d_4(&mut block);
+            for ix in 0..4 {
+                coeffs[ix] = block[ix] / (DCT_RESAMPLE_SCALE_32_TO_4[ix] * 4.0);
+            }
+        }
+
+        RAW_STRATEGY_DCT8X32 => {
+            // 1x4 DC values (1 row, 4 cols) -> 1x4 LLF at coeffs[0..4]
+            let mut block = [
+                dequant_dc(0, 0),
+                dequant_dc(0, 1),
+                dequant_dc(0, 2),
+                dequant_dc(0, 3),
+            ];
+            dct1d_4(&mut block);
+            for ix in 0..4 {
+                coeffs[ix] = block[ix] / (DCT_RESAMPLE_SCALE_32_TO_4[ix] * 4.0);
+            }
+        }
+
         RAW_STRATEGY_DCT64X64 => {
             // 8x8 DC values
             let mut dc_grid = [0.0f32; 64];
@@ -1245,6 +1477,108 @@ fn restore_llf_from_dc(
                 for ix in 0..8 {
                     let scale = DCT_RESAMPLE_SCALE_32_TO_4[iy] * DCT_RESAMPLE_SCALE_64_TO_8[ix];
                     coeffs[iy * 64 + ix] = result[iy * 8 + ix] / (scale * 4.0);
+                }
+            }
+        }
+
+        RAW_STRATEGY_DCT128X128 => {
+            // 16x16 DC values -> 16x16 forward DCT -> divide by S128[iy]*S128[ix]
+            let mut dc_grid = [0.0f32; 256];
+            for iy in 0..16 {
+                for ix in 0..16 {
+                    dc_grid[iy * 16 + ix] = dequant_dc(iy, ix);
+                }
+            }
+            let mut output = [0.0f32; 256];
+            dct_16x16(&dc_grid, &mut output);
+            for iy in 0..16 {
+                for ix in 0..16 {
+                    let scale = DCT_RESAMPLE_SCALE_128_TO_16[iy] * DCT_RESAMPLE_SCALE_128_TO_16[ix];
+                    coeffs[iy * 128 + ix] = output[iy * 16 + ix] / scale;
+                }
+            }
+        }
+
+        RAW_STRATEGY_DCT128X64 => {
+            // 16x8 DC values (16 rows, 8 cols) — physical block layout.
+            // Exact inverse of dc_from_dct_128x64:
+            //   16 rows of dct1d_8 (/8) -> transpose 16x8->8x16 -> 8 rows of dct1d_16 (/16)
+            //   -> write to 8x16 LLF at coeffs[iy*128 + ix] / (S64[iy]*S128[ix]).
+            let mut block = [0.0f32; 128];
+            for iy in 0..16 {
+                for ix in 0..8 {
+                    block[iy * 8 + ix] = dequant_dc(iy, ix);
+                }
+            }
+            for iy in 0..16 {
+                let s = iy * 8;
+                dct1d_8(&mut block[s..s + 8]);
+                for i in 0..8 {
+                    block[s + i] *= 1.0 / 8.0;
+                }
+            }
+            let mut transposed = [0.0f32; 128];
+            for iy in 0..16 {
+                for ix in 0..8 {
+                    transposed[ix * 16 + iy] = block[iy * 8 + ix];
+                }
+            }
+            for iy in 0..8 {
+                let s = iy * 16;
+                dct1d_16(&mut transposed[s..s + 16]);
+                for i in 0..16 {
+                    transposed[s + i] *= 1.0 / 16.0;
+                }
+            }
+            for iy in 0..8 {
+                for ix in 0..16 {
+                    let scale = DCT_RESAMPLE_SCALE_64_TO_8[iy] * DCT_RESAMPLE_SCALE_128_TO_16[ix];
+                    coeffs[iy * 128 + ix] = transposed[iy * 16 + ix] / scale;
+                }
+            }
+        }
+
+        RAW_STRATEGY_DCT64X128 => {
+            // 8x16 DC values (8 rows, 16 cols) — physical block layout.
+            // Exact inverse of dc_from_dct_64x128:
+            //   8 rows of dct1d_16 (/16) -> transpose 8x16->16x8 -> 16 rows of dct1d_8 (/8)
+            //   -> transpose back 16x8->8x16 -> write to coeffs[iy*128 + ix] / (S64[iy]*S128[ix]).
+            let mut block = [0.0f32; 128];
+            for iy in 0..8 {
+                for ix in 0..16 {
+                    block[iy * 16 + ix] = dequant_dc(iy, ix);
+                }
+            }
+            for iy in 0..8 {
+                let s = iy * 16;
+                dct1d_16(&mut block[s..s + 16]);
+                for i in 0..16 {
+                    block[s + i] *= 1.0 / 16.0;
+                }
+            }
+            let mut transposed = [0.0f32; 128];
+            for iy in 0..8 {
+                for ix in 0..16 {
+                    transposed[ix * 8 + iy] = block[iy * 16 + ix];
+                }
+            }
+            for iy in 0..16 {
+                let s = iy * 8;
+                dct1d_8(&mut transposed[s..s + 8]);
+                for i in 0..8 {
+                    transposed[s + i] *= 1.0 / 8.0;
+                }
+            }
+            let mut result = [0.0f32; 128];
+            for iy in 0..16 {
+                for ix in 0..8 {
+                    result[ix * 16 + iy] = transposed[iy * 8 + ix];
+                }
+            }
+            for iy in 0..8 {
+                for ix in 0..16 {
+                    let scale = DCT_RESAMPLE_SCALE_64_TO_8[iy] * DCT_RESAMPLE_SCALE_128_TO_16[ix];
+                    coeffs[iy * 128 + ix] = result[iy * 16 + ix] / scale;
                 }
             }
         }
@@ -1442,6 +1776,28 @@ fn idct_for_strategy(raw_strategy: u8, coeffs: &[f32], output: &mut [f32], stric
             }
             output[..512].copy_from_slice(&tmp);
         }
+        RAW_STRATEGY_DCT32X8 => {
+            let mut input = [0.0f32; 256];
+            input.copy_from_slice(&coeffs[..256]);
+            let mut tmp = [0.0f32; 256];
+            if strict_dct_order {
+                idct_32x8_lj(&input, &mut tmp);
+            } else {
+                idct_32x8(&input, &mut tmp);
+            }
+            output[..256].copy_from_slice(&tmp);
+        }
+        RAW_STRATEGY_DCT8X32 => {
+            let mut input = [0.0f32; 256];
+            input.copy_from_slice(&coeffs[..256]);
+            let mut tmp = [0.0f32; 256];
+            if strict_dct_order {
+                idct_8x32_lj(&input, &mut tmp);
+            } else {
+                idct_8x32(&input, &mut tmp);
+            }
+            output[..256].copy_from_slice(&tmp);
+        }
         RAW_STRATEGY_DCT64X64 => {
             // DCT64 uses stack arrays via the output parameter
             if strict_dct_order {
@@ -1462,6 +1818,27 @@ fn idct_for_strategy(raw_strategy: u8, coeffs: &[f32], output: &mut [f32], stric
                 idct_32x64_lj(&coeffs[..2048], &mut output[..2048]);
             } else {
                 idct_32x64(&coeffs[..2048], &mut output[..2048]);
+            }
+        }
+        RAW_STRATEGY_DCT128X128 => {
+            if strict_dct_order {
+                idct_128x128_lj(&coeffs[..16384], &mut output[..16384]);
+            } else {
+                idct_128x128(&coeffs[..16384], &mut output[..16384]);
+            }
+        }
+        RAW_STRATEGY_DCT128X64 => {
+            if strict_dct_order {
+                idct_128x64_lj(&coeffs[..8192], &mut output[..8192]);
+            } else {
+                idct_128x64(&coeffs[..8192], &mut output[..8192]);
+            }
+        }
+        RAW_STRATEGY_DCT64X128 => {
+            if strict_dct_order {
+                idct_64x128_lj(&coeffs[..8192], &mut output[..8192]);
+            } else {
+                idct_64x128(&coeffs[..8192], &mut output[..8192]);
             }
         }
         RAW_STRATEGY_IDENTITY => {
@@ -1514,12 +1891,6 @@ pub(crate) fn gab_smooth(planes: &mut [Vec<f32>; 3], width: usize, height: usize
 /// Apply gaborish at the visible image boundary in block-padded planes.
 /// The one-pixel filter halo repeats the final visible row/column. Transform
 /// padding contains reconstructed coefficients and is not a decoder neighbor.
-#[cfg(any(
-    test,
-    feature = "butteraugli-loop",
-    feature = "ssim2-loop",
-    feature = "zensim-loop"
-))]
 pub(crate) fn gab_smooth_visible(
     planes: &mut [Vec<f32>; 3],
     stride: usize,
@@ -1571,11 +1942,6 @@ pub(crate) fn xyb_to_linear_rgb(
 /// Avoids the interleave step when the consumer needs planar data (e.g., butteraugli).
 /// Only consumers under `butteraugli-loop` / `ssim2-loop` / `zensim-loop` use
 /// this; gated on the same set so non-loop builds don't trip dead-code warnings.
-#[cfg(any(
-    feature = "butteraugli-loop",
-    feature = "ssim2-loop",
-    feature = "zensim-loop"
-))]
 pub(crate) fn xyb_to_linear_rgb_planar(
     xyb_x: &[f32],
     xyb_y: &[f32],
@@ -1877,7 +2243,7 @@ mod tests {
 
         // Extract DC values (forward path)
         let dcs = dc_from_dct_16x16(&coeffs);
-        let inv_factor = super::super::quant::INV_DC_QUANT[channel] * params.scale_dc;
+        let inv_factor = params.inv_dc_quant[channel] * params.scale_dc;
         let quant_dc: Vec<i32> = dcs
             .iter()
             .map(|&dc| (dc * inv_factor).round() as i32)

@@ -17,7 +17,8 @@ const CONTEXT_MASK: u32 = !LZ77_FLAG;
 ///
 /// Consists of a context and a value. The LZ77 length flag is packed into bit 31
 /// of the context field, keeping the struct at 8 bytes instead of 12.
-#[derive(Debug, Clone, Copy, Default)]
+/// Equality compares the whole coded state: context, LZ77 flag and value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Token {
     /// Bits 0-30: context index. Bit 31: is_lz77_length flag.
     context_and_flags: u32,

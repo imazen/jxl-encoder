@@ -32,6 +32,8 @@ pub struct DistanceParams {
     pub inv_scale: f32,
     /// DC scale factor.
     pub scale_dc: f32,
+    /// Retain a policy's signaled global and DC scales during field refinement.
+    pub(crate) fixed_quantizer: bool,
     /// X channel quant matrix scale (2-5).
     pub x_qm_scale: u32,
     /// B channel quant matrix scale (2-5).
@@ -52,6 +54,44 @@ pub struct DistanceParams {
     /// populate this from
     /// [`crate::effort::EffortProfile::extra_dc_precision`].
     pub extra_dc_precision: u8,
+    /// Per-channel inverse DC quantizer (equals `INV_DC_QUANT` when neutral).
+    pub(crate) inv_dc_quant: [f32; 3],
+    /// Custom `LFGlobal` `dc_quant` values (`None` when neutral).
+    pub(crate) dc_quant_custom: Option<[f32; 3]>,
+    /// Custom F16-roundtripped `FrameHeader` `epf_sigma` parameters (`None` when neutral).
+    pub(crate) epf_sigma: Option<super::epf::EpfSigmaParams>,
+    /// Optional custom Mode-6 `HfGlobal.DequantMatrices` (`None` emits 1-bit `all_default = 1`).
+    pub(crate) custom_dequant: Option<alloc::sync::Arc<super::quant::CustomDequantTables>>,
+    /// Per-frame `LfChannelCorrelation` DC CfL multipliers (`0` = default: `y_to_x_lf=0`, `y_to_b_lf=1`).
+    pub(crate) ytox_lf: i8,
+    pub(crate) ytob_lf: i8,
+    /// Optional per-frame override for ISO/IEC 18181-1 `AdaptiveDCSmoothing`
+    /// (`Some(true)` clears `SKIP_ADAPTIVE_LF_SMOOTHING`, `Some(false)` sets it, `None` inherits encoder policy).
+    pub(crate) dc_adaptive_smoothing_override: Option<bool>,
+}
+
+impl DistanceParams {
+    /// Resolve active `AdaptiveDCSmoothing` flag for this frame.
+    #[inline]
+    pub(crate) fn dc_adaptive_smoothing(&self, default: bool) -> bool {
+        self.dc_adaptive_smoothing_override.unwrap_or(default)
+    }
+
+    /// Scaled DC CfL multiplier matching `zenjxl-decoder` `in_y * cfl_fac + in_c`
+    /// in quantized DC units: `cfl_fac * inv_dc_quant[c] / inv_dc_quant[1]`.
+    #[inline]
+    pub(crate) fn dc_cfl_factor(&self, channel: usize) -> f32 {
+        match channel {
+            0 => (self.ytox_lf as f32 / 84.0) * (self.inv_dc_quant[0] / self.inv_dc_quant[1]),
+            2 => (1.0 + self.ytob_lf as f32 / 84.0) * (self.inv_dc_quant[2] / self.inv_dc_quant[1]),
+            _ => 0.0,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn dc_cfl_factors(&self) -> [f32; 3] {
+        [self.dc_cfl_factor(0), 0.0, self.dc_cfl_factor(2)]
+    }
 }
 
 /// Pixel-level statistics for chroma quantization adjustment.
@@ -311,6 +351,14 @@ impl DistanceParams {
     /// refinement.
     #[allow(dead_code)]
     pub fn compute_from_quant_field(distance: f32, quant_field: &[f32]) -> Self {
+        Self::compute_from_quant_field_scaled(distance, quant_field, 1.0)
+    }
+
+    pub(crate) fn compute_from_quant_field_scaled(
+        distance: f32,
+        quant_field: &[f32],
+        qf_target_scale: f32,
+    ) -> Self {
         if quant_field.is_empty() {
             return Self::compute(distance);
         }
@@ -326,37 +374,38 @@ impl DistanceParams {
         deviations.select_nth_unstable_by(mid, |a, b| a.total_cmp(b));
         let quant_median_absd = deviations[mid];
 
-        #[cfg(feature = "debug-tokens")]
-        eprintln!(
-            "[adaptive] d={:.2} median={:.4} mad={:.4} (median-mad)={:.4}",
-            distance,
-            quant_median,
-            quant_median_absd,
-            quant_median - quant_median_absd
-        );
-        // No profile context: use the default precision. Quantization loops
-        // use with_quant_field to preserve their frame's signaled settings.
         Self::compute_internal(
             distance,
             distance,
-            Some(quant_median - quant_median_absd),
+            Some((quant_median - quant_median_absd) / qf_target_scale.max(0.1)),
             0,
         )
     }
 
     /// Update adaptive quantization while retaining the signaled frame settings.
-    #[cfg(any(
-        test,
-        feature = "butteraugli-loop",
-        feature = "ssim2-loop",
-        feature = "zensim-loop"
-    ))]
     pub(crate) fn with_quant_field(&self, quant_field: &[f32]) -> Self {
-        let mut result = Self::compute_from_quant_field(self.distance, quant_field);
+        if self.fixed_quantizer {
+            return self.clone();
+        }
+        let k = super::tuning_policy::ssim2_knobs();
+        let qf_target = if k.qf_target_scale != 1.0 && self.distance >= k.qf_target_min_d {
+            k.qf_target_scale
+        } else {
+            1.0
+        };
+        let mut result =
+            Self::compute_from_quant_field_scaled(self.distance, quant_field, qf_target);
         result.x_qm_scale = self.x_qm_scale;
         result.b_qm_scale = self.b_qm_scale;
         result.epf_iters = self.epf_iters;
         result.extra_dc_precision = self.extra_dc_precision;
+        result.inv_dc_quant = self.inv_dc_quant;
+        result.dc_quant_custom = self.dc_quant_custom;
+        result.epf_sigma = self.epf_sigma;
+        result.custom_dequant = self.custom_dequant.clone();
+        result.ytox_lf = self.ytox_lf;
+        result.ytob_lf = self.ytob_lf;
+        result.dc_adaptive_smoothing_override = self.dc_adaptive_smoothing_override;
         result
     }
 
@@ -447,10 +496,18 @@ impl DistanceParams {
             scale,
             inv_scale,
             scale_dc,
+            fixed_quantizer: false,
             x_qm_scale,
             b_qm_scale,
             epf_iters,
             extra_dc_precision,
+            inv_dc_quant: super::quant::INV_DC_QUANT,
+            dc_quant_custom: None,
+            epf_sigma: None,
+            custom_dequant: None,
+            ytox_lf: 0,
+            ytob_lf: 0,
+            dc_adaptive_smoothing_override: None,
         }
     }
 

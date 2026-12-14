@@ -746,7 +746,7 @@ pub(super) fn write_weighted_tree_tokens(writer: &mut BitWriter) -> Result<()> {
 }
 
 /// Write weighted predictor header parameters.
-pub(super) fn write_wp_header(
+pub(crate) fn write_wp_header(
     writer: &mut BitWriter,
     params: &super::predictor::WeightedPredictorParams,
 ) -> Result<()> {

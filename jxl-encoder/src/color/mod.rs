@@ -8,6 +8,7 @@
 //! including sRGB to linear and linear RGB to XYB.
 
 pub mod xyb;
+pub(crate) mod xyb_bridges;
 
 // #76: no mod-level re-exports — consumers import from `xyb` directly
 // (externally via the doc-hidden `__test_exports::xyb` seam).

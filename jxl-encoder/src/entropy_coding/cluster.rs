@@ -97,6 +97,10 @@ pub enum EntropyType {
     /// strict libjxl-parity callers (`libjxl_params`), matching libjxl's
     /// `ClusterHistograms` which always merges on `ANSPopulationCost`.
     AnsAccurate,
+    /// ANS pair-merge using the upstream `0.5.16` `COARSE_SHIFT = 3` table cost
+    /// model (`ans::coarse_ans_population_cost`): exact shift-3 serialized
+    /// header + rounded data bits with zero rebalances or scratch writers.
+    AnsCoarse,
     /// ANS (Asymmetric Numeral Systems) - used by full libjxl, larger alphabet support.
     Ans,
 }
@@ -587,21 +591,15 @@ fn population_cost(h: &Histogram, entropy_type: EntropyType) -> f32 {
         EntropyType::Huffman => huffman_population_cost(h),
         EntropyType::Ans => ans_population_cost(h, false),
         EntropyType::AnsAccurate => ans_population_cost(h, true),
+        EntropyType::AnsCoarse => super::ans::coarse_ans_population_cost(&h.counts, h.total_count),
     }
 }
 
-/// Refine clusters by merging pairs that reduce total cost.
-///
-/// This implements the pair merge refinement from libjxl's `ClusterHistograms`
-/// when `params.clustering == ClusteringType::Best`.
-///
-/// The `entropy_type` parameter controls the cost model used for merge decisions:
-/// - `EntropyType::Huffman`: Uses Huffman tree serialization cost model
-/// - `EntropyType::Ans`: Uses ANS frequency table cost model
-pub fn refine_clusters_by_merging(
+pub(crate) fn refine_clusters_by_merging_with_bonus(
     histograms: &mut Vec<Histogram>,
     symbols: &mut [u32],
     entropy_type: EntropyType,
+    merge_bonus_bits: f32,
 ) -> Result<()> {
     if histograms.is_empty() {
         return Ok(());
@@ -638,8 +636,8 @@ pub fn refine_clusters_by_merging(
 
             let cost = merged_cost - individual_cost;
 
-            // Only enqueue if merging is beneficial
-            if cost < 0.0 {
+            // Only enqueue if merging is beneficial (net of context-map bonus)
+            if cost < merge_bonus_bits {
                 pairs_to_merge.push(HistogramPair {
                     cost,
                     first: i,
@@ -694,7 +692,7 @@ pub fn refine_clusters_by_merging(
 
             let cost = merged_cost - individual_cost;
 
-            if cost < 0.0 {
+            if cost < merge_bonus_bits {
                 pairs_to_merge.push(HistogramPair {
                     cost,
                     first: pair.first.min(j),
@@ -776,7 +774,14 @@ pub fn cluster_histograms(
     input: &[Histogram],
     max_histograms: usize,
 ) -> Result<ClusterResult> {
-    cluster_histograms_with_policy(clustering_type, entropy_type, input, max_histograms, false)
+    cluster_histograms_with_policy(
+        clustering_type,
+        entropy_type,
+        input,
+        max_histograms,
+        false,
+        0.0,
+    )
 }
 
 pub(crate) fn cluster_forced_prefix_histograms(
@@ -790,6 +795,24 @@ pub(crate) fn cluster_forced_prefix_histograms(
         input,
         max_histograms,
         true,
+        0.0,
+    )
+}
+
+pub(crate) fn cluster_histograms_with_merge_bonus(
+    clustering_type: ClusteringType,
+    entropy_type: EntropyType,
+    input: &[Histogram],
+    max_histograms: usize,
+    merge_bonus_bits: f32,
+) -> Result<ClusterResult> {
+    cluster_histograms_with_policy(
+        clustering_type,
+        entropy_type,
+        input,
+        max_histograms,
+        false,
+        merge_bonus_bits,
     )
 }
 
@@ -799,6 +822,7 @@ fn cluster_histograms_with_policy(
     input: &[Histogram],
     max_histograms: usize,
     forced_prefix: bool,
+    merge_bonus_bits: f32,
 ) -> Result<ClusterResult> {
     let max_histograms_req = match clustering_type {
         ClusteringType::Fastest => max_histograms.min(4),
@@ -840,7 +864,12 @@ fn cluster_histograms_with_policy(
 
     // Pair merge refinement for Best quality
     if clustering_type == ClusteringType::Best && !result.histograms.is_empty() {
-        refine_clusters_by_merging(&mut result.histograms, &mut result.symbols, entropy_type)?;
+        refine_clusters_by_merging_with_bonus(
+            &mut result.histograms,
+            &mut result.symbols,
+            entropy_type,
+            merge_bonus_bits,
+        )?;
     }
 
     #[cfg(feature = "std")]

@@ -7,7 +7,9 @@
 //! Contains all ANS-specific code: distribution building, header writing,
 //! token writing, and verification/roundtrip utilities.
 
-use super::ans::{ANSEncodingHistogram, ANSHistogramStrategy, AnsDistribution, AnsEncoder};
+use super::ans::{
+    ANSEncodingHistogram, ANSHistogramStrategy, AnsBitCounter, AnsDistribution, AnsEncoder,
+};
 use super::context_map::move_to_front_transform;
 use super::encode::{
     ALPHABET_SIZE, PrefixCode, encode_token_value, encode_token_value_with_config,
@@ -21,6 +23,9 @@ use super::lz77::Lz77Params;
 use super::token::{Lz77UintCoder, Token};
 use crate::bit_writer::BitWriter;
 use crate::error::{Error, Result};
+
+#[cfg(feature = "adaptive-rdo")]
+pub(crate) mod extraslow_refine;
 
 /// Log2 of alphabet size for ANS. With split=4, max token is 4+31=35, so we need 6 bits.
 pub const ANS_LOG_ALPHA_SIZE: usize = 6;
@@ -44,6 +49,77 @@ pub struct OwnedAnsEntropyCode {
     /// refined to `bits(max_tok)` only by the adaptive uint methods). A
     /// nested non-simple context map inherits the convention.
     pub libjxl_log_alpha: bool,
+}
+
+/// Refit literal counts without re-learning the context map or uint configs.
+/// Keep every distribution whose symbol counts did not change. The caller
+/// owns the byte comparison and only supplies streams with LZ77 disabled.
+#[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
+pub(crate) fn refit_literal_distributions(
+    code: &OwnedAnsEntropyCode,
+    before: &[Vec<Token>],
+    after: &[Vec<Token>],
+    unchanged: &[Vec<Token>],
+    strategy: super::ans::ANSHistogramStrategy,
+    stop: Option<&dyn enough::Stop>,
+) -> Result<Option<OwnedAnsEntropyCode>> {
+    use super::ans::AllowedCountsCache;
+    use super::histogram::Histogram;
+
+    let alphabet = 1usize << code.log_alpha_size;
+    let n = code.distributions.len();
+    let symbol = |token: &Token| -> Option<(usize, usize)> {
+        let group = *code.context_map.get(token.context() as usize)? as usize;
+        let config = code.uint_configs.get(group).copied().unwrap_or_default();
+        let (symbol, _, _) = config.encode(token.value);
+        let symbol = symbol as usize;
+        (!token.is_lz77_length() && group < n && symbol < alphabet).then_some((group, symbol))
+    };
+    let mut delta = vec![0i32; n * alphabet];
+    let mut counts = vec![Histogram::new(); n];
+    for (groups, change) in [(before, -1), (after, 1), (unchanged, 0)] {
+        for tokens in groups {
+            for (index, token) in tokens.iter().enumerate() {
+                if index & 0xffff == 0 {
+                    crate::error::check_stop(stop)?;
+                }
+                let Some((group, value)) = symbol(token) else {
+                    return Ok(None);
+                };
+                delta[group * alphabet + value] += change;
+                if change >= 0 {
+                    counts[group].add(value);
+                }
+            }
+        }
+    }
+    let mut histograms = code.histograms.clone();
+    let mut distributions = code.distributions.clone();
+    let cache = AllowedCountsCache::shared();
+    for (group, changes) in delta.chunks_exact(alphabet).enumerate() {
+        if changes.iter().all(|&count| count == 0) || counts[group].total_count == 0 {
+            continue;
+        }
+        let histogram = ANSEncodingHistogram::from_histogram_cached(
+            &counts[group],
+            strategy,
+            cache,
+            code.libjxl_log_alpha,
+        )?;
+        distributions[group] = AnsDistribution::from_normalized_counts_with_log_alpha(
+            &histogram.counts,
+            code.log_alpha_size,
+        )?;
+        histograms[group] = histogram;
+    }
+    Ok(Some(OwnedAnsEntropyCode {
+        context_map: code.context_map.clone(),
+        histograms,
+        distributions,
+        log_alpha_size: code.log_alpha_size,
+        uint_configs: code.uint_configs.clone(),
+        libjxl_log_alpha: code.libjxl_log_alpha,
+    }))
 }
 
 /// Accumulated histogram data from a token stream (or multiple token streams).
@@ -261,8 +337,38 @@ pub fn build_entropy_code_from_accumulated_ans_with_strategy(
     ans_strategy: ANSHistogramStrategy,
     libjxl_params: bool,
 ) -> OwnedAnsEntropyCode {
+    build_entropy_code_from_accumulated_ans_inner(
+        data,
+        enhanced_clustering,
+        optimize_uint_configs,
+        lz77,
+        total_pixel_hint,
+        ans_strategy,
+        libjxl_params,
+        false,
+        false,
+        None,
+        0.0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_entropy_code_from_accumulated_ans_inner(
+    data: AccumulatedAnsData,
+    enhanced_clustering: bool,
+    optimize_uint_configs: bool,
+    lz77: Option<&Lz77Params>,
+    total_pixel_hint: Option<usize>,
+    ans_strategy: ANSHistogramStrategy,
+    libjxl_params: bool,
+    force_accurate_ans: bool,
+    coarse_ans_clustering: bool,
+    max_histograms_cap: Option<usize>,
+    cm_merge_bonus_bits: f32,
+) -> OwnedAnsEntropyCode {
     use crate::entropy_coding::cluster::{
         ClusteringType, EntropyType, cluster_histograms as enhanced_cluster,
+        cluster_histograms_with_merge_bonus,
     };
     use crate::entropy_coding::histogram::Histogram as EnhancedHistogram;
 
@@ -279,17 +385,32 @@ pub fn build_entropy_code_from_accumulated_ans_with_strategy(
     if let Some(tp) = total_pixel_hint {
         max_histograms = max_histograms.min((tp / 2048).max(1));
     }
+    if let Some(cap) = max_histograms_cap {
+        max_histograms = max_histograms.min(cap.max(1));
+    }
     // libjxl `ClusterHistograms` always merges on the real `ANSPopulationCost`
     // (`enc_cluster.cc`); strict parity therefore uses the unconditional
     // accurate cost model. Non-strict callers keep the legacy estimate unless
-    // the JPEG guard / `JXL_ACCURATE_ANS_COST` opts in.
-    let entropy_type = if libjxl_params {
+    // explicitly opted in.
+    let entropy_type = if coarse_ans_clustering {
+        EntropyType::AnsCoarse
+    } else if libjxl_params || force_accurate_ans {
         EntropyType::AnsAccurate
     } else {
         EntropyType::Ans
     };
-    let result = enhanced_cluster(cluster_type, entropy_type, &data.histograms, max_histograms)
-        .expect("ANS clustering failed");
+    let result = if cm_merge_bonus_bits > 0.0 {
+        cluster_histograms_with_merge_bonus(
+            cluster_type,
+            entropy_type,
+            &data.histograms,
+            max_histograms,
+            cm_merge_bonus_bits,
+        )
+    } else {
+        enhanced_cluster(cluster_type, entropy_type, &data.histograms, max_histograms)
+    }
+    .expect("ANS clustering failed");
 
     let context_map: Vec<u8> = result.symbols.iter().map(|&s| s as u8).collect();
     debug_assert_eq!(context_map.len(), num_contexts);
@@ -613,6 +734,7 @@ pub(crate) fn build_entropy_code_ans_from_token_groups_stop(
 }
 
 /// Coding choices for an ANS build, resolved by the caller's existing profile.
+#[derive(Clone, Copy)]
 pub(crate) struct AnsBuildOptions {
     pub enhanced_clustering: bool,
     pub optimize_uint_configs: bool,
@@ -641,6 +763,74 @@ pub fn build_entropy_code_ans_from_token_groups_with_strategy(
         None,
     )
     .expect("uncancelled ANS accumulation cannot fail")
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_entropy_code_ans_from_token_groups_with_cluster_tuning(
+    groups: &[&[Token]],
+    num_contexts: usize,
+    lz77: Option<&Lz77Params>,
+    options: AnsBuildOptions,
+    force_accurate_ans: bool,
+    max_histograms_cap: Option<usize>,
+    cm_merge_bonus_bits: f32,
+) -> OwnedAnsEntropyCode {
+    let AnsBuildOptions {
+        enhanced_clustering,
+        optimize_uint_configs,
+        total_pixel_hint,
+        ans_strategy,
+        libjxl_params,
+    } = options;
+    let accumulated =
+        accumulate_groups_parallel(groups, num_contexts, lz77, optimize_uint_configs, None)
+            .expect("uncancelled ANS accumulation cannot fail");
+    build_entropy_code_from_accumulated_ans_inner(
+        accumulated,
+        enhanced_clustering,
+        optimize_uint_configs,
+        lz77,
+        total_pixel_hint,
+        ans_strategy,
+        libjxl_params,
+        force_accurate_ans,
+        false,
+        max_histograms_cap,
+        cm_merge_bonus_bits,
+    )
+}
+
+/// Like [`build_entropy_code_ans_from_token_groups_with_strategy`] but uses
+/// `COARSE_SHIFT = 3` (`EntropyType::AnsCoarse`) for histogram clustering.
+pub(crate) fn build_entropy_code_ans_from_token_groups_coarse(
+    groups: &[&[Token]],
+    num_contexts: usize,
+    lz77: Option<&Lz77Params>,
+    options: AnsBuildOptions,
+) -> OwnedAnsEntropyCode {
+    let AnsBuildOptions {
+        enhanced_clustering,
+        optimize_uint_configs,
+        total_pixel_hint,
+        ans_strategy,
+        libjxl_params,
+    } = options;
+    let accumulated =
+        accumulate_groups_parallel(groups, num_contexts, lz77, optimize_uint_configs, None)
+            .expect("uncancelled ANS accumulation cannot fail");
+    build_entropy_code_from_accumulated_ans_inner(
+        accumulated,
+        enhanced_clustering,
+        optimize_uint_configs,
+        lz77,
+        total_pixel_hint,
+        ans_strategy,
+        libjxl_params,
+        false,
+        true,
+        None,
+        0.0,
+    )
 }
 
 /// `build_entropy_code_ans_from_token_groups_with_strategy` with cooperative
@@ -1016,6 +1206,14 @@ fn optimize_uint_configs_with_candidates(
 
 /// Write ANS entropy code header (context map + distributions).
 pub fn write_entropy_code_ans(code: &OwnedAnsEntropyCode, writer: &mut BitWriter) -> Result<()> {
+    write_entropy_code_ans_with_context_map(code, None, writer)
+}
+
+pub(crate) fn write_entropy_code_ans_with_context_map(
+    code: &OwnedAnsEntropyCode,
+    context_map: Option<(&[u8], usize)>,
+    writer: &mut BitWriter,
+) -> Result<()> {
     #[cfg(feature = "std")]
     if std::env::var_os("JXL_ENC_CODING_DUMP").is_some() {
         let max_tok = code
@@ -1063,7 +1261,11 @@ pub fn write_entropy_code_ans(code: &OwnedAnsEntropyCode, writer: &mut BitWriter
     // Write context map (same format as Huffman)
     // Note: LZ77 is already written by the caller (write_dc_global or write_ac_global)
     let _cm_start = writer.bits_written();
-    write_context_map_for_ans(code, writer)?;
+    if let Some((bytes, bits)) = context_map {
+        copy_bits(bytes, bits, writer)?;
+    } else {
+        write_context_map_for_ans(code, writer)?;
+    }
 
     #[cfg(feature = "std")]
     if std::env::var("JXL_ENC_HDR_DUMP").is_ok() {
@@ -2084,6 +2286,69 @@ pub(crate) fn ceil_log2_nonzero_usize(x: usize) -> usize {
     }
 }
 
+/// Encode one token into an [`AnsEncoder`] during reverse traversal.
+#[inline(always)]
+fn push_token_ans(
+    encoder: &mut AnsEncoder,
+    token: &Token,
+    code: &OwnedAnsEntropyCode,
+    lz77: Option<&Lz77Params>,
+) -> Result<()> {
+    let ctx = token.context() as usize;
+    let dist_idx = code.context_map.get(ctx).copied().unwrap_or(0) as usize;
+    let config = code.uint_configs.get(dist_idx).copied().unwrap_or_default();
+    let (encoded, sym) = encode_token_value_with_config(token, lz77, &config);
+
+    let dist = code.distributions.get(dist_idx).ok_or_else(|| {
+        crate::error::Error::InvalidInput(format!(
+            "ANS internal: missing distribution at index {dist_idx} for context {ctx}"
+        ))
+    })?;
+
+    // Push extra bits first (they come after the symbol in forward order)
+    encoder.push_bits(encoded.bits, encoded.nbits as u8);
+
+    // Push the ANS symbol
+    let info = dist.get(sym as usize).ok_or_else(|| {
+        crate::error::Error::InvalidInput(format!(
+            "ANS internal: symbol {sym} not in distribution (ctx={ctx}, dist_idx={dist_idx})"
+        ))
+    })?;
+
+    encoder.put_symbol(info);
+    Ok(())
+}
+
+/// Count one token's exact bits in an [`AnsBitCounter`] during reverse traversal.
+#[allow(dead_code)]
+#[inline(always)]
+fn count_token_ans(
+    counter: &mut AnsBitCounter,
+    token: &Token,
+    code: &OwnedAnsEntropyCode,
+    lz77: Option<&Lz77Params>,
+) -> Result<()> {
+    let ctx = token.context() as usize;
+    let dist_idx = code.context_map.get(ctx).copied().unwrap_or(0) as usize;
+    let config = code.uint_configs.get(dist_idx).copied().unwrap_or_default();
+    let (encoded, sym) = encode_token_value_with_config(token, lz77, &config);
+
+    let dist = code.distributions.get(dist_idx).ok_or_else(|| {
+        crate::error::Error::InvalidInput(format!(
+            "ANS internal: missing distribution at index {dist_idx} for context {ctx}"
+        ))
+    })?;
+    let info = dist.get(sym as usize).ok_or_else(|| {
+        crate::error::Error::InvalidInput(format!(
+            "ANS internal: symbol {sym} not in distribution (ctx={ctx}, dist_idx={dist_idx})"
+        ))
+    })?;
+
+    counter.add_extra_bits(encoded.nbits as usize);
+    counter.put_symbol(info);
+    Ok(())
+}
+
 /// Write tokens using ANS entropy coding.
 ///
 /// Tokens are processed in reverse order (ANS requirement), and the output
@@ -2124,46 +2389,28 @@ pub(crate) fn write_tokens_ans_stop(
         if _i & 0xFFFF == 0 {
             crate::error::check_stop(stop)?;
         }
-        let ctx = token.context() as usize;
-        let dist_idx = code.context_map.get(ctx).copied().unwrap_or(0) as usize;
-        let config = code.uint_configs.get(dist_idx).copied().unwrap_or_default();
-        let (encoded, sym) = encode_token_value_with_config(token, lz77, &config);
-
-        // Get the distribution for this context. Out-of-range here is an
-        // internal-consistency bug, not user-recoverable, but we still
-        // surface it as a Result rather than panicking — a panic in this
-        // code path would be a DoS vector if a malformed Lz77Params or
-        // tokenization-bug ever produced a sym/ctx outside the distribution.
-        let dist = code.distributions.get(dist_idx).ok_or_else(|| {
-            crate::error::Error::InvalidInput(format!(
-                "ANS internal: missing distribution at index {dist_idx} for context {ctx}"
-            ))
-        })?;
-
-        // Push extra bits first (they come after the symbol in forward order)
-        encoder.push_bits(encoded.bits, encoded.nbits as u8);
-
-        // Push the ANS symbol
-        let info = dist.get(sym as usize).ok_or_else(|| {
-            crate::error::Error::InvalidInput(format!(
-                "ANS internal: symbol {sym} not in distribution (ctx={ctx}, dist_idx={dist_idx})"
-            ))
-        })?;
-
         #[cfg(feature = "debug-tokens")]
         if _i < 5 || _i >= tokens.len() - 3 {
+            let ctx = token.context() as usize;
+            let dist_idx = code.context_map.get(ctx).copied().unwrap_or(0) as usize;
+            let config = code.uint_configs.get(dist_idx).copied().unwrap_or_default();
+            let (_, sym) = encode_token_value_with_config(token, lz77, &config);
+            let freq = code
+                .distributions
+                .get(dist_idx)
+                .and_then(|d| d.get(sym as usize))
+                .map_or(0, |info| info.freq);
             eprintln!(
                 "  token[{}]: ctx={}, val={}, tok={}, freq={}, state before=0x{:08x}",
                 tokens.len() - 1 - _i,
                 ctx,
                 token.value,
                 sym,
-                info.freq,
+                freq,
                 encoder.state()
             );
         }
-
-        encoder.put_symbol(info);
+        push_token_ans(&mut encoder, token, code, lz77)?;
     }
 
     #[cfg(feature = "debug-tokens")]
@@ -2173,6 +2420,161 @@ pub(crate) fn write_tokens_ans_stop(
     encoder.finalize(writer)?;
 
     Ok(())
+}
+
+/// Write two independent ANS token streams under one shared code, each into its
+/// own writer.
+///
+/// The reverse rANS state chains advance in lockstep so the core overlaps the
+/// two independent serial state dependencies. Each writer receives the exact
+/// same bits that an independent [`write_tokens_ans_stop`] call produces.
+pub(crate) fn write_tokens_ans_pair_stop(
+    tokens: [&[Token]; 2],
+    code: &OwnedAnsEntropyCode,
+    lz77: Option<&Lz77Params>,
+    writers: [&mut BitWriter; 2],
+    stop: Option<&dyn enough::Stop>,
+) -> Result<()> {
+    let mut encoders = [
+        AnsEncoder::with_capacity(tokens[0].len()),
+        AnsEncoder::with_capacity(tokens[1].len()),
+    ];
+    let mut lanes = [tokens[0].iter().rev(), tokens[1].iter().rev()];
+    let shared = tokens[0].len().min(tokens[1].len());
+    for i in 0..shared {
+        if i & 0xFFFF == 0 {
+            crate::error::check_stop(stop)?;
+        }
+        if let Some(t0) = lanes[0].next() {
+            push_token_ans(&mut encoders[0], t0, code, lz77)?;
+        }
+        if let Some(t1) = lanes[1].next() {
+            push_token_ans(&mut encoders[1], t1, code, lz77)?;
+        }
+    }
+    let [mut enc0, mut enc1] = encoders;
+    let [rest0, rest1] = lanes;
+    let [w0, w1] = writers;
+    for (i, token) in rest0.enumerate() {
+        if i & 0xFFFF == 0 {
+            crate::error::check_stop(stop)?;
+        }
+        push_token_ans(&mut enc0, token, code, lz77)?;
+    }
+    enc0.finalize(w0)?;
+    for (i, token) in rest1.enumerate() {
+        if i & 0xFFFF == 0 {
+            crate::error::check_stop(stop)?;
+        }
+        push_token_ans(&mut enc1, token, code, lz77)?;
+    }
+    enc1.finalize(w1)?;
+    Ok(())
+}
+
+/// Exact bits that [`write_tokens_ans_stop`] writes for one stream, without
+/// allocating bit buffers or a [`BitWriter`].
+#[allow(dead_code)]
+pub(crate) fn count_tokens_ans_stop(
+    tokens: &[Token],
+    code: &OwnedAnsEntropyCode,
+    lz77: Option<&Lz77Params>,
+    stop: Option<&dyn enough::Stop>,
+) -> Result<usize> {
+    let mut counter = AnsBitCounter::new();
+    for (i, token) in tokens.iter().rev().enumerate() {
+        if i & 0xFFFF == 0 {
+            crate::error::check_stop(stop)?;
+        }
+        count_token_ans(&mut counter, token, code, lz77)?;
+    }
+    Ok(counter.bits())
+}
+
+/// Exact bits for two independent ANS streams under one shared code, advancing
+/// their serial rANS state chains in lockstep without heap allocation.
+#[allow(dead_code)]
+pub(crate) fn count_tokens_ans_pair_stop(
+    tokens: [&[Token]; 2],
+    code: &OwnedAnsEntropyCode,
+    lz77: Option<&Lz77Params>,
+    stop: Option<&dyn enough::Stop>,
+) -> Result<[usize; 2]> {
+    let mut c0 = AnsBitCounter::new();
+    let mut c1 = AnsBitCounter::new();
+    let mut l0 = tokens[0].iter().rev();
+    let mut l1 = tokens[1].iter().rev();
+    let shared = tokens[0].len().min(tokens[1].len());
+    for i in 0..shared {
+        if i & 0xFFFF == 0 {
+            crate::error::check_stop(stop)?;
+        }
+        if let Some(t0) = l0.next() {
+            count_token_ans(&mut c0, t0, code, lz77)?;
+        }
+        if let Some(t1) = l1.next() {
+            count_token_ans(&mut c1, t1, code, lz77)?;
+        }
+    }
+    for (i, token) in l0.enumerate() {
+        if i & 0xFFFF == 0 {
+            crate::error::check_stop(stop)?;
+        }
+        count_token_ans(&mut c0, token, code, lz77)?;
+    }
+    for (i, token) in l1.enumerate() {
+        if i & 0xFFFF == 0 {
+            crate::error::check_stop(stop)?;
+        }
+        count_token_ans(&mut c1, token, code, lz77)?;
+    }
+    Ok([c0.bits(), c1.bits()])
+}
+
+/// Exact summed bits across multiple independent ANS token streams.
+///
+/// Pairs streams longest-first so interleaved rANS lanes have matched lengths.
+/// When `align_bytes` is true, each stream's bit length is rounded up to a
+/// whole-byte section boundary (`bits.div_ceil(8) * 8`).
+#[allow(dead_code)]
+pub(crate) fn count_token_groups_ans_stop(
+    groups: &[&[Token]],
+    code: &OwnedAnsEntropyCode,
+    lz77: Option<&Lz77Params>,
+    align_bytes: bool,
+    stop: Option<&dyn enough::Stop>,
+) -> Result<usize> {
+    if groups.is_empty() {
+        return Ok(0);
+    }
+    let finish = |bits: usize| {
+        if align_bytes {
+            bits.div_ceil(8) * 8
+        } else {
+            bits
+        }
+    };
+    if let [single] = groups {
+        return Ok(finish(count_tokens_ans_stop(single, code, lz77, stop)?));
+    }
+    let mut order: Vec<usize> = (0..groups.len()).collect();
+    order.sort_by_key(|&i| core::cmp::Reverse(groups[i].len()));
+    let mut total = 0usize;
+    for pair in order.chunks(2) {
+        crate::error::check_stop(stop)?;
+        match *pair {
+            [a, b] => {
+                let [ba, bb] =
+                    count_tokens_ans_pair_stop([groups[a], groups[b]], code, lz77, stop)?;
+                total += finish(ba) + finish(bb);
+            }
+            [a] => {
+                total += finish(count_tokens_ans_stop(groups[a], code, lz77, stop)?);
+            }
+            _ => unreachable!(),
+        }
+    }
+    Ok(total)
 }
 
 /// Verify that each ANS histogram serializes and deserializes correctly.
@@ -3091,5 +3493,113 @@ mod cancellation_144_group_tests {
                 assert_eq!(actual.counts, expected.counts);
             }
         }
+    }
+
+    #[test]
+    fn paired_ans_writer_and_counter_match_single_writer() {
+        let mut x = 0x51a7_9c3du32;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x
+        };
+        let tokens: Vec<Token> = (0..5000)
+            .map(|i| {
+                let ctx = next() % 6;
+                let val = match i % 5 {
+                    0 => 0,
+                    1 => next() % 8,
+                    2 => next() % 64,
+                    3 => next() % 1024,
+                    _ => (next() % 32) << 4,
+                };
+                Token::new(ctx, val)
+            })
+            .collect();
+        let code = build_entropy_code_ans_with_options(&tokens, 6, true, true, None, None);
+
+        let single = |slice: &[Token]| {
+            let mut w = BitWriter::new();
+            write_tokens_ans_stop(slice, &code, None, &mut w, None).unwrap();
+            let bits = w.bits_written();
+            w.zero_pad_to_byte();
+            (bits, w.finish())
+        };
+
+        for (a_len, b_len) in [
+            (0usize, 0usize),
+            (0, 9),
+            (13, 0),
+            (1, 1),
+            (17, 3001),
+            (5000, 4999),
+            (1234, 1234),
+        ] {
+            let a = &tokens[..a_len];
+            let b = &tokens[tokens.len() - b_len..];
+            let mut wa = BitWriter::new();
+            let mut wb = BitWriter::new();
+            write_tokens_ans_pair_stop([a, b], &code, None, [&mut wa, &mut wb], None).unwrap();
+            let finish = |mut w: BitWriter| {
+                let bits = w.bits_written();
+                w.zero_pad_to_byte();
+                (bits, w.finish())
+            };
+            let exp_a = single(a);
+            let exp_b = single(b);
+            assert_eq!(finish(wa), exp_a, "lane 0 mismatch for ({a_len}, {b_len})");
+            assert_eq!(finish(wb), exp_b, "lane 1 mismatch for ({a_len}, {b_len})");
+            assert_eq!(
+                count_tokens_ans_stop(a, &code, None, None).unwrap(),
+                exp_a.0
+            );
+            assert_eq!(
+                count_tokens_ans_pair_stop([a, b], &code, None, None).unwrap(),
+                [exp_a.0, exp_b.0]
+            );
+        }
+
+        // Odd-tail multi-group exact bit counting (raw and byte-aligned).
+        let slices: Vec<&[Token]> = [5000usize, 4999, 1234, 0, 1, 3001, 2]
+            .into_iter()
+            .map(|n| &tokens[..n])
+            .collect();
+        let expected_raw: usize = slices.iter().map(|s| single(s).0).sum();
+        let expected_aligned: usize = slices.iter().map(|s| single(s).0.div_ceil(8) * 8).sum();
+        assert_eq!(
+            count_token_groups_ans_stop(&slices, &code, None, false, None).unwrap(),
+            expected_raw
+        );
+        assert_eq!(
+            count_token_groups_ans_stop(&slices, &code, None, true, None).unwrap(),
+            expected_aligned
+        );
+
+        // Cancellation stops paired writer and paired counter before finishing.
+        let stop = CancelOnePoll {
+            cancel_at: 0,
+            polls: AtomicUsize::new(0),
+        };
+        let mut wa = BitWriter::new();
+        let mut wb = BitWriter::new();
+        assert!(matches!(
+            write_tokens_ans_pair_stop(
+                [&tokens[..100], &tokens[..50]],
+                &code,
+                None,
+                [&mut wa, &mut wb],
+                Some(&stop),
+            ),
+            Err(Error::Cancelled)
+        ));
+        let stop2 = CancelOnePoll {
+            cancel_at: 0,
+            polls: AtomicUsize::new(0),
+        };
+        assert!(matches!(
+            count_tokens_ans_pair_stop([&tokens[..100], &tokens[..50]], &code, None, Some(&stop2)),
+            Err(Error::Cancelled)
+        ));
     }
 }

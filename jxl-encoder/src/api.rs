@@ -126,6 +126,20 @@ impl EncodeResult {
     pub fn stats(&self) -> &EncodeStats {
         &self.stats
     }
+
+    /// Consume the result and return `(data, stats)`.
+    ///
+    /// Returns an empty `Vec` if encoded bytes were written directly to an
+    /// external destination (`encode_into` / `encode_to`) or previously taken
+    /// via [`Self::take_data`].
+    pub fn into_parts(self) -> (Vec<u8>, EncodeStats) {
+        (self.data.unwrap_or_default(), self.stats)
+    }
+
+    /// Consume the result and return [`EncodeStats`], dropping any owned bytes.
+    pub fn into_stats(self) -> EncodeStats {
+        self.stats
+    }
 }
 
 /// Encode metrics collected during encoding.
@@ -256,6 +270,7 @@ pub use quality::*;
 pub(crate) use quality::interp_quality;
 mod content_detect;
 pub(crate) use content_detect::detect_smooth_photo_for_dct64_from_layout;
+#[doc(hidden)]
 pub use content_detect::downsample_channel_u8;
 // `classify_from_proxies` is exercised only by api/tests.rs; re-export it at
 // the api level under cfg(test) so those tests reach it via `use super::*`.
@@ -277,6 +292,8 @@ pub use animation::*;
 
 mod container;
 pub use container::*;
+mod salience;
+pub use salience::*;
 
 // ── LosslessConfig ──────────────────────────────────────────────────────────
 
@@ -324,6 +341,7 @@ pub use container::*;
 /// are coded in the global stream with their own tiny tree) and the
 /// lossless patches dictionary; only custom-DC-quant (lossy-modular) and
 /// the non-tree / non-ANS modes keep the whole-image tree.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SectionedTrees {
     /// Engage when the memory budget requires it (default).
@@ -1768,6 +1786,10 @@ impl LosslessConfig {
             rate_control: None,
             #[cfg(feature = "__external_metric")]
             external_metric: None,
+            #[cfg(feature = "psy-loop")]
+            rdo_ranker: None,
+            #[cfg(feature = "psy-loop")]
+            rdo_veto: crate::loop_metric::RdoVetoPolicy::Default,
             source_gamma: None,
             color_encoding: None,
             intensity_target: None,
@@ -1780,6 +1802,7 @@ impl LosslessConfig {
             brotli_metadata_quality: None,
             row_stride: None,
             extra_channels: &[],
+            salience_map: None,
         }
     }
 
@@ -2229,14 +2252,8 @@ pub struct LossyConfig {
     /// flag. See [`Self::use_ans`] for the pattern and
     /// [`Self::effective_patches`] for resolution.
     patches: Option<bool>,
-    /// libjxl-style dot detection (refs #19). Default `true` to
-    /// mirror libjxl's `Override::kDefault` semantics — the in-encoder
-    /// gates (effort >= 7, distance >= 3.0, no text-like patches in
-    /// the same image) make this effectively a no-op outside its
-    /// niche content range, matching `cjxl`'s "encoder chooses"
-    /// default for `--dots`. Disable explicitly via
-    /// [`Self::with_dot_detection`] / `--no-dot-detection`.
-    dot_detection: bool,
+    /// Explicit override for the tuning's libjxl-style dot detection default.
+    dot_detection: Option<bool>,
     /// Smear color values in alpha=0 pixels to a weighted average of
     /// visible neighbors (libjxl `SimplifyInvisible` lossy mode,
     /// `enc_frame.cc:511`). 5-20% smaller files on sprites/icons with
@@ -2376,6 +2393,8 @@ pub struct LossyConfig {
     ///
     /// See [`Self::with_strategy`] and `docs/COMPATIBILITY_MODES.md`.
     strategy: EncoderStrategy,
+    /// Perceptual rate-distortion tuning target (default [`LossyTuning::Standard`]).
+    lossy_tuning: LossyTuning,
     // W44-130 Chunk D: `patches_dispatch` field deleted from
     // `LossyConfig`. The dispatch policy now lives on
     // `EncoderImprovementsCustom.patches_dispatch` and flows to
@@ -2630,6 +2649,10 @@ pub struct LossyConfig {
     /// Field always present so hash-lock fixtures don't depend on the
     /// cvvdp cargo features.
     target_display: DisplayConfig,
+    /// Optional salience-guided bit allocation config (opt-in; `None` by default).
+    salience_focus: Option<SalienceFocusConfig>,
+    /// Optional saliency-prioritized progressive delivery config (`None` by default).
+    salience_progressive: Option<SalienceProgressiveConfig>,
 }
 
 /// Multi-metric Phase 0 (RFC #3, 2026-05-25): which perceptual metric
@@ -2668,20 +2691,16 @@ pub enum PerceptualMetric {
     /// See `docs/RFC_CVVDP_FORK.md`.
     Cvvdp,
 
-    /// zensim (multi-scale XYB SSIM + edge + HF + trained per-codec
-    /// affine; native score lives in [0, 100] with 100 = identical, so
-    /// the backend's trait boundary maps it to butteraugli-direction
-    /// via `(100.0 - score).clamp(0.0, 100.0)`). Opt-in via the
-    /// `zensim-loop` (CPU) or `zensim-loop-gpu` (GPU) cargo features.
-    /// See `docs/RFC_ZENSIM_FORK_PLAN.md` + `docs/RFC_ZENSIM_BUTTLOOP_AUDIT.md`.
+    /// Revision-7 `zensim-a` (`zensim::ZensimProfile::A` from `imazen/zensim`
+    /// 0.3.0; native score in `(-∞, 100]` with `100 = identical`, converted to
+    /// lower-is-better loss `(100.0 - score).max(0.0)` via `zensim-psy` /
+    /// `zenpsy-api`). Opt-in via the `zensim-loop` (CPU) or `zensim-loop-gpu`
+    /// (GPU) cargo features.
     ///
-    /// **Calibration status:** the per-distance target table
-    /// (`vardct/zensim_targets.rs`) is wired in, but the per-block reducer
-    /// premultiplier (`K_TILE_NORM`) still carries the butteraugli-parity
-    /// placeholder — the zensim-specific refit ("Phase 8-zensim") is
-    /// pending, and the 2026-05-24 tracking sweep measured this calibration
-    /// as over-loose (65.3 % Pareto-front vs butteraugli's 67.7 %). Opting
-    /// in works end-to-end but is not yet Pareto-tuned.
+    /// On CPU (`zensim-loop`), the perceptual loop uses zero-copy scratch
+    /// lending through `zenpsy-api`, calibrated Revision-7 per-distance
+    /// targets (`vardct/zensim_targets.rs`), and score-anchored `L_p` tile
+    /// steering (`PsySteeringPolicy::ZensimA`).
     Zensim,
 }
 
@@ -2822,7 +2841,7 @@ impl DisplayConfig {
 
     /// Construct the matching [`cvvdp_gpu::params::DisplayGeometry`]
     /// for this display config. Used by both the CPU cvvdp backend
-    /// ([`cvvdp_cpu::Cvvdp::with_geometry`]) and, as of Phase 2
+    /// ([`cvvdp::Cvvdp::with_geometry`]) and, as of Phase 2
     /// (2026-05-26), the GPU cvvdp backend via
     /// `cvvdp_gpu::CvvdpOpaque::new_with_geometry` (upstream
     /// `cvvdp_gpu` master `a4994bb4`+).
@@ -2859,6 +2878,7 @@ impl DisplayConfig {
 /// SIMD scan at the boundary either way; this enum picks what happens
 /// when the scan reports non-finite.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum NonFiniteAction {
     /// **Default.** Read-only SIMD scan; return
     /// [`EncodeError::InvalidInput`] on first non-finite value.
@@ -2905,7 +2925,7 @@ impl LossyConfig {
             force_strategy: None,
             max_strategy_size: None,
             patches: None,
-            dot_detection: true, // refs #19; default-on to mirror libjxl Override::kDefault (gated effort>=7 && d>=3.0)
+            dot_detection: None,
             simplify_invisible: true,
             center_first: false,
             resampling: 1,
@@ -2957,6 +2977,7 @@ impl LossyConfig {
             // is unused until Chunk C+ rewires call sites; hash-locks
             // therefore stay byte-identical at the default.
             strategy: EncoderStrategy::default(),
+            lossy_tuning: LossyTuning::Standard,
             // W44-130 Chunk D: `patches_dispatch`, `epf_dispatch`,
             // `pixel_loss_dispatch`, `single_pass_entropy_dispatch`
             // fields deleted (absorbed into `EncoderImprovementsCustom`).
@@ -3021,6 +3042,8 @@ impl LossyConfig {
             // — bit-identical to the pre-Phase-1 cvvdp scoring shape.
             // Every existing hash-lock fixture stays byte-identical.
             target_display: DisplayConfig::default(),
+            salience_focus: None,
+            salience_progressive: None,
         }
     }
 
@@ -3822,7 +3845,7 @@ impl LossyConfig {
         // dispatch too. Issue #80: pinning via `Some` makes a following
         // `with_effort` preserve all three knobs automatically.
         self.patches = Some(enable);
-        self.dot_detection = enable; // libjxl `Override::kDefault`; in-encoder effort/distance gates make this niche-only
+        self.dot_detection = Some(enable);
         self.noise = false; // off by default in libjxl too
         self.pixel_domain_loss = Some(enable);
         self
@@ -3911,8 +3934,10 @@ impl LossyConfig {
     /// flood-fill bug for bit-parity.
     ///
     /// Pass `false` to force-disable (mirrors `cjxl --dots=0`).
+    /// `AdaptiveRdo` requires an explicit opt-in because ExtraSlow has no
+    /// equivalent dot detector.
     pub fn with_dot_detection(mut self, enable: bool) -> Self {
-        self.dot_detection = enable;
+        self.dot_detection = Some(enable);
         self
     }
 
@@ -4075,6 +4100,7 @@ impl LossyConfig {
 
     /// Currently-set [`Self::with_strategy_overrides`] (default empty
     /// — all fields `None`).
+    #[doc(hidden)]
     pub fn strategy_overrides(&self) -> &StrategyOverrides {
         &self.strategy_overrides
     }
@@ -4140,6 +4166,104 @@ impl LossyConfig {
     /// consume it directly.
     pub(crate) fn resolve_improvements(&self) -> ResolvedImprovements {
         self.strategy.resolve(&self.strategy_overrides)
+    }
+
+    /// Select a perceptual rate-distortion tuning target for lossy encoding.
+    ///
+    /// Defaults to [`LossyTuning::Standard`]. Order-independent with
+    /// [`Self::with_effort`] and [`Self::with_strategy`].
+    pub fn with_lossy_tuning(mut self, tuning: LossyTuning) -> Self {
+        self.lossy_tuning = tuning;
+        self
+    }
+
+    /// Currently configured [`LossyTuning`] (default [`LossyTuning::Standard`]).
+    pub fn lossy_tuning(&self) -> LossyTuning {
+        self.lossy_tuning
+    }
+
+    /// Resolve effective tuning after strategy, effort, and config-level route guards.
+    ///
+    /// Always returns [`LossyTuning::Standard`] when:
+    /// - `self.lossy_tuning == LossyTuning::Standard` (zero-overhead fast path)
+    /// - `self.strategy` is [`EncoderStrategy::Libjxl`] (strict reference parity guard)
+    /// - `self.effort < 8` (below the perceptual-loop effort range)
+    /// - route is ineligible (`faster_decoding > 0`, `effective_resampling() > 1`,
+    ///   `already_downsampled`, `lf_frame`, `progressive_dc > 0`, or for
+    ///   non-`AdaptiveRdo` tunings: progressive AC; `LossyTuning::AdaptiveRdo`
+    ///   allows progressive AC and rejects `lf_frame` / `progressive_dc > 0`
+    ///   with [`EncodeError::InvalidConfig`])
+    pub(crate) fn effective_lossy_tuning(&self) -> LossyTuning {
+        let progressive_or_lf_disallowed = if self.lossy_tuning == LossyTuning::AdaptiveRdo {
+            self.lf_frame || self.progressive_dc > 0
+        } else {
+            self.lf_frame || self.progressive_dc > 0 || self.has_progressive_ac()
+        };
+        if self.lossy_tuning == LossyTuning::Standard
+            || matches!(self.strategy, EncoderStrategy::Libjxl)
+            || self.effort < 8
+            || self.faster_decoding > 0
+            || self.effective_resampling() > 1
+            || self.already_downsampled
+            || progressive_or_lf_disallowed
+        {
+            return LossyTuning::Standard;
+        }
+        self.lossy_tuning
+    }
+
+    /// Returns `true` when any multi-pass progressive AC schedule is requested.
+    pub(crate) fn has_progressive_ac(&self) -> bool {
+        self.progressive != ProgressiveMode::Single
+            || self
+                .salience_progressive
+                .is_some_and(|c| c.split_hf_passes())
+    }
+
+    /// Resolve the effective [`SalienceProgressiveConfig`] for planning and
+    /// peak-memory estimation, combining `self.salience_progressive` with
+    /// [`ProgressiveMode::SalienceSpectral`].
+    ///
+    /// When `self.progressive == ProgressiveMode::SalienceSpectral`,
+    /// promotes `split_hf_passes` to `true` on any caller-supplied config
+    /// (preserving `order_groups`, `salient_fraction`, and `face_boost`) or
+    /// defaults to [`SalienceProgressiveConfig::new()`]. Otherwise returns
+    /// `self.salience_progressive` only if it is active.
+    pub(crate) fn effective_salience_progressive(&self) -> Option<SalienceProgressiveConfig> {
+        if self.progressive == ProgressiveMode::SalienceSpectral {
+            Some(match self.salience_progressive {
+                Some(cfg) => cfg.with_split_hf_passes(true),
+                None => SalienceProgressiveConfig::new(),
+            })
+        } else {
+            self.salience_progressive
+                .filter(SalienceProgressiveConfig::is_active)
+        }
+    }
+
+    /// Resolve effective tuning after both config-level guards and per-image
+    /// input-format guards (grayscale, >8-bit / 16-bit / float / HDR, extra channels).
+    pub(crate) fn effective_lossy_tuning_for_input(
+        &self,
+        layout: PixelLayout,
+        bit_depth_16: bool,
+        bits_per_sample: Option<u32>,
+        has_extra_channels: bool,
+    ) -> LossyTuning {
+        let tuning = self.effective_lossy_tuning();
+        if tuning == LossyTuning::Standard {
+            return LossyTuning::Standard;
+        }
+        if !matches!(layout, PixelLayout::Rgb8 | PixelLayout::Bgr8)
+            || bit_depth_16
+            || !bits_per_sample.is_none_or(|bits| bits == 8)
+            || has_extra_channels
+            || layout.is_grayscale()
+            || layout.is_cmyk()
+        {
+            return LossyTuning::Standard;
+        }
+        tuning
     }
 
     /// Set a separate butteraugli distance for the alpha extra channel
@@ -4511,13 +4635,61 @@ impl LossyConfig {
         self.auto_splines.is_some()
     }
 
-    /// Set progressive encoding mode (default: Single = no progressive).
+    /// Set progressive encoding mode (default: [`ProgressiveMode::Single`]).
     ///
     /// Progressive encoding splits AC coefficients across multiple passes,
     /// allowing decoders to render coarse previews before the full file is received.
+    /// Use [`ProgressiveMode::Spectral`] for true 3-pass frequency-band progressive
+    /// (`2×2 VLF -> 4×4 LF -> full HF`) or [`ProgressiveMode::SalienceSpectral`]
+    /// for spatially-disjoint salient-first progressive delivery.
     pub fn with_progressive(mut self, mode: ProgressiveMode) -> Self {
         self.progressive = mode;
         self
+    }
+
+    /// Enable saliency-prioritized progressive delivery using
+    /// [`SalienceProgressiveConfig`] (Tier 1 salience-ordered TOC groups and/or
+    /// Tier 2 spatially-disjoint salient-first HF passes).
+    ///
+    /// When `config.split_hf_passes()` is `true` and [`Self::progressive`] is
+    /// [`ProgressiveMode::Single`], promotes the progressive mode to
+    /// [`ProgressiveMode::SalienceSpectral`]. A TOC-only config
+    /// (`SalienceProgressiveConfig::toc_only()`) preserves the configured
+    /// [`ProgressiveMode`] and orders TOC groups within every pass.
+    ///
+    /// When the `saliency` feature is enabled, 8-bit sRGB inputs are analyzed
+    /// automatically with pure-Rust SIMD `zensally-micro` unless a
+    /// [`SalienceMap`] is supplied on [`EncodeRequest::with_salience_map`].
+    /// Flat/uniform scenes or layouts without a salience map automatically fall
+    /// back to [`ProgressiveMode::Spectral`] when HF splitting is active.
+    ///
+    /// When an active `SalienceProgressiveConfig` (`order_groups() || split_hf_passes()`)
+    /// is configured without [`Self::with_salience_focus`], a caller-supplied
+    /// [`SalienceMap`] drives progressive delivery only (preserving bit-exact
+    /// final pixels vs single-pass); also call [`Self::with_salience_focus`] to
+    /// combine focal bit-allocation with progressive delivery. A config with
+    /// both `order_groups` and `split_hf_passes` set to `false` is completely
+    /// inert.
+    pub fn with_salience_progressive(mut self, config: SalienceProgressiveConfig) -> Self {
+        if config.split_hf_passes() && self.progressive == ProgressiveMode::Single {
+            self.progressive = ProgressiveMode::SalienceSpectral;
+        }
+        self.salience_progressive = Some(config);
+        self
+    }
+
+    /// Disable saliency-prioritized progressive delivery (the default).
+    pub fn without_salience_progressive(mut self) -> Self {
+        self.salience_progressive = None;
+        if self.progressive == ProgressiveMode::SalienceSpectral {
+            self.progressive = ProgressiveMode::Single;
+        }
+        self
+    }
+
+    /// Configured [`SalienceProgressiveConfig`], if enabled.
+    pub fn salience_progressive(&self) -> Option<SalienceProgressiveConfig> {
+        self.salience_progressive
     }
 
     /// Enable LfFrame (separate DC frame).
@@ -5120,6 +5292,30 @@ impl LossyConfig {
         self.target_display
     }
 
+    /// Enable salience-guided bit allocation using [`SalienceFocusConfig`].
+    ///
+    /// When the `saliency` cargo feature is enabled, 8-bit sRGB inputs are
+    /// automatically analyzed with pure-Rust SIMD `zensally-micro` (`W24`
+    /// saliency + `SelfieSeg` foreground matte + `YuNet` faces) unless an
+    /// explicit [`SalienceMap`] is supplied on [`EncodeRequest::with_salience_map`].
+    ///
+    /// Ignored under [`EncoderStrategy::Libjxl`] to preserve strict parity.
+    pub fn with_salience_focus(mut self, config: SalienceFocusConfig) -> Self {
+        self.salience_focus = Some(config);
+        self
+    }
+
+    /// Disable salience-guided bit allocation (the default).
+    pub fn without_salience_focus(mut self) -> Self {
+        self.salience_focus = None;
+        self
+    }
+
+    /// Configured salience focus settings, if enabled.
+    pub fn salience_focus(&self) -> Option<SalienceFocusConfig> {
+        self.salience_focus
+    }
+
     /// Phase 1 display-config backfill: resolve the effective target
     /// display config, honouring the strict-parity invariant.
     ///
@@ -5314,9 +5510,10 @@ impl LossyConfig {
             .unwrap_or_else(|| self.effort_schedule().patches)
     }
 
-    /// Whether dot detection (refs #19) is enabled.
+    /// Whether the configuration enables dot detection, before image-specific gates.
     pub fn dot_detection(&self) -> bool {
         self.dot_detection
+            .unwrap_or(self.lossy_tuning != LossyTuning::AdaptiveRdo)
     }
 
     /// Whether LZ77 backward references are enabled.
@@ -5396,7 +5593,25 @@ impl LossyConfig {
             false,
             self.effort,
         )
-        .map(|e| e.peak_memory_bytes_max)
+        .and_then(|e| {
+            let active_sal_prog = self.effective_salience_progressive();
+            let planner_bytes = match active_sal_prog {
+                Some(pcfg) => pcfg.planner_memory_bytes(width, height)?,
+                None => 0,
+            };
+            #[cfg(feature = "saliency")]
+            let detector_bytes: u64 = if self.salience_focus.is_some() || active_sal_prog.is_some()
+            {
+                6 * 1024 * 1024
+            } else {
+                0
+            };
+            #[cfg(not(feature = "saliency"))]
+            let detector_bytes: u64 = 0;
+            e.peak_memory_bytes_max
+                .checked_add(planner_bytes)?
+                .checked_add(detector_bytes)
+        })
     }
 
     /// Full calibrated resource estimate (min / typical / max peak
@@ -5512,6 +5727,10 @@ impl LossyConfig {
             rate_control: None,
             #[cfg(feature = "__external_metric")]
             external_metric: None,
+            #[cfg(feature = "psy-loop")]
+            rdo_ranker: None,
+            #[cfg(feature = "psy-loop")]
+            rdo_veto: crate::loop_metric::RdoVetoPolicy::Default,
             source_gamma: None,
             color_encoding: None,
             intensity_target: None,
@@ -5524,6 +5743,7 @@ impl LossyConfig {
             brotli_metadata_quality: None,
             row_stride: None,
             extra_channels: &[],
+            salience_map: None,
         }
     }
 
@@ -5773,6 +5993,12 @@ pub struct EncodeRequest<'a> {
     /// Loop metric replacing butteraugli ([`Self::with_external_metric`]).
     #[cfg(feature = "__external_metric")]
     external_metric: Option<crate::ExternalMetric>,
+    /// Optional lock-free Role-5 primary patch ranker (`psy-loop` feature).
+    #[cfg(feature = "psy-loop")]
+    rdo_ranker: Option<alloc::sync::Arc<dyn crate::loop_metric::ErasedPatchJudge + Send + Sync>>,
+    /// Role-5 cross-metric veto policy (`psy-loop` feature).
+    #[cfg(feature = "psy-loop")]
+    rdo_veto: crate::loop_metric::RdoVetoPolicy,
     source_gamma: Option<f32>,
     color_encoding: Option<crate::headers::color_encoding::ColorEncoding>,
     intensity_target: Option<f32>,
@@ -5821,6 +6047,9 @@ pub struct EncodeRequest<'a> {
     /// other libjxl channel types (SelectionMask, CFA, Thermal) are
     /// queued for follow-up ticks.
     extra_channels: &'a [ExtraChannel<'a>],
+    /// Optional caller-supplied salience map for lossy salience-guided bit
+    /// allocation ([`Self::with_salience_map`]).
+    salience_map: Option<&'a SalienceMap>,
 }
 
 /// One additional channel (depth, spot color, selection mask, …)
@@ -6338,6 +6567,13 @@ impl<'a> EncodeRequest<'a> {
             }));
         }
         if let ConfigRef::Lossy(config) = self.config
+            && config.lossy_tuning == LossyTuning::AdaptiveRdo
+        {
+            return Err(at!(EncodeError::InvalidConfig {
+                message: "AdaptiveRdo requires still-image encoding".into(),
+            }));
+        }
+        if let ConfigRef::Lossy(config) = self.config
             && !config.chroma_subsampling.is_full()
         {
             return Err(at!(EncodeError::InvalidConfig {
@@ -6489,6 +6725,31 @@ impl<'a> EncodeRequest<'a> {
         self
     }
 
+    /// Attach a caller-supplied [`SalienceMap`] for lossy VarDCT salience-guided
+    /// bit allocation and/or saliency-prioritized progressive delivery.
+    ///
+    /// Works with zero extra feature flags:
+    /// - When neither [`LossyConfig::with_salience_focus`] nor an active
+    ///   [`LossyConfig::with_salience_progressive`] (or
+    ///   [`ProgressiveMode::SalienceSpectral`]) is configured, the map
+    ///   defaults to [`SalienceFocusConfig::default`] (salience-guided bit
+    ///   allocation).
+    /// - When an active [`SalienceProgressiveConfig`] (or
+    ///   [`ProgressiveMode::SalienceSpectral`]) is configured **without**
+    ///   [`LossyConfig::with_salience_focus`], the map drives progressive
+    ///   delivery only (preserving bit-exact final pixels vs single-pass).
+    ///   Call [`LossyConfig::with_salience_focus`] explicitly to enable both.
+    /// - A [`SalienceProgressiveConfig`] with both `order_groups` and
+    ///   `split_hf_passes` set to `false` is inert and does not suppress
+    ///   default [`SalienceFocusConfig::default`].
+    ///
+    /// Salience-guided bit allocation is ignored under [`EncoderStrategy::Libjxl`]
+    /// and lossless encoding.
+    pub fn with_salience_map(mut self, map: &'a SalienceMap) -> Self {
+        self.salience_map = Some(map);
+        self
+    }
+
     /// Score the VarDCT perceptual quantization loop with `metric` instead
     /// of butteraugli (**unstable**, `__external_metric` feature). The
     /// metric's values must be on butteraugli's scale; see
@@ -6509,6 +6770,11 @@ impl<'a> EncodeRequest<'a> {
     /// [`crate::PsyLoopMetric`] and [`crate::PsySteeringPolicy::Auto`]
     /// (**unstable**, `psy-loop` feature).
     ///
+    /// Automatically resolves the metric's headline score and spatial steering
+    /// map, supports both lower-is-better and higher-is-better scales with a
+    /// finite `perfect()` value, lends scratch maps zero-copy when tracing is
+    /// off, and reserves reference memory against [`crate::Limits`].
+    ///
     /// For custom score/map keys or steering policies, construct
     /// [`crate::PsyLoopMetric`] directly and attach it via
     /// [`Self::with_external_metric`].
@@ -6519,6 +6785,68 @@ impl<'a> EncodeRequest<'a> {
         M::Prepared: Send,
     {
         self.with_external_metric(&crate::ExternalMetric::from_psy(metric))
+    }
+
+    /// Override the Role-5 closed-loop group polish primary ranker with any
+    /// [`zenpsy_api::PreparePatchSession`] metric using default [`crate::PsyJudgeConfig`]
+    /// settings (**unstable**, `psy-loop` feature).
+    ///
+    /// Takes effect on `LossyTuning::AdaptiveRdo` terminal polish paths. Each
+    /// parallel AC group prepares its own worker-local reference lock-free.
+    #[cfg(feature = "psy-loop")]
+    pub fn with_rdo_ranker<M>(self, metric: M) -> Self
+    where
+        M: zenpsy_api::PrepareReference + Send + Sync + 'static,
+        M::Prepared: zenpsy_api::PreparePatchSession + Send,
+    {
+        self.with_rdo_ranker_config(crate::PsyJudgeConfig::new(metric))
+    }
+
+    /// Override the Role-5 closed-loop group polish primary ranker with an
+    /// explicit [`crate::PsyJudgeConfig`] (**unstable**, `psy-loop` feature).
+    #[cfg(feature = "psy-loop")]
+    pub fn with_rdo_ranker_config<M>(mut self, config: crate::PsyJudgeConfig<M>) -> Self
+    where
+        M: zenpsy_api::PrepareReference + Send + Sync + 'static,
+        M::Prepared: zenpsy_api::PreparePatchSession + Send,
+    {
+        self.rdo_ranker = Some(crate::loop_metric::erase_patch_judge(config));
+        self
+    }
+
+    /// Override the Role-5 closed-loop group polish cross-metric veto with any
+    /// [`zenpsy_api::PreparePatchSession`] metric using default [`crate::PsyJudgeConfig`]
+    /// settings (**unstable**, `psy-loop` feature).
+    #[cfg(feature = "psy-loop")]
+    pub fn with_rdo_veto<M>(self, metric: M) -> Self
+    where
+        M: zenpsy_api::PrepareReference + Send + Sync + 'static,
+        M::Prepared: zenpsy_api::PreparePatchSession + Send,
+    {
+        self.with_rdo_veto_config(crate::PsyJudgeConfig::new(metric))
+    }
+
+    /// Override the Role-5 closed-loop group polish cross-metric veto with an
+    /// explicit [`crate::PsyJudgeConfig`] (**unstable**, `psy-loop` feature).
+    #[cfg(feature = "psy-loop")]
+    pub fn with_rdo_veto_config<M>(mut self, config: crate::PsyJudgeConfig<M>) -> Self
+    where
+        M: zenpsy_api::PrepareReference + Send + Sync + 'static,
+        M::Prepared: zenpsy_api::PreparePatchSession + Send,
+    {
+        self.rdo_veto = crate::loop_metric::RdoVetoPolicy::Custom(
+            crate::loop_metric::erase_patch_judge(config),
+        );
+        self
+    }
+
+    /// Explicitly disable the Role-5 closed-loop group polish veto (including
+    /// the default CVVDP veto when `adaptive-rdo-cvvdp` is enabled) (**unstable**,
+    /// `psy-loop` feature).
+    #[cfg(feature = "psy-loop")]
+    pub fn without_rdo_veto(mut self) -> Self {
+        self.rdo_veto = crate::loop_metric::RdoVetoPolicy::Disabled;
+        self
     }
 
     /// Specify that source pixels use a custom gamma transfer function.
@@ -8558,6 +8886,55 @@ impl<'a> EncodeRequest<'a> {
         pixels: &[u8],
         budget: &alloc::sync::Arc<crate::budget::MemoryBudget>,
     ) -> core::result::Result<(Vec<u8>, EncodeStats), EncodeError> {
+        let adaptive_rdo = cfg.lossy_tuning == LossyTuning::AdaptiveRdo;
+        if adaptive_rdo {
+            if !cfg!(feature = "std") {
+                return Err(EncodeError::InvalidConfig {
+                    message: "AdaptiveRdo requires the std feature".into(),
+                });
+            }
+            if cfg.lf_frame || cfg.progressive_dc > 0 {
+                return Err(EncodeError::InvalidConfig {
+                    message: "LossyTuning::AdaptiveRdo cannot be combined with LfFrame / \
+                              progressive_dc > 0 (use ProgressiveMode::Spectral or \
+                              ProgressiveMode::SalienceSpectral instead)"
+                        .into(),
+                });
+            }
+            if cfg.effort < 12
+                || cfg.effective_lossy_tuning_for_input(
+                    self.layout,
+                    false,
+                    self.bits_per_sample,
+                    !self.extra_channels.is_empty(),
+                ) != LossyTuning::AdaptiveRdo
+                || !cfg.chroma_subsampling.is_full()
+                || self.source_gamma.is_some()
+                || self
+                    .color_encoding
+                    .as_ref()
+                    .is_some_and(|color| !color.is_srgb())
+                || self
+                    .metadata
+                    .is_some_and(|metadata| metadata.icc_profile.is_some())
+                || self.resolved_intensity_target() != 255.0
+                || cfg.distance < 0.01
+            {
+                return Err(EncodeError::InvalidConfig {
+                    message: concat!(
+                        "AdaptiveRdo requires effort 12 or 13, distance 0.01–25, ",
+                        "and opaque sRGB8 still input with the regular unresampled VarDCT route",
+                    )
+                    .into(),
+                });
+            }
+            #[cfg(feature = "rate-control")]
+            if self.rate_control.is_some() {
+                return Err(EncodeError::InvalidConfig {
+                    message: "AdaptiveRdo requires distance-based encoding".into(),
+                });
+            }
+        }
         // Chroma subsampling gate (issue #47).
         //
         // - Chunk 3: signal-only. All non-Full444 modes returned
@@ -8578,6 +8955,20 @@ impl<'a> EncodeRequest<'a> {
         // them the InvalidConfig fallback still ships.
         #[cfg(all(feature = "chroma-subsampling", feature = "jpeg-reencoding"))]
         if !cfg.chroma_subsampling.is_full() {
+            let has_explicit_schedule =
+                matches!(
+                    cfg.progressive,
+                    ProgressiveMode::Spectral | ProgressiveMode::SalienceSpectral
+                ) || cfg.salience_progressive.is_some_and(|c| c.is_active());
+            if has_explicit_schedule {
+                return Err(EncodeError::InvalidConfig {
+                    message: format!(
+                        "explicit spectral or salience progressive delivery is not supported \
+                         with chroma subsampling {}",
+                        cfg.chroma_subsampling.tag(),
+                    ),
+                });
+            }
             return self.encode_lossy_sub_via_jpeg_path(cfg, pixels, budget);
         }
         if !cfg.chroma_subsampling.is_full() {
@@ -8743,12 +9134,14 @@ impl<'a> EncodeRequest<'a> {
                 || ri.cfl_pass1_screenshot_x0_start
                 || ri.buttloop_good_block_pow
         };
-        let shared_proxies =
-            if proxies_consumed && (cfg.effort() >= 5 || cfg.effective_distance() >= 2.0) {
-                compute_w44_91_zenanalyze_proxies(pixels, w, h, self.layout)
-            } else {
-                None
-            };
+        let shared_proxies = if !adaptive_rdo
+            && proxies_consumed
+            && (cfg.effort() >= 5 || cfg.effective_distance() >= 2.0)
+        {
+            compute_w44_91_zenanalyze_proxies(pixels, w, h, self.layout)
+        } else {
+            None
+        };
         // W44-231: learned sub-band lift admission (confident-BAD model,
         // vardct::learned_admission). Only consulted by the d < 3.5
         // qf-seed band, so compute inside the same band as the proxies
@@ -8867,6 +9260,19 @@ impl<'a> EncodeRequest<'a> {
         enc.resolved_improvements = cfg.resolve_improvements();
         enc.effort = cfg.effort;
         enc.profile = profile;
+        enc.lossy_tuning = if adaptive_rdo {
+            LossyTuning::Ssim2
+        } else {
+            cfg.effective_lossy_tuning_for_input(
+                self.layout,
+                bit_depth_16,
+                self.bits_per_sample,
+                !self.extra_channels.is_empty()
+                    || alpha.is_some()
+                    || alpha_u16.is_some()
+                    || alpha_float.is_some(),
+            )
+        };
         enc.use_ans = cfg.ans();
         enc.optimize_codes = enc.profile.optimize_codes;
         enc.custom_orders = enc.profile.custom_orders;
@@ -8946,12 +9352,80 @@ impl<'a> EncodeRequest<'a> {
             enc.profile.patches
         };
         enc.patches_dispatch = enc.resolved_improvements.patches_dispatch;
-        enc.enable_dot_detection = cfg.dot_detection;
+        enc.enable_dot_detection = cfg.dot_detection();
+        enc.libjxl_compat_exact = matches!(cfg.strategy, EncoderStrategy::Libjxl);
+        let active_sal_prog = cfg.effective_salience_progressive();
+        let want_salience_prog = active_sal_prog.is_some();
+        let want_salience_focus = !enc.libjxl_compat_exact
+            && (cfg.salience_focus.is_some()
+                || (self.salience_map.is_some() && !want_salience_prog));
+        if want_salience_focus || want_salience_prog {
+            // Coded dimensions match the exact frame fed to VarDctEncoder below:
+            // `already_downsampled` inputs keep `(w, h)` directly; only
+            // internally resampled inputs divide by `effective_resampling`.
+            let (sal_w, sal_h) = if !cfg.already_downsampled && effective_resampling > 1 {
+                (
+                    w.div_ceil(effective_resampling as usize),
+                    h.div_ceil(effective_resampling as usize),
+                )
+            } else {
+                (w, h)
+            };
+            #[cfg(feature = "saliency")]
+            let detected_salience = if self.salience_map.is_none()
+                && matches!(
+                    self.layout,
+                    PixelLayout::Rgb8 | PixelLayout::Rgba8 | PixelLayout::Bgra8 | PixelLayout::Bgr8
+                ) {
+                Some(
+                    SalienceMap::detect_srgb8(
+                        pixels,
+                        self.width,
+                        self.height,
+                        w * self.layout.bytes_per_pixel(),
+                        self.layout,
+                        self.stop,
+                    )
+                    .map_err(|e| e.decompose().0)?,
+                )
+            } else {
+                None
+            };
+            #[cfg(not(feature = "saliency"))]
+            let detected_salience: Option<SalienceMap> = None;
+
+            if let Some(map) = self.salience_map.or(detected_salience.as_ref()) {
+                if want_salience_focus {
+                    let scfg = cfg.salience_focus.unwrap_or_default();
+                    enc.block_salience = map.build_block_salience(sal_w, sal_h, scfg);
+                }
+                if let Some(pcfg) = active_sal_prog {
+                    enc.salience_prog_plan = map
+                        .build_progressive_plan(sal_w, sal_h, pcfg, Some(budget), self.stop)
+                        .map_err(|e| e.decompose().0)?;
+                }
+            }
+        }
+        #[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
+        if !enc.libjxl_compat_exact
+            && let Some(obj_arc) = crate::vardct::rdo_oracle::current_rdo_objective()
+            && let Ok(obj) = obj_arc.lock()
+        {
+            if !obj.constraints.allow_gaborish {
+                enc.enable_gaborish = false;
+                enc.enable_adaptive_gaborish = false;
+            }
+            if !obj.constraints.allow_patches {
+                enc.enable_patches = false;
+                enc.enable_dot_detection = false;
+            }
+        }
         enc.encoder_mode = cfg.mode;
         enc.splines = cfg.splines.clone();
         enc.auto_splines = cfg.auto_splines();
         enc.is_grayscale = self.layout.is_grayscale();
         enc.progressive = cfg.progressive;
+        enc.salience_progressive = active_sal_prog;
         // An LF frame's dimensions are derived from the image size, so they
         // cannot match a resampled main frame's DC grid; libjxl refuses DC
         // frames with resampling and drops progressive_dc when resampling
@@ -9078,6 +9552,21 @@ impl<'a> EncodeRequest<'a> {
                 });
             }
             enc.external_metric = Some(metric.clone());
+        }
+        #[cfg(feature = "psy-loop")]
+        {
+            if let crate::loop_metric::RdoVetoPolicy::Custom(ref veto) = self.rdo_veto {
+                let scale = veto.veto_scale();
+                if !scale.is_finite() || scale <= 0.0 {
+                    return Err(EncodeError::InvalidConfig {
+                        message: alloc::format!(
+                            "PsyJudgeConfig veto_scale must be finite and > 0.0, got {scale}"
+                        ),
+                    });
+                }
+            }
+            enc.rdo_ranker = self.rdo_ranker.clone();
+            enc.rdo_veto = self.rdo_veto.clone();
         }
         // A3 chunk 1b (issue #46): if the caller didn't set an
         // explicit color encoding but the layout name carries an
@@ -9439,9 +9928,16 @@ impl<'a> EncodeRequest<'a> {
         }
         #[cfg(feature = "__env_var_diagnostics")]
         let _t_pre = crate::clock::Instant::now();
-        #[cfg(feature = "__env_var_diagnostics")]
-        if std::env::var_os("__JXL_ENC_PHASE_TIMING").is_some() {
-            eprintln!("encode_lossy: conv+setup={:?}", _t_conv.elapsed());
+        #[cfg(feature = "std")]
+        if adaptive_rdo {
+            enc.adaptive_rdo = true;
+        }
+        crate::vardct::tuning_policy::apply_encoder_switches(&mut enc, !extras_vec.is_empty());
+        #[cfg(feature = "std")]
+        if adaptive_rdo {
+            enc.enable_gaborish = false;
+            enc.enable_adaptive_gaborish = false;
+            enc.profile.extra_dc_precision = 0;
         }
         #[cfg(feature = "rate-control")]
         let rate_tracked = self
@@ -11668,9 +12164,40 @@ where
     // documented "force sequential" contract and producing bogus
     // 1T wall benchmarks — #74 wall-grid postmortem).
     match rayon::ThreadPoolBuilder::new().num_threads(threads).build() {
-        Ok(pool) => pool.install(f),
+        Ok(pool) => {
+            #[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
+            let objective = crate::vardct::rdo_oracle::current_rdo_objective();
+            pool.install(move || {
+                // The preflight can select a private pool for an ambient
+                // request. The configured objective belongs to this encode.
+                #[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
+                let _objective =
+                    objective.map(|obj| crate::vardct::rdo_oracle::set_rdo_objective(Some(obj)));
+                f()
+            })
+        }
         Err(_) => f(),
     }
+}
+
+#[cfg(all(
+    test,
+    feature = "parallel",
+    feature = "std",
+    feature = "__internal_recon_hook"
+))]
+#[test]
+fn dedicated_encode_pool_retains_the_callers_rdo_objective() {
+    use crate::vardct::rdo_oracle::{IqaObjective, current_rdo_objective, set_rdo_objective};
+    use std::sync::{Arc, Mutex};
+
+    let objective = Arc::new(Mutex::new(IqaObjective::default()));
+    let _restore = set_rdo_objective(Some(Arc::clone(&objective)));
+    for threads in [0, 1, 2] {
+        let received = run_with_threads(threads, current_rdo_objective).unwrap();
+        assert!(Arc::ptr_eq(&objective, &received), "threads={threads}");
+    }
+    assert!(Arc::ptr_eq(&objective, &current_rdo_objective().unwrap()));
 }
 
 #[cfg(not(feature = "parallel"))]
@@ -11847,6 +12374,204 @@ mod planar_admission_tests_95 {
 
 #[cfg(feature = "std")]
 mod cmyk;
+
+#[cfg(test)]
+mod lossy_tuning_tests {
+    use super::*;
+
+    #[test]
+    fn lossy_tuning_default_and_config_guards_resolve_to_standard() {
+        assert_eq!(LossyTuning::default(), LossyTuning::Standard);
+        let base = LossyConfig::new(4.0);
+        assert_eq!(base.lossy_tuning(), LossyTuning::Standard);
+        assert_eq!(base.effective_lossy_tuning(), LossyTuning::Standard);
+
+        let tuned = LossyConfig::new(4.0)
+            .with_lossy_tuning(LossyTuning::Balanced)
+            .with_effort(13);
+        assert_eq!(tuned.lossy_tuning(), LossyTuning::Balanced);
+        assert_eq!(tuned.effective_lossy_tuning(), LossyTuning::Balanced);
+
+        // Order-independence with effort & strategy
+        let reordered = LossyConfig::new(4.0)
+            .with_effort(8)
+            .with_strategy(EncoderStrategy::Zenjxl)
+            .with_lossy_tuning(LossyTuning::Zensim);
+        assert_eq!(reordered.effective_lossy_tuning(), LossyTuning::Zensim);
+
+        // Strict Libjxl parity guard
+        assert_eq!(
+            LossyConfig::new(4.0)
+                .with_effort(13)
+                .with_strategy(EncoderStrategy::Libjxl)
+                .with_lossy_tuning(LossyTuning::Zensim)
+                .effective_lossy_tuning(),
+            LossyTuning::Standard
+        );
+
+        // Effort < 8 guard
+        for effort in 1..=7 {
+            assert_eq!(
+                LossyConfig::new(4.0)
+                    .with_effort(effort)
+                    .with_lossy_tuning(LossyTuning::Balanced)
+                    .effective_lossy_tuning(),
+                LossyTuning::Standard
+            );
+        }
+
+        // All 6 config-level route guards
+        assert_eq!(
+            tuned
+                .clone()
+                .with_faster_decoding(1)
+                .effective_lossy_tuning(),
+            LossyTuning::Standard
+        );
+        assert_eq!(
+            tuned.clone().with_resampling(2).effective_lossy_tuning(),
+            LossyTuning::Standard
+        );
+        assert_eq!(
+            tuned
+                .clone()
+                .with_already_downsampled(true)
+                .effective_lossy_tuning(),
+            LossyTuning::Standard
+        );
+        assert_eq!(
+            tuned.clone().with_lf_frame(true).effective_lossy_tuning(),
+            LossyTuning::Standard
+        );
+        assert_eq!(
+            tuned
+                .clone()
+                .with_progressive_dc(1)
+                .effective_lossy_tuning(),
+            LossyTuning::Standard
+        );
+        assert_eq!(
+            tuned
+                .clone()
+                .with_progressive(ProgressiveMode::QuantizedAcFullAc)
+                .effective_lossy_tuning(),
+            LossyTuning::Standard
+        );
+    }
+
+    #[test]
+    fn lossy_tuning_per_image_input_guards_and_all_variants() {
+        let variants = [
+            LossyTuning::Standard,
+            LossyTuning::Balanced,
+            LossyTuning::Butteraugli,
+            LossyTuning::Ssim2,
+            LossyTuning::Zensim,
+            LossyTuning::Cvvdp,
+        ];
+        for &tuning in &variants {
+            for effort in 8..=13 {
+                let cfg = LossyConfig::new(4.0)
+                    .with_effort(effort)
+                    .with_lossy_tuning(tuning);
+                // Eligible RGB8 SDR input
+                assert_eq!(
+                    cfg.effective_lossy_tuning_for_input(PixelLayout::Rgb8, false, None, false),
+                    tuning
+                );
+                // Per-image input-format guards: grayscale, 16-bit, extra channels, non-8-bit, HDR, CMYK
+                assert_eq!(
+                    cfg.effective_lossy_tuning_for_input(PixelLayout::Gray8, false, None, false),
+                    LossyTuning::Standard
+                );
+                assert_eq!(
+                    cfg.effective_lossy_tuning_for_input(PixelLayout::Rgb16, true, None, false),
+                    LossyTuning::Standard
+                );
+                assert_eq!(
+                    cfg.effective_lossy_tuning_for_input(PixelLayout::Rgba8, false, None, true),
+                    LossyTuning::Standard
+                );
+                assert_eq!(
+                    cfg.effective_lossy_tuning_for_input(PixelLayout::Rgb8, false, Some(10), false),
+                    LossyTuning::Standard
+                );
+                assert_eq!(
+                    cfg.effective_lossy_tuning_for_input(PixelLayout::Rgb8, false, None, true),
+                    LossyTuning::Standard
+                );
+                assert_eq!(
+                    cfg.effective_lossy_tuning_for_input(PixelLayout::Cmyk8, false, None, true),
+                    LossyTuning::Standard
+                );
+                assert_eq!(
+                    cfg.effective_lossy_tuning_for_input(PixelLayout::RgbPqF32, false, None, false),
+                    LossyTuning::Standard
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn adaptive_rdo_requires_the_eligible_still_route() {
+        let source = [127u8; 8 * 8 * 3];
+        let adaptive = LossyConfig::new(4.0)
+            .with_effort(12)
+            .with_lossy_tuning(LossyTuning::AdaptiveRdo);
+        for config in [
+            adaptive.clone().with_effort(8),
+            adaptive.clone().with_strategy(EncoderStrategy::Libjxl),
+            adaptive.clone().with_resampling(2),
+            adaptive.clone().with_faster_decoding(1),
+        ] {
+            let err = config.encode(&source, 8, 8, PixelLayout::Rgb8).unwrap_err();
+            assert!(err.to_string().contains("AdaptiveRdo"), "{err}");
+        }
+        let err = adaptive
+            .encode(&source[..64], 8, 8, PixelLayout::Gray8)
+            .unwrap_err();
+        assert!(err.to_string().contains("AdaptiveRdo"), "{err}");
+    }
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn adaptive_rdo_dot_detection_requires_an_explicit_request() {
+        let standard = LossyConfig::new(4.0).with_effort(13);
+        assert!(standard.dot_detection());
+        let adaptive = standard.clone().with_lossy_tuning(LossyTuning::AdaptiveRdo);
+        assert!(!adaptive.dot_detection());
+        assert!(adaptive.clone().with_dot_detection(true).dot_detection());
+        assert!(!standard.clone().with_dot_detection(false).dot_detection());
+        assert!(
+            standard
+                .with_dot_detection(true)
+                .with_lossy_tuning(LossyTuning::AdaptiveRdo)
+                .dot_detection()
+        );
+    }
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn adaptive_rdo_rgb_and_bgr_requests_encode_the_same_image() {
+        let rgb: Vec<u8> = (0..8 * 8).flat_map(|p| [4 * p, 213, 64]).collect();
+        let bgr: Vec<u8> = rgb
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|p| [p[2], p[1], p[0]])
+            .collect();
+        let adaptive = LossyConfig::new(4.0)
+            .with_effort(12)
+            .with_lossy_tuning(LossyTuning::AdaptiveRdo);
+        let first = adaptive.encode(&rgb, 8, 8, PixelLayout::Rgb8).unwrap();
+        let swapped = adaptive.encode(&bgr, 8, 8, PixelLayout::Bgr8).unwrap();
+        assert_eq!(first, swapped);
+        let mut rows = adaptive.encoder(8, 8, PixelLayout::Rgb8).unwrap();
+        rows.push_rows(&rgb[..96], 4).unwrap();
+        rows.push_rows(&rgb[96..], 4).unwrap();
+        assert_eq!(rows.finish().unwrap(), first);
+    }
+}
 
 #[cfg(all(test, feature = "rate-control"))]
 #[path = "api/rate_control_contract.rs"]

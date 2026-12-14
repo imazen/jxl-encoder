@@ -1027,6 +1027,57 @@ impl TreeSamples {
         Self::with_predictors_and_refs(CANDIDATE_PREDICTORS, 0)
     }
 
+    #[cfg(all(
+        feature = "std",
+        feature = "ssim2-loop",
+        feature = "__internal_recon_hook"
+    ))]
+    pub(crate) fn property_at(&self, property: usize, sample: usize) -> i32 {
+        self.props[property].index_i32(sample)
+    }
+
+    /// Keep the original raster properties and residuals when fitting a
+    /// subtree on just the samples routed to it.
+    #[cfg(all(
+        feature = "std",
+        feature = "ssim2-loop",
+        feature = "__internal_recon_hook"
+    ))]
+    pub(crate) fn copy_rows(&self, indices: &[u32]) -> Self {
+        Self {
+            num_samples: indices.len(),
+            candidate_predictors: self.candidate_predictors.clone(),
+            residual_tokens: self
+                .residual_tokens
+                .iter()
+                .map(|column| indices.iter().map(|&i| column[i as usize]).collect())
+                .collect(),
+            props: self
+                .props
+                .iter()
+                .enumerate()
+                .map(|(p, column)| {
+                    if self.prop_active(p) {
+                        column.gather_indices(indices)
+                    } else {
+                        PropColumn::default()
+                    }
+                })
+                .collect(),
+            sample_counts: if self.sample_counts.is_empty() {
+                Vec::new()
+            } else {
+                indices
+                    .iter()
+                    .map(|&i| self.sample_counts[i as usize])
+                    .collect()
+            },
+            num_ref_channels: self.num_ref_channels,
+            randomize_gather: self.randomize_gather,
+            active_props: self.active_props.clone(),
+        }
+    }
+
     /// Heap bytes currently *reserved* by the SoA columns, broken out per
     /// column family. Uses `capacity()` (not `len()`) because the reserve
     /// above deliberately over-allocates — the reserved bytes are what the
@@ -2412,6 +2463,29 @@ fn find_ref_channels(image: &ModularImage, channel_idx: usize) -> Vec<usize> {
     // refs[0] = closest preceding channel (j = channel_idx-1), matching decoder's
     // PrecomputeReferences which iterates backward from channel_idx-1 to 0.
     refs
+}
+
+#[inline]
+pub(crate) fn reference_properties(
+    channel: &super::channel::Channel,
+    x: usize,
+    y: usize,
+) -> [i32; 4] {
+    let value = channel.get(x, y);
+    let left = if x > 0 { channel.get(x - 1, y) } else { 0 };
+    let top = if y > 0 { channel.get(x, y - 1) } else { left };
+    let top_left = if x > 0 && y > 0 {
+        channel.get(x - 1, y - 1)
+    } else {
+        left
+    };
+    let pred = crate::vardct::dc_coding::clamped_gradient(top, left, top_left);
+    [
+        value.wrapping_abs(),
+        value,
+        (i64::from(value) - i64::from(pred)).abs() as i32,
+        value.wrapping_sub(pred),
+    ]
 }
 
 /// Most preceding channels whose properties feed the tree learner (the
@@ -12361,32 +12435,13 @@ pub(crate) fn collect_residuals_with_tree_offset_with_budget_wp(
                 if needs_ref_props {
                     // Compute reference channel properties
                     for (r, &ref_ch_idx) in ref_channel_indices.iter().enumerate() {
-                        let ref_ch = &image.channels[ref_ch_idx];
-                        let v = ref_ch.get(x, y);
-                        let ref_left = if x > 0 { ref_ch.get(x - 1, y) } else { 0 };
-                        let ref_top = if y > 0 {
-                            ref_ch.get(x, y - 1)
-                        } else {
-                            ref_left
-                        };
-                        let ref_topleft = if x > 0 && y > 0 {
-                            ref_ch.get(x - 1, y - 1)
-                        } else {
-                            ref_left
-                        };
-                        let ref_predicted = crate::vardct::dc_coding::clamped_gradient(
-                            ref_top,
-                            ref_left,
-                            ref_topleft,
-                        );
-
                         let base = NUM_PROPERTIES + r * 4;
                         if base + 3 < prop_stride {
-                            row_props[base] = v.wrapping_abs();
-                            row_props[base + 1] = v;
-                            row_props[base + 2] =
-                                (i64::from(v) - i64::from(ref_predicted)).abs() as i32;
-                            row_props[base + 3] = v.wrapping_sub(ref_predicted);
+                            row_props[base..base + 4].copy_from_slice(&reference_properties(
+                                &image.channels[ref_ch_idx],
+                                x,
+                                y,
+                            ));
                         }
                     }
                 }
@@ -12403,12 +12458,15 @@ pub(crate) fn collect_residuals_with_tree_offset_with_budget_wp(
             for x in 0..width {
                 let leaf = &tree[leaf_row[x] as usize];
 
-                // Predict using leaf's predictor
-                let prediction = if leaf.predictor == Predictor::Weighted {
+                // Predict using leaf's predictor plus optional leaf predictor_offset.
+                // Per ISO/IEC 18181-1 Modular decoding:
+                //   pixel = base_prediction + predictor_offset + unpack_signed(token) * multiplier
+                let base_prediction = if leaf.predictor == Predictor::Weighted {
                     wp_pred_row[x] as i32
                 } else {
                     leaf.predictor.predict_from_neighbors(&neigh_row[x])
                 };
+                let prediction = base_prediction.wrapping_add(leaf.predictor_offset);
                 // Fuzz-hardening: reject i32-overflowing residuals before
                 // they corrupt token stream. Mirrors libjxl `SubOverflow`
                 // guard in `EncodeModularChannelMAANS`
@@ -12448,6 +12506,319 @@ pub(crate) fn collect_residuals_with_tree_offset_with_budget_wp(
     }
 
     Ok(tokens)
+}
+
+/// Per-leaf sample accumulator for post-learning MA-tree leaf offset optimization.
+#[derive(Clone, Default)]
+pub(crate) struct LeafOffsetSamples {
+    /// Residuals `pixel - leaf.predictor(neighbors)` under the leaf's current predictor.
+    pub(crate) cur_residuals: Vec<i32>,
+    /// Raw pixel values `pixel` (residuals under `Predictor::Zero`), populated only
+    /// when `leaf.predictor != Predictor::Zero`.
+    pub(crate) zero_residuals: Vec<i32>,
+}
+
+/// Collect per-leaf residuals over `image` for post-learning MA-tree leaf offset
+/// optimization (`predictor_offset != 0` and optional `Predictor::Zero + offset`).
+///
+/// Mirrors [`collect_residuals_with_tree_offset_with_budget_wp`] identically so leaf
+/// routing matches the decoder bit-for-bit. Only lossless leaves (`multiplier == 1`)
+/// are accumulated.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn collect_leaf_offset_samples(
+    image: &ModularImage,
+    tree: &Tree,
+    group_id: u32,
+    channel_offset: u32,
+    wp_params: &WeightedPredictorParams,
+    budget: Option<&alloc::sync::Arc<crate::budget::MemoryBudget>>,
+    stop: Option<&dyn enough::Stop>,
+    accum: &mut [LeafOffsetSamples],
+) -> crate::error::Result<()> {
+    debug_assert_eq!(accum.len(), tree.len());
+    let max_tree_prop = tree
+        .iter()
+        .filter(|n| n.property >= 0)
+        .map(|n| n.property as usize)
+        .max()
+        .unwrap_or(0);
+    let needs_ref_props = max_tree_prop >= NUM_PROPERTIES;
+    let num_extended_props = if needs_ref_props {
+        let ref_tail = max_tree_prop + 1 - NUM_PROPERTIES;
+        NUM_PROPERTIES + ref_tail.div_ceil(4) * 4
+    } else {
+        NUM_PROPERTIES
+    };
+
+    for (ch_idx, channel) in image.channels.iter().enumerate() {
+        let width = channel.width();
+        let height = channel.height();
+        if width == 0 || height == 0 {
+            continue;
+        }
+        let ref_channel_indices = if needs_ref_props {
+            find_ref_channels(image, ch_idx)
+        } else {
+            Vec::new()
+        };
+        let mut wp_state = WeightedPredictorState::new_with_budget(wp_params, width, budget)?;
+        let prop_stride = num_extended_props;
+        let mut props_row: Vec<i32> = vec![0; prop_stride * width];
+        let mut wp_pred_row: Vec<i64> = vec![0; width];
+        let mut neigh_row: Vec<Neighbors> = vec![Neighbors::default(); width];
+        let mut pixel_row: Vec<i32> = vec![0; width];
+        let mut leaf_row: Vec<u32> = vec![0; width];
+
+        for y in 0..height {
+            crate::error::check_stop(stop)?;
+            let mut prev_gradient = 0i32;
+            for x in 0..width {
+                let pixel = channel.get(x, y);
+                let n = Neighbors::gather(channel, x, y);
+                let (wp_pred, wp_max_error) =
+                    wp_state.predict_property_update(pixel, x, y, width, &n);
+                let row_props = &mut props_row[x * prop_stride..x * prop_stride + prop_stride];
+                compute_spec_properties_into(
+                    (&mut row_props[..NUM_PROPERTIES])
+                        .try_into()
+                        .expect("prefix is exactly NUM_PROPERTIES wide"),
+                    ch_idx as u32 + channel_offset,
+                    group_id,
+                    x,
+                    y,
+                    &n,
+                    prev_gradient,
+                    wp_max_error,
+                );
+                prev_gradient = row_props[9];
+                if needs_ref_props {
+                    for (r, &ref_ch_idx) in ref_channel_indices.iter().enumerate() {
+                        let ref_ch = &image.channels[ref_ch_idx];
+                        let v = ref_ch.get(x, y);
+                        let ref_left = if x > 0 { ref_ch.get(x - 1, y) } else { 0 };
+                        let ref_top = if y > 0 {
+                            ref_ch.get(x, y - 1)
+                        } else {
+                            ref_left
+                        };
+                        let ref_topleft = if x > 0 && y > 0 {
+                            ref_ch.get(x - 1, y - 1)
+                        } else {
+                            ref_left
+                        };
+                        let ref_predicted = crate::vardct::dc_coding::clamped_gradient(
+                            ref_top,
+                            ref_left,
+                            ref_topleft,
+                        );
+                        let base = NUM_PROPERTIES + r * 4;
+                        if base + 3 < prop_stride {
+                            row_props[base] = v.wrapping_abs();
+                            row_props[base + 1] = v;
+                            row_props[base + 2] =
+                                (i64::from(v) - i64::from(ref_predicted)).abs() as i32;
+                            row_props[base + 3] = v.wrapping_sub(ref_predicted);
+                        }
+                    }
+                }
+                wp_pred_row[x] = wp_pred;
+                neigh_row[x] = n;
+                pixel_row[x] = pixel;
+            }
+            batch_traverse_row(tree, &props_row, prop_stride, &mut leaf_row);
+            for x in 0..width {
+                let leaf_idx = leaf_row[x] as usize;
+                let leaf = &tree[leaf_idx];
+                if leaf.multiplier != 1 {
+                    continue;
+                }
+                let base_pred = if leaf.predictor == Predictor::Weighted {
+                    wp_pred_row[x] as i32
+                } else {
+                    leaf.predictor.predict_from_neighbors(&neigh_row[x])
+                };
+                let cur_res = pixel_row[x].wrapping_sub(base_pred);
+                let slot = &mut accum[leaf_idx];
+                slot.cur_residuals.push(cur_res);
+                if leaf.predictor != Predictor::Zero {
+                    slot.zero_residuals.push(pixel_row[x]);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Evaluate exact `GATHER_HYBRID_UINT` Shannon + extra-bit cost for shifting `values` by `off`,
+/// plus a small alphabet-span cost (`0.25 * max_token`) matching ANS histogram header overhead.
+fn eval_leaf_offset_bits(values: &[i32], off: i32) -> f64 {
+    let mut hist = [0u32; 256];
+    let mut ebits = 0u64;
+    let mut max_tok = 0usize;
+    let mut sum_tok = 0u64;
+    for &v in values {
+        let r = v.wrapping_sub(off);
+        let packed = pack_signed(r);
+        let (tok, _eb, ne) = GATHER_HYBRID_UINT.encode(packed);
+        let ti = (tok as usize).min(255);
+        hist[ti] += 1;
+        if ti > max_tok {
+            max_tok = ti;
+        }
+        sum_tok += ti as u64;
+        ebits += ne as u64;
+    }
+    let avg_tok_tiebreak = (sum_tok as f64) / (values.len().max(1) as f64) * 0.05;
+    jxl_simd::estimate_bits_u32(&hist, values.len() as u32)
+        + ebits as f64
+        + 0.25 * (max_tok as f64)
+        + avg_tok_tiebreak
+}
+
+/// Find the lowest-cost `(best_offset, total_cost_with_penalty)` for a leaf's values,
+/// searching `0`, the top-4 exact modes, and `{median - 1, median, median + 1}` within
+/// the fast-path `i16` decoder range.
+///
+/// When `center_biased` is `true`, also accepts zero-centering a leaf onto its dominant
+/// mode (`count >= 40%`) or shifted median (`|med| >= 2`) whenever single-leaf entropy
+/// does not regress — enabling downstream ANS context clustering to merge shifted
+/// leaves into shared zero-centered histograms.
+fn find_best_leaf_offset(values: &[i32], min_gain_bits: f64, center_biased: bool) -> (i32, f64) {
+    let base_cost = eval_leaf_offset_bits(values, 0);
+    let mut sorted = values.to_vec();
+    sorted.sort_unstable();
+    let n = sorted.len();
+
+    // Collect top-4 exact modes via linear run-length scan of sorted values.
+    let mut top_modes: [(i32, usize); 4] = [(0, 0); 4];
+    let mut i = 0usize;
+    while i < n {
+        let v = sorted[i];
+        let start = i;
+        while i < n && sorted[i] == v {
+            i += 1;
+        }
+        let cnt = i - start;
+        if cnt > top_modes[3].1 {
+            top_modes[3] = (v, cnt);
+            let mut j = 3;
+            while j > 0 && top_modes[j].1 > top_modes[j - 1].1 {
+                top_modes.swap(j, j - 1);
+                j -= 1;
+            }
+        }
+    }
+
+    let med = sorted[n / 2];
+    let mut cands = [0i32; 8];
+    let mut nc = 0usize;
+    let mut push_cand = |v: i32| {
+        if v == 0 || v < i16::MIN as i32 || v > i16::MAX as i32 {
+            return;
+        }
+        if !cands[..nc].contains(&v) && nc < cands.len() {
+            cands[nc] = v;
+            nc += 1;
+        }
+    };
+    for &(mv, cnt) in &top_modes {
+        if cnt >= 2 {
+            push_cand(mv);
+        }
+    }
+    push_cand(med);
+    if let Some(m1) = med.checked_sub(1) {
+        push_cand(m1);
+    }
+    if let Some(p1) = med.checked_add(1) {
+        push_cand(p1);
+    }
+
+    let mut best_off = 0i32;
+    let mut best_obj = base_cost;
+    for &cand in &cands[..nc] {
+        let bits_mag = (32 - cand.unsigned_abs().leading_zeros()) as f64;
+        let penalty = min_gain_bits + 2.0 * bits_mag;
+        let obj = eval_leaf_offset_bits(values, cand) + penalty;
+        if obj < best_obj {
+            best_obj = obj;
+            best_off = cand;
+        }
+    }
+    if center_biased && best_off == 0 && n >= 8 {
+        let (mode_v, mode_cnt) = top_modes[0];
+        let center_cand = if mode_v != 0
+            && mode_cnt * 5 >= n * 2
+            && mode_v >= i16::MIN as i32
+            && mode_v <= i16::MAX as i32
+        {
+            Some(mode_v)
+        } else if med.unsigned_abs() >= 2 && med >= i16::MIN as i32 && med <= i16::MAX as i32 {
+            Some(med)
+        } else {
+            None
+        };
+        if let Some(cand) = center_cand {
+            let cost = eval_leaf_offset_bits(values, cand);
+            if cost <= base_cost + 0.5 {
+                best_off = cand;
+                best_obj = cost;
+            }
+        }
+    }
+    (best_off, best_obj)
+}
+
+/// Optimize `predictor_offset` (and optional `Predictor::Zero + offset`) across all
+/// lossless (`multiplier == 1`) leaves of `tree` using pre-collected [`LeafOffsetSamples`].
+///
+/// Only mutates a leaf when the estimated residual bit reduction strictly exceeds
+/// `min_gain_bits + 2 * ceil(log2(|offset| + 1))` (or when `center_biased` is enabled
+/// to zero-center dominant modes for ANS context clustering). Returns the count of
+/// mutated leaves.
+pub(crate) fn apply_optimal_leaf_offsets(
+    tree: &mut Tree,
+    accum: &[LeafOffsetSamples],
+    min_gain_bits: f64,
+    center_biased: bool,
+) -> usize {
+    let mut changed = 0usize;
+    for (idx, node) in tree.iter_mut().enumerate() {
+        if node.property >= 0 || node.multiplier != 1 {
+            continue;
+        }
+        let samples = &accum[idx];
+        if samples.cur_residuals.len() < 4 {
+            continue;
+        }
+        let orig_pred = node.predictor;
+        let orig_off = node.predictor_offset;
+        let (cur_off, cur_obj) =
+            find_best_leaf_offset(&samples.cur_residuals, min_gain_bits, center_biased);
+        let mut best_pred = orig_pred;
+        let mut best_off = cur_off;
+        let best_obj = cur_obj;
+
+        if orig_pred != Predictor::Zero
+            && samples.zero_residuals.len() == samples.cur_residuals.len()
+        {
+            let (z_off, z_obj) =
+                find_best_leaf_offset(&samples.zero_residuals, min_gain_bits, center_biased);
+            // Small tie-break margin when switching predictor token to Zero.
+            let switch_pen = if z_off == 0 { 2.0 } else { 4.0 };
+            if z_obj + switch_pen < best_obj {
+                best_pred = Predictor::Zero;
+                best_off = z_off;
+            }
+        }
+
+        if best_pred != orig_pred || best_off != orig_off {
+            node.predictor = best_pred;
+            node.predictor_offset = best_off;
+            changed += 1;
+        }
+    }
+    changed
 }
 
 /// Issue #41 chunk B2: resolve a whole row's MA-tree leaves with an
@@ -16111,5 +16482,95 @@ mod multiplier_tree_depth_tests {
         let (tree, info, range) = tree_for(128, 8);
         assert!(super::super::quantize::forced_split_depth(range, &info, false) > 64);
         check_leaves(&tree, &info, range);
+    }
+
+    #[test]
+    fn leaf_offset_optimizer_roundtrips_and_reduces_bits() {
+        // Biased channel oscillating around +14 (like VarDCT quant_field or dark DC):
+        // Left predictor doubles variance; Predictor::Zero + offset=14 collapses it.
+        let mut ch = Channel::new(16, 16).unwrap();
+        for y in 0..16 {
+            for x in 0..16 {
+                let jitter = if (x + y) % 3 == 0 {
+                    1
+                } else if (x * 5 + y) % 7 == 0 {
+                    -1
+                } else {
+                    0
+                };
+                ch.set(x, y, 14 + jitter);
+            }
+        }
+        let img = ModularImage {
+            channels: vec![ch],
+            bit_depth: 8,
+            is_grayscale: true,
+            has_alpha: false,
+        };
+        let mut tree: Tree = vec![PropertyDecisionNode {
+            property: -1,
+            splitval: 0,
+            predictor: Predictor::Left,
+            predictor_offset: 0,
+            multiplier: 1,
+            lchild: 0,
+            rchild: 0,
+            context_id: 0,
+        }];
+        let wp = WeightedPredictorParams::default();
+        let base_toks = collect_residuals_with_tree_offset_with_budget_wp(
+            &img,
+            &tree,
+            1,
+            0,
+            &wp,
+            None,
+            WpCacheMode::Off,
+            None,
+        )
+        .unwrap();
+        let mut accum = vec![LeafOffsetSamples::default(); tree.len()];
+        collect_leaf_offset_samples(&img, &tree, 1, 0, &wp, None, None, &mut accum).unwrap();
+        let base_bits = eval_leaf_offset_bits(&accum[0].cur_residuals, 0);
+        let changed = apply_optimal_leaf_offsets(&mut tree, &accum, 8.0, false);
+        assert_eq!(changed, 1);
+        assert_eq!(tree[0].predictor, Predictor::Zero);
+        assert_eq!(tree[0].predictor_offset, 14);
+        let opt_bits = eval_leaf_offset_bits(&accum[0].zero_residuals, tree[0].predictor_offset);
+        assert!(
+            opt_bits + 20.0 < base_bits,
+            "expected substantial bit drop: base={base_bits:.1}, opt={opt_bits:.1}"
+        );
+
+        // Verify exact ISO/IEC 18181-1 decoder reconstruction:
+        // pixel = base_pred + predictor_offset + unpack_signed(tok.value)
+        let opt_toks = collect_residuals_with_tree_offset_with_budget_wp(
+            &img,
+            &tree,
+            1,
+            0,
+            &wp,
+            None,
+            WpCacheMode::Off,
+            None,
+        )
+        .unwrap();
+        assert_eq!(opt_toks.len(), base_toks.len());
+        let unpack_signed = |u: u32| -> i32 {
+            if u & 1 == 0 {
+                (u >> 1) as i32
+            } else {
+                !((u >> 1) as i32)
+            }
+        };
+        for (i, tok) in opt_toks.iter().enumerate() {
+            let x = i % 16;
+            let y = i / 16;
+            let expected = img.channels[0].get(x, y);
+            let decoded = tree[0]
+                .predictor_offset
+                .wrapping_add(unpack_signed(tok.value));
+            assert_eq!(decoded, expected, "mismatch at ({x},{y})");
+        }
     }
 }

@@ -2844,6 +2844,48 @@ the native component controls observe our actual header configurations.
 Final native progressive-alpha samples are separate controls, not proof of
 matching coefficient schedules or early previews.
 
+#### Opt-in spectral & saliency-prioritized progressive delivery (`ProgressiveSchedule`, `SalienceProgressiveConfig`)
+
+To provide both true ISO/IEC 18181-1 frequency-band progressive previews and
+perceptually-prioritized streaming without altering the legacy `ProgressiveMode`
+presets (`Single`, `QuantizedAcFullAc`, `DcVlfLfAc`), the encoder adds opt-in
+schedules and generalized multi-pass TOC ordering:
+
+- **`ProgressiveSchedule::Spectral` (`--spectral-progressive`):** 3-pass
+  frequency-band progressive (`shifts = [0, 0]`, `ds_downsample = [4, 2]`,
+  `ds_last_pass = [0, 1]`), matching native `--progressive_ac` downsampling
+  brackets (`2×2` VLF -> `4×4` LF -> remaining HF in normalized per-transform
+  coordinates across all 24 raw transform strategies).
+- **`ProgressiveSchedule::SalienceSpectral` / `SalienceProgressiveConfig`
+  (`--salience-progressive`, `--salience-group-order`):**
+  - *Tier 1 (`order_groups`):* generalizes TOC group permutation across all
+    passes (`LfGlobal` at 0, optional salience-ranked `LfGroup`s on `>2048 px`
+    images, `HfGlobal` strictly at `1 + num_dc_groups` ahead of all `HfGroup`s,
+    and salience-ranked `256×256` AC groups per pass; identity permutations are
+    omitted; `center_first` shares the same multi-pass builder).
+  - *Tier 2 (`split_hf_passes`):* 3-pass spatially-disjoint HF schedule
+    (`shifts = [0, 0]`, `ds_downsample = [2]`, `ds_last_pass = [0]`): Pass 0
+    global `4×4` LF, Pass 1 salient/face remaining HF, Pass 2 background
+    remaining HF. Flat/low-contrast scenes (`std <= 0.03` with no confident
+    faces) automatically fall back to `Spectral` (`ds = [4, 2]`).
+  - *Schedule precedence:* active `SalienceProgressiveConfig` with
+    `split_hf_passes == true` > `ProgressiveSchedule::{Spectral, SalienceSpectral}`
+    > `ProgressiveMode`. A config with both `order_groups` and `split_hf_passes`
+    disabled is inert.
+  - *Animation:* `ReferenceOnly` frames force 1-pass; displayed frames plan
+    salience against each frame's coded crop geometry.
+- **`LossyTuning::AdaptiveRdo` progressive eligibility:** Unlike
+  `LossyTuning::Ssim2` (which retains its single-pass/non-`LfFrame` gates),
+  `AdaptiveRdo` accepts progressive AC schedules and single-level `LfFrame`
+  (`progressive_dc <= 1`). Non-`LfFrame` progressive `AdaptiveRdo` preserves
+  bit-exact final `f32` reconstruction vs single-pass in both `djxl` and
+  `jxl-oxide` (including schedule-invariant LF measurement and optional DC
+  polish normalization).
+- **Inapplicable routes:** Explicit `ProgressiveSchedule` / active
+  `SalienceProgressiveConfig` requests are rejected on chroma-subsampled JPEG
+  routes (`EncodeError::InvalidConfig`) and on CLI lossless / `-d 0` /
+  lossless JPEG-transcode / JPEG-coarsening invocations.
+
 
 ### Issue 144: alpha remaining-band grid admission (I144-E3-alpha, resolved at cddcdfec)
 
