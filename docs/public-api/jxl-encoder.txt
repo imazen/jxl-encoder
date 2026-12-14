@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: jxl-encoder.txt 1264 lines (supported surface) | jxl-encoder.features.txt 0 added (features: none) | jxl-encoder.internal.txt 2182 lines (2527 hidden + 493 excluded-feature)
+# files: jxl-encoder.txt 1264 lines (supported surface) | jxl-encoder.features.txt 0 added (features: none) | jxl-encoder.internal.txt 2182 lines (2520 hidden + 493 excluded-feature)
 
 ## summary
 #

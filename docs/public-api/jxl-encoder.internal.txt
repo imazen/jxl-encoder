@@ -18,7 +18,7 @@
 #   struct fields                            1065
 #   enum variants                              98
 #   trait roster entries (type × trait)       324
-#   auto-trait-complete types                  62
+#   auto-trait-complete types                  61
 #   auto-trait exceptions                       8
 #
 # per-module pub lines:
@@ -2217,7 +2217,7 @@ vardct::rdo_oracle::RdoObjectiveGuard: Drop
 
 ## auto traits
 
-62 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+61 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 __bench_internals::tree_learn_split::SplittableSamples<'a>: !UnwindSafe
 __test_exports::VarDctEncoder: !Freeze
 __test_exports::histogram::Histogram: !Freeze !RefUnwindSafe !Sync
