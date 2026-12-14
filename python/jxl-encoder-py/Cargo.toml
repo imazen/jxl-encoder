@@ -1,0 +1,23 @@
+[package]
+name = "jxl-encoder-py"
+version = "0.5.0"
+edition = "2024"
+rust-version = "1.93"
+license = "AGPL-3.0-only OR LicenseRef-Imazen-Commercial"
+repository = "https://github.com/imazen/jxl-encoder"
+description = "Python bindings for jxl-encoder with pluggable zenpsy-api / PyTorch perceptual loop metrics"
+
+[lib]
+name = "_jxl_encoder_py"
+crate-type = ["cdylib"]
+
+[dependencies]
+jxl-encoder = { path = "../../jxl-encoder", features = ["psy-loop"] }
+numpy = "0.30.0"
+pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py39"] }
+zenpsy-api = { version = "0.1.1", features = ["std", "implementer-helpers"] }
+
+[patch.crates-io]
+zenanalyze = { git = "https://github.com/imazen/zenanalyze", rev = "d21abbdd718ca7c9624eec32af57998bce28b91b" }
+zenpixels = { git = "https://github.com/imazen/zenpixels.git", rev = "9ffa42cea296873dfef0aadf81db8ae4c8620df9" }
+zenpsy-api = { git = "https://github.com/imazen/zenpixels.git", rev = "9ffa42cea296873dfef0aadf81db8ae4c8620df9" }

@@ -1,0 +1,15 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "jxl-encoder-py"
+version = "0.5.0"
+description = "Python bindings for jxl-encoder with pluggable zenpsy-api and PyTorch perceptual loop metrics"
+requires-python = ">=3.9"
+dependencies = ["numpy>=1.24"]
+
+[tool.maturin]
+python-source = "python"
+module-name = "jxl_encoder_py._jxl_encoder_py"
+features = ["pyo3/extension-module"]
