@@ -501,7 +501,6 @@ fn decode_djxl(data: &[u8]) -> (usize, usize, Vec<u8>) {
 
 /// Compute SSIM2 between two sRGB u8 images.
 fn ssim2_srgb(original: &[u8], decoded: &[u8], width: usize, height: usize) -> f64 {
-    use fast_ssim2::compute_ssimulacra2;
     use imgref::ImgVec;
 
     let orig: Vec<[u8; 3]> = original
@@ -519,7 +518,7 @@ fn ssim2_srgb(original: &[u8], decoded: &[u8], width: usize, height: usize) -> f
 
     let src = ImgVec::new(orig, width, height);
     let dst = ImgVec::new(dec, width, height);
-    compute_ssimulacra2(src.as_ref(), dst.as_ref()).unwrap_or(0.0)
+    crate::ssim2_compat::compute_imgref_ssimulacra2(src.as_ref(), dst.as_ref()).unwrap_or(0.0)
 }
 
 /// Convert linear f32 to sRGB u8 using the proper sRGB transfer function.

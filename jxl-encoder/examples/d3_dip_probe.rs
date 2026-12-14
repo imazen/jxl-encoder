@@ -8,6 +8,8 @@
 //!
 //! Prime suspect: dot detection, gated at `distance >= 3.0`
 //! (`kMinButteraugliForDots`) and effort >= 7 — the boundary coincides exactly.
+mod ssim2_compat;
+
 use butteraugli::{ButteraugliParams, butteraugli_linear, srgb_to_linear};
 use imgref::Img;
 use jxl_encoder::api::{LossyConfig, PixelLayout};
@@ -44,7 +46,6 @@ fn butteraugli_of(bytes: &[u8], orig_linear: &Img<Vec<RGB<f32>>>) -> f64 {
 }
 
 fn score(encoded: &[u8], src: &[u8], n: u32) -> f64 {
-    use fast_ssim2::compute_ssimulacra2;
     use imgref::ImgVec;
     let Ok(image) = jxl_oxide::JxlImage::builder().read(std::io::Cursor::new(encoded)) else {
         return f64::NAN;
@@ -69,7 +70,7 @@ fn score(encoded: &[u8], src: &[u8], n: u32) -> f64 {
         })
         .collect();
     let orig: Vec<[u8; 3]> = src.as_chunks::<3>().0.to_vec();
-    compute_ssimulacra2(
+    ssim2_compat::compute_imgref_ssimulacra2(
         ImgVec::new(orig, n as usize, n as usize).as_ref(),
         ImgVec::new(dec, n as usize, n as usize).as_ref(),
     )

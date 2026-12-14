@@ -9,7 +9,7 @@
 //! usage:
 //!   ssim2_png_pair <source.png> <label1>=<decoded1.png> [<label2>=<b.png> ...]
 
-use fast_ssim2::{ColorPrimaries, Rgb, TransferCharacteristic, compute_frame_ssimulacra2};
+mod ssim2_compat;
 
 fn load_rgb_f32(path: &str) -> (Vec<[f32; 3]>, usize, usize) {
     let img = image::open(path)
@@ -40,23 +40,8 @@ fn main() {
         let (label, path) = spec.split_once('=').expect("label=path");
         let (dec, dw, dh) = load_rgb_f32(path);
         assert_eq!((w, h), (dw, dh), "{label}: dimension mismatch");
-        let source = Rgb::new(
-            src.clone(),
-            w,
-            h,
-            TransferCharacteristic::SRGB,
-            ColorPrimaries::BT709,
-        )
-        .expect("source Rgb");
-        let distorted = Rgb::new(
-            dec,
-            w,
-            h,
-            TransferCharacteristic::SRGB,
-            ColorPrimaries::BT709,
-        )
-        .expect("distorted Rgb");
-        let ssim2 = compute_frame_ssimulacra2(source, distorted).expect("ssim2");
+        let ssim2 =
+            ssim2_compat::compute_encoded_rgbf32_ssimulacra2(&src, &dec, w, h).expect("ssim2");
         println!("{label}\tssim2={ssim2:.4}");
     }
 }

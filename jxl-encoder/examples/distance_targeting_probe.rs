@@ -41,6 +41,8 @@
 //! Reproducer (sets compile-time source provenance and the local djxl path):
 //!   IMG=<png> ARTIFACT_DIR=<dir> just distance-targeting-probe
 
+mod ssim2_compat;
+
 use std::io::{Cursor, Write};
 use std::path::PathBuf;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -471,8 +473,9 @@ fn main() {
                 fb.width(),
                 fb.height(),
             );
-            let ssim2 = fast_ssim2::compute_ssimulacra2(orig_srgb.as_ref(), dist_srgb.as_ref())
-                .expect("ssim2");
+            let ssim2 =
+                ssim2_compat::compute_imgref_ssimulacra2(orig_srgb.as_ref(), dist_srgb.as_ref())
+                    .expect("ssim2");
             let row = format!(
                 "{e}\t{d}\t{}\t{bfly:.4}\t{ssim2:.3}\t{:.3}\t{encode_ms:.3}\t{:.6}\t{:.6}\t{:.6}\t{:.6}\t{encoded_hash}\t{diffmap_hash}",
                 bytes.len(),

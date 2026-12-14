@@ -9,6 +9,8 @@
     clippy::too_many_arguments
 )]
 
+mod ssim2_compat;
+
 use butteraugli::{ButteraugliParams, butteraugli_linear, srgb_to_linear};
 use image::GenericImageView;
 use imgref::Img;
@@ -89,9 +91,11 @@ fn metrics(
             ]
         })
         .collect();
-    let ssim2 =
-        fast_ssim2::compute_ssimulacra2(orig_srgb.as_ref(), Img::new(dec_srgb, dw, dh).as_ref())
-            .unwrap_or(f64::NAN);
+    let ssim2 = ssim2_compat::compute_imgref_ssimulacra2(
+        orig_srgb.as_ref(),
+        Img::new(dec_srgb, dw, dh).as_ref(),
+    )
+    .unwrap_or(f64::NAN);
     (bfly, ssim2)
 }
 

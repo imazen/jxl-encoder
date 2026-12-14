@@ -51,6 +51,8 @@
 //! quality columns say nothing about the gate. Treat an all-false run as a
 //! broken measurement, not as "the gate has no effect".
 
+mod ssim2_compat;
+
 use butteraugli::{ButteraugliParams, butteraugli_linear};
 use imgref::Img;
 use jxl_encoder::api::{EncoderImprovementsCustom, EncoderStrategy, LossyConfig, PixelLayout};
@@ -164,7 +166,7 @@ fn encode_and_score(
             ]
         })
         .collect();
-    let ssim2 = fast_ssim2::compute_ssimulacra2(
+    let ssim2 = ssim2_compat::compute_imgref_ssimulacra2(
         reference.srgb.as_ref(),
         Img::new(dec_srgb, dw, dh).as_ref(),
     )
@@ -203,7 +205,7 @@ fn score_bytes(bytes: &[u8], w: u32, h: u32, reference: &Reference<'_>) -> Optio
             ]
         })
         .collect();
-    let ssim2 = fast_ssim2::compute_ssimulacra2(
+    let ssim2 = ssim2_compat::compute_imgref_ssimulacra2(
         reference.srgb.as_ref(),
         Img::new(dec_srgb, dw, dh).as_ref(),
     )

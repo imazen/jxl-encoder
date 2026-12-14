@@ -37,6 +37,8 @@
 
 #![allow(clippy::too_many_arguments)]
 
+mod ssim2_compat;
+
 use butteraugli::{ButteraugliParams, butteraugli_linear, srgb_to_linear};
 use imgref::Img;
 use jxl_encoder::{LossyConfig, PixelLayout, PixelLossDispatch};
@@ -158,8 +160,9 @@ fn measure_cell(
         })
         .collect();
     let dec_srgb_img = Img::new(dec_srgb_pixels, dw, dh);
-    let s2 = fast_ssim2::compute_ssimulacra2(orig_srgb_img.as_ref(), dec_srgb_img.as_ref())
-        .unwrap_or(f64::NAN);
+    let s2 =
+        ssim2_compat::compute_imgref_ssimulacra2(orig_srgb_img.as_ref(), dec_srgb_img.as_ref())
+            .unwrap_or(f64::NAN);
 
     Ok(Measure {
         bytes: bytes.len(),

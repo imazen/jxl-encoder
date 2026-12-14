@@ -15,6 +15,8 @@
 //! Run:
 //!   cargo run -p jxl-encoder --release --features 'parallel butteraugli-loop ssim2-loop' \
 //!     --example w44_103_terminal_ssim2_dump
+mod ssim2_compat;
+
 use butteraugli::{ButteraugliParams, butteraugli_linear};
 use imgref::Img;
 use jxl_encoder::api::{LossyConfig, PixelLayout};
@@ -146,7 +148,8 @@ fn score_region(
     )
     .ok()?
     .score as f64;
-    let ssim2 = fast_ssim2::compute_ssimulacra2(orig_srgb.as_ref(), dec_srgb.as_ref()).ok()?;
+    let ssim2 =
+        ssim2_compat::compute_imgref_ssimulacra2(orig_srgb.as_ref(), dec_srgb.as_ref()).ok()?;
     Some((bfly, ssim2))
 }
 

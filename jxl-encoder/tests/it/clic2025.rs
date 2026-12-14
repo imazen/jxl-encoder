@@ -107,7 +107,10 @@ fn test_clic_image_with_ssim2(path: &str) -> Option<f64> {
     let original_img = imgref::Img::new(original_srgb, w, h);
     let decoded_img = imgref::Img::new(decoded_srgb, w, h);
 
-    let ssim2 = match fast_ssim2::compute_ssimulacra2(original_img.as_ref(), decoded_img.as_ref()) {
+    let ssim2 = match crate::ssim2_compat::compute_imgref_ssimulacra2(
+        original_img.as_ref(),
+        decoded_img.as_ref(),
+    ) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("{}: SSIM2 ERROR: {:?}", filename, e);
@@ -309,8 +312,11 @@ fn test_clic2025_small_crop() {
     let original_img = imgref::Img::new(original_srgb, w, h);
     let decoded_img = imgref::Img::new(decoded_srgb, w, h);
 
-    let ssim2 = fast_ssim2::compute_ssimulacra2(original_img.as_ref(), decoded_img.as_ref())
-        .expect("SSIM2 computation failed");
+    let ssim2 = crate::ssim2_compat::compute_imgref_ssimulacra2(
+        original_img.as_ref(),
+        decoded_img.as_ref(),
+    )
+    .expect("SSIM2 computation failed");
 
     eprintln!("\nSSIM2 = {:.1}", ssim2);
     eprintln!("(90+ = imperceptible, 70-90 = subtle, 50-70 = noticeable)\n");
@@ -484,8 +490,11 @@ fn test_save_multigroup_comparison() {
     let original_img = imgref::Img::new(original_srgb, w, h);
     let decoded_img_ref = imgref::Img::new(decoded_rgb, w, h);
 
-    let ssim2 = fast_ssim2::compute_ssimulacra2(original_img.as_ref(), decoded_img_ref.as_ref())
-        .expect("SSIM2 computation failed");
+    let ssim2 = crate::ssim2_compat::compute_imgref_ssimulacra2(
+        original_img.as_ref(),
+        decoded_img_ref.as_ref(),
+    )
+    .expect("SSIM2 computation failed");
 
     eprintln!("\nSSIM2 = {:.1}", ssim2);
     eprintln!("\nView images:");
@@ -561,8 +570,11 @@ fn test_exact_multiples() {
         let original_img = imgref::Img::new(original_srgb, s, s);
         let decoded_img = imgref::Img::new(decoded_srgb, s, s);
 
-        let ssim2 = fast_ssim2::compute_ssimulacra2(original_img.as_ref(), decoded_img.as_ref())
-            .expect("SSIM2 failed");
+        let ssim2 = crate::ssim2_compat::compute_imgref_ssimulacra2(
+            original_img.as_ref(),
+            decoded_img.as_ref(),
+        )
+        .expect("SSIM2 failed");
 
         let grid = size.div_ceil(256);
         eprintln!(
@@ -664,8 +676,11 @@ fn test_multigroup_sizes() {
         let original_img = imgref::Img::new(original_srgb, w, h);
         let decoded_img = imgref::Img::new(decoded_srgb, w, h);
 
-        let ssim2 = fast_ssim2::compute_ssimulacra2(original_img.as_ref(), decoded_img.as_ref())
-            .unwrap_or(f64::NAN);
+        let ssim2 = crate::ssim2_compat::compute_imgref_ssimulacra2(
+            original_img.as_ref(),
+            decoded_img.as_ref(),
+        )
+        .unwrap_or(f64::NAN);
 
         let compression = (cw * ch * 3) as f64 / bytes.len() as f64;
         eprintln!(
@@ -801,9 +816,11 @@ fn test_djxl_vs_jxl_oxide() {
                 let original_img = imgref::Img::new(original_srgb.clone(), w, w);
                 let djxl_img_ref = imgref::Img::new(djxl_srgb, w, w);
 
-                let djxl_ssim2 =
-                    fast_ssim2::compute_ssimulacra2(original_img.as_ref(), djxl_img_ref.as_ref())
-                        .expect("SSIM2 failed");
+                let djxl_ssim2 = crate::ssim2_compat::compute_imgref_ssimulacra2(
+                    original_img.as_ref(),
+                    djxl_img_ref.as_ref(),
+                )
+                .expect("SSIM2 failed");
                 eprintln!("\ndjxl SSIM2:      {:.1}", djxl_ssim2);
 
                 // Compare original to jxl-oxide
@@ -818,9 +835,11 @@ fn test_djxl_vs_jxl_oxide() {
                     .collect();
                 let oxide_img_ref = imgref::Img::new(oxide_srgb, w, w);
 
-                let oxide_ssim2 =
-                    fast_ssim2::compute_ssimulacra2(original_img.as_ref(), oxide_img_ref.as_ref())
-                        .expect("SSIM2 failed");
+                let oxide_ssim2 = crate::ssim2_compat::compute_imgref_ssimulacra2(
+                    original_img.as_ref(),
+                    oxide_img_ref.as_ref(),
+                )
+                .expect("SSIM2 failed");
                 eprintln!("jxl-oxide SSIM2: {:.1}", oxide_ssim2);
 
                 eprintln!("\nConclusion:");
@@ -2909,8 +2928,11 @@ fn encode_and_measure_ssim2_cfl(
 
     let original_img = imgref::Img::new(original_srgb.to_vec(), width, height);
     let decoded_img = imgref::Img::new(decoded_srgb, width, height);
-    let ssim2 =
-        fast_ssim2::compute_ssimulacra2(original_img.as_ref(), decoded_img.as_ref()).ok()?;
+    let ssim2 = crate::ssim2_compat::compute_imgref_ssimulacra2(
+        original_img.as_ref(),
+        decoded_img.as_ref(),
+    )
+    .ok()?;
     Some((ssim2, file_size))
 }
 
@@ -3077,8 +3099,11 @@ fn encode_and_measure_ssim2_strategy(
 
     let original_img = imgref::Img::new(original_srgb.to_vec(), width, height);
     let decoded_img = imgref::Img::new(decoded_srgb, width, height);
-    let ssim2 =
-        fast_ssim2::compute_ssimulacra2(original_img.as_ref(), decoded_img.as_ref()).ok()?;
+    let ssim2 = crate::ssim2_compat::compute_imgref_ssimulacra2(
+        original_img.as_ref(),
+        decoded_img.as_ref(),
+    )
+    .ok()?;
     Some((ssim2, file_size))
 }
 
@@ -5260,8 +5285,11 @@ fn test_static_vs_dynamic_sweep() {
                 .collect();
             let orig_ssim = imgref::Img::new(original_srgb.clone(), cw as usize, ch as usize);
             let dec_ssim_s = imgref::Img::new(decoded_srgb_s, ws, hs);
-            let ssim2_s = fast_ssim2::compute_ssimulacra2(orig_ssim.as_ref(), dec_ssim_s.as_ref())
-                .unwrap_or(f64::NAN);
+            let ssim2_s = crate::ssim2_compat::compute_imgref_ssimulacra2(
+                orig_ssim.as_ref(),
+                dec_ssim_s.as_ref(),
+            )
+            .unwrap_or(f64::NAN);
 
             // SSIM2 for dynamic
             let decoded_srgb_d: Vec<[u8; 3]> = buf_d
@@ -5275,8 +5303,11 @@ fn test_static_vs_dynamic_sweep() {
                 })
                 .collect();
             let dec_ssim_d = imgref::Img::new(decoded_srgb_d, ws, hs);
-            let ssim2_d = fast_ssim2::compute_ssimulacra2(orig_ssim.as_ref(), dec_ssim_d.as_ref())
-                .unwrap_or(f64::NAN);
+            let ssim2_d = crate::ssim2_compat::compute_imgref_ssimulacra2(
+                orig_ssim.as_ref(),
+                dec_ssim_d.as_ref(),
+            )
+            .unwrap_or(f64::NAN);
 
             // Butteraugli for both
             let dec_linear_s: Vec<RGB<f32>> = buf_s
@@ -6123,7 +6154,8 @@ fn decode_and_ssim2(
     let original_img = imgref::Img::new(original.to_vec(), width, height);
     let decoded_img = imgref::Img::new(decoded_srgb, width, height);
 
-    fast_ssim2::compute_ssimulacra2(original_img.as_ref(), decoded_img.as_ref()).ok()
+    crate::ssim2_compat::compute_imgref_ssimulacra2(original_img.as_ref(), decoded_img.as_ref())
+        .ok()
 }
 
 /// Test ANS with multi-group images (synthetic gradient)
@@ -6954,7 +6986,7 @@ fn test_rd_regression() {
 
             let original_img = imgref::Img::new(original_srgb.clone(), w as usize, h as usize);
             let decoded_img = imgref::Img::new(decoded_srgb, w as usize, h as usize);
-            let ssim2 = match fast_ssim2::compute_ssimulacra2(
+            let ssim2 = match crate::ssim2_compat::compute_imgref_ssimulacra2(
                 original_img.as_ref(),
                 decoded_img.as_ref(),
             ) {
@@ -7362,7 +7394,7 @@ fn test_rd_regression_high_distance() {
 
             let original_img = imgref::Img::new(original_srgb.clone(), w as usize, h as usize);
             let decoded_img = imgref::Img::new(decoded_srgb, w as usize, h as usize);
-            let ssim2 = match fast_ssim2::compute_ssimulacra2(
+            let ssim2 = match crate::ssim2_compat::compute_imgref_ssimulacra2(
                 original_img.as_ref(),
                 decoded_img.as_ref(),
             ) {

@@ -6504,6 +6504,23 @@ impl<'a> EncodeRequest<'a> {
         self
     }
 
+    /// Score the VarDCT perceptual quantization loop with any
+    /// [`zenpsy_api::PrepareReference`] metric using
+    /// [`crate::PsyLoopMetric`] and [`crate::PsySteeringPolicy::Auto`]
+    /// (**unstable**, `psy-loop` feature).
+    ///
+    /// For custom score/map keys or steering policies, construct
+    /// [`crate::PsyLoopMetric`] directly and attach it via
+    /// [`Self::with_external_metric`].
+    #[cfg(feature = "psy-loop")]
+    pub fn with_psy_metric<M>(self, metric: M) -> Self
+    where
+        M: zenpsy_api::PrepareReference + Send + 'static,
+        M::Prepared: Send,
+    {
+        self.with_external_metric(&crate::ExternalMetric::from_psy(metric))
+    }
+
     /// Specify that source pixels use a custom gamma transfer function.
     ///
     /// When set, the encoder linearizes u8/u16 pixels with `pixel ^ (1/gamma)`

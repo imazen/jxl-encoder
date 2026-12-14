@@ -23,7 +23,7 @@
 //!   - Photo class: bit-identical (gate doesn't fire). Verify.
 //!
 //! **Metrics**: jxl-oxide `srgb_linear` decode + Rust `butteraugli_linear`
-//! + `fast_ssim2::compute_ssimulacra2` — metadata-immune (no
+//! + `ssim2_compat::compute_imgref_ssimulacra2` — metadata-immune (no
 //!   `butteraugli_main`).
 //!
 //! **Output**:
@@ -33,6 +33,8 @@
 //! **Reproducer**:
 //!   cargo run -p jxl-encoder --release --features 'std parallel butteraugli-loop' \
 //!     --example buttloop_screenshot_cap_sweep
+
+mod ssim2_compat;
 
 use butteraugli::{ButteraugliParams, butteraugli_linear};
 use imgref::Img;
@@ -156,7 +158,8 @@ fn score(
         })
         .collect();
     let dec_srgb_img: Img<Vec<[u8; 3]>> = Img::new(dec_srgb_pixels, dw, dh);
-    let ssim2 = fast_ssim2::compute_ssimulacra2(orig_srgb.as_ref(), dec_srgb_img.as_ref()).ok()?;
+    let ssim2 =
+        ssim2_compat::compute_imgref_ssimulacra2(orig_srgb.as_ref(), dec_srgb_img.as_ref()).ok()?;
     Some((bfly, ssim2))
 }
 
@@ -578,7 +581,7 @@ fn main() {
     writeln!(meta, "# Decoder: jxl-oxide srgb_linear (metadata-immune).").unwrap();
     writeln!(
         meta,
-        "# Metric: Rust butteraugli_linear + fast_ssim2::compute_ssimulacra2."
+        "# Metric: Rust butteraugli_linear + ssim2_compat::compute_imgref_ssimulacra2."
     )
     .unwrap();
     writeln!(meta, "# Total rows: {}", rows.len()).unwrap();

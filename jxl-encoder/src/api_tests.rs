@@ -2709,9 +2709,7 @@ mod decoder_validation {
 #[cfg(test)]
 mod quality_comparison_tests {
     use crate::{LossyConfig, PixelLayout};
-    use fast_ssim2::{Rgb, compute_frame_ssimulacra2};
     use std::process::Command;
-    use yuvxyb::{ColorPrimaries, TransferCharacteristic};
 
     // (corpus path resolved via crate::test_helpers::corpus_dir)
     fn libjxl_cjxl() -> String {
@@ -2752,25 +2750,8 @@ mod quality_comparison_tests {
             })
             .collect();
 
-        let source = Rgb::new(
-            orig_f32,
-            width,
-            height,
-            TransferCharacteristic::SRGB,
-            ColorPrimaries::BT709,
-        )
-        .unwrap();
-
-        let distorted = Rgb::new(
-            dec_f32,
-            width,
-            height,
-            TransferCharacteristic::SRGB,
-            ColorPrimaries::BT709,
-        )
-        .unwrap();
-
-        compute_frame_ssimulacra2(source, distorted).unwrap_or(f64::NAN)
+        crate::test_helpers::compute_encoded_rgbf32_ssimulacra2(&orig_f32, &dec_f32, width, height)
+            .unwrap_or(f64::NAN)
     }
 
     /// Encode with libjxl and decode back to PNG
@@ -4024,7 +4005,6 @@ mod dual_decoder_butteraugli_tests {
         }
 
         // Compute SSIM2 using fast-ssim2
-        use fast_ssim2::compute_ssimulacra2;
         use imgref::ImgVec;
 
         // Convert to [u8; 3] arrays
@@ -4034,8 +4014,11 @@ mod dual_decoder_butteraugli_tests {
         let original_img = ImgVec::new(original_rgb, width, height);
         let decoded_img = ImgVec::new(decoded_rgb, width, height);
 
-        let ssim2 = compute_ssimulacra2(original_img.as_ref(), decoded_img.as_ref())
-            .expect("SSIM2 computation failed");
+        let ssim2 = crate::test_helpers::compute_imgref_ssimulacra2(
+            original_img.as_ref(),
+            decoded_img.as_ref(),
+        )
+        .expect("SSIM2 computation failed");
         println!("SSIM2: {:.2}", ssim2);
 
         // libjxl at d=1.0 achieves SSIM2 ~80+ on real photos

@@ -13,6 +13,9 @@
 //! Select a former target with a module-path filter, e.g.
 //! `cargo test -p jxl-encoder --test it clic2025::test_rd_regression`.
 
+#[path = "../../examples/ssim2_compat.rs"]
+mod ssim2_compat;
+
 #[path = "../../examples/distance_targeting_probe/decode.rs"]
 mod primary_decode;
 

@@ -315,12 +315,12 @@ fn test_night_sky_block_comparison() {
     let our_srgb_img: Vec<[u8; 3]> = our_srgb.chunks(3).map(|c| [c[0], c[1], c[2]]).collect();
     let cjxl_srgb_img: Vec<[u8; 3]> = cjxl_srgb.chunks(3).map(|c| [c[0], c[1], c[2]]).collect();
 
-    let our_ss2 = fast_ssim2::compute_ssimulacra2(
+    let our_ss2 = crate::ssim2_compat::compute_imgref_ssimulacra2(
         Img::new(orig_srgb_img.clone(), w, h).as_ref(),
         Img::new(our_srgb_img.clone(), w, h).as_ref(),
     )
     .unwrap_or(0.0);
-    let cjxl_ss2 = fast_ssim2::compute_ssimulacra2(
+    let cjxl_ss2 = crate::ssim2_compat::compute_imgref_ssimulacra2(
         Img::new(orig_srgb_img, w, h).as_ref(),
         Img::new(cjxl_srgb_img, w, h).as_ref(),
     )

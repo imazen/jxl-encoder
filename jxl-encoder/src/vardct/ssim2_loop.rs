@@ -168,8 +168,8 @@ impl VarDctEncoder {
                     ]
                 })
                 .collect();
-            let source_img = imgref::Img::new(source_rgb3, width, height);
-            match fast_ssim2::Ssimulacra2Reference::new(source_img.as_ref()) {
+            let source_view = super::ssim2_input::linear_rgbf32_view(&source_rgb3, width, height);
+            match source_view.and_then(|view| fast_ssim2::Ssimulacra2Reference::new(&view)) {
                 Ok(r) => r,
                 Err(_) => return Ok(initial_params.clone()),
             }
@@ -338,8 +338,10 @@ impl VarDctEncoder {
                     recon_rgb3.push([recon_r[pi], recon_g[pi], recon_b[pi]]);
                 }
             }
-            let recon_img = imgref::Img::new(recon_rgb3.as_slice(), width, height);
-            let ssim2_score = ssim2_ref.compare(recon_img).unwrap_or(100.0);
+            let ssim2_score = super::ssim2_input::linear_rgbf32_view(&recon_rgb3, width, height)
+                .ok()
+                .and_then(|view| ssim2_ref.compare(&view).ok())
+                .unwrap_or(100.0);
 
             // Step 6: Compute per-block tile distance from linear RGB RMSE.
             // Weight by luminance (0.2126R + 0.7152G + 0.0722B) so bright-channel

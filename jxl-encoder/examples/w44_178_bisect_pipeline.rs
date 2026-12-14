@@ -19,6 +19,8 @@
 //!
 //! Output: stdout + benchmarks/w44_178_bisect_pipeline_2026-05-21.{tsv,meta}
 
+mod ssim2_compat;
+
 use butteraugli::{ButteraugliParams, butteraugli_linear};
 use imgref::Img;
 use jxl_encoder::api::{EncoderStrategy, LossyConfig, PixelLayout};
@@ -195,7 +197,7 @@ fn measure_cell(
     // Global SSIM2 — use full image regions for proper computation
     let global_ssim2 = {
         let dec_srgb = srgb_packed_to_img(&srgb_packed, width, height);
-        fast_ssim2::compute_ssimulacra2(orig_srgb.as_ref(), dec_srgb.as_ref()).unwrap()
+        ssim2_compat::compute_imgref_ssimulacra2(orig_srgb.as_ref(), dec_srgb.as_ref()).unwrap()
     };
 
     // Right column ssim2
@@ -213,7 +215,8 @@ fn measure_cell(
         let orig_srgb_reg = extract_srgb_from_img(orig_srgb, x0, y0, rw, rh);
 
         right_ssim2[ry] =
-            fast_ssim2::compute_ssimulacra2(orig_srgb_reg.as_ref(), dec_srgb_reg.as_ref()).unwrap();
+            ssim2_compat::compute_imgref_ssimulacra2(orig_srgb_reg.as_ref(), dec_srgb_reg.as_ref())
+                .unwrap();
         right_bfly[ry] = butteraugli_linear(
             orig_lin_reg.as_ref(),
             dec_lin_reg.as_ref(),

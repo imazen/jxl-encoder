@@ -44,6 +44,8 @@
 #![allow(clippy::too_many_arguments)]
 #![allow(clippy::type_complexity)]
 
+mod ssim2_compat;
+
 use butteraugli::{ButteraugliParams, butteraugli_linear, srgb_to_linear};
 use imgref::Img;
 use jxl_encoder::LossyInternalParams;
@@ -196,8 +198,9 @@ fn encode_with_step(
         })
         .collect();
     let dec_srgb_img = Img::new(dec_srgb_pixels, dw, dh);
-    let ssim2 = fast_ssim2::compute_ssimulacra2(orig_srgb_img.as_ref(), dec_srgb_img.as_ref())
-        .unwrap_or(f64::NAN);
+    let ssim2 =
+        ssim2_compat::compute_imgref_ssimulacra2(orig_srgb_img.as_ref(), dec_srgb_img.as_ref())
+            .unwrap_or(f64::NAN);
 
     Some(Measure {
         bytes: bytes.len(),

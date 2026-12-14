@@ -244,11 +244,11 @@ fn process_image(src: &SourceImage, csv_entries: &[CjxlEntry]) -> Vec<CompareRes
             })
             .collect();
         let dec_srgb_img = Img::new(decoded_srgb, w as usize, h as usize);
-        let rs_ssim2 =
-            fast_ssim2::compute_ssimulacra2(orig_srgb_img.as_ref(), dec_srgb_img.as_ref())
-                .unwrap_or_else(|e| {
-                    panic!("{} d={}: ssim2 failed: {e:?}", src.name, entry.distance)
-                });
+        let rs_ssim2 = crate::ssim2_compat::compute_imgref_ssimulacra2(
+            orig_srgb_img.as_ref(),
+            dec_srgb_img.as_ref(),
+        )
+        .unwrap_or_else(|e| panic!("{} d={}: ssim2 failed: {e:?}", src.name, entry.distance));
 
         results.push(CompareResult {
             image: src.name.clone(),

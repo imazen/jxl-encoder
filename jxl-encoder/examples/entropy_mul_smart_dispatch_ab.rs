@@ -51,6 +51,8 @@
 //!   cell shows `|bfly Δ| > 3 %`.
 //! - **Fail**: honest-stop and document.
 
+mod ssim2_compat;
+
 use butteraugli::{ButteraugliParams, butteraugli_linear, srgb_to_linear};
 use image::GenericImageView;
 use imgref::Img;
@@ -231,8 +233,9 @@ fn measure(
         })
         .collect();
     let dec_srgb_img = Img::new(dec_srgb, dw, dh);
-    let ssim2 = fast_ssim2::compute_ssimulacra2(orig_srgb_img.as_ref(), dec_srgb_img.as_ref())
-        .unwrap_or(f64::NAN);
+    let ssim2 =
+        ssim2_compat::compute_imgref_ssimulacra2(orig_srgb_img.as_ref(), dec_srgb_img.as_ref())
+            .unwrap_or(f64::NAN);
 
     Ok(Measure {
         bytes: bytes.len(),
@@ -248,9 +251,7 @@ fn main() {
         .into_iter()
         .next()
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from("benchmarks/entropy_mul_smart_dispatch_2026-05-18.tsv")
-        });
+        .unwrap_or_else(|| PathBuf::from("benchmarks/entropy_mul_smart_dispatch_2026-05-18.tsv"));
 
     let corpus = PathBuf::from(
         std::env::var("CODEC_CORPUS_DIR")
@@ -369,8 +370,7 @@ fn main() {
             .map(|c| RGB::new(c[0], c[1], c[2]))
             .collect();
         let orig_linear_img = Img::new(orig_pixels, w as usize, h as usize);
-        let orig_srgb_pixels: Vec<[u8; 3]> =
-            rgb.pixels().map(|p| [p[0], p[1], p[2]]).collect();
+        let orig_srgb_pixels: Vec<[u8; 3]> = rgb.pixels().map(|p| [p[0], p[1], p[2]]).collect();
         let orig_srgb_img = Img::new(orig_srgb_pixels, w as usize, h as usize);
 
         for &d in DISTANCES {

@@ -41,6 +41,8 @@
 //!     --example w44_phase3_b5_gpu_wider_sweep -- \
 //!     --output benchmarks/w44_phase3_b5_gpu_wider_sweep_2026-05-23.tsv
 
+mod ssim2_compat;
+
 use butteraugli::{ButteraugliParams, butteraugli_linear};
 use imgref::Img;
 use jxl_encoder::api::{LossyConfig, PixelLayout};
@@ -132,7 +134,8 @@ fn score(
         })
         .collect();
     let dec_srgb_img: Img<Vec<[u8; 3]>> = Img::new(dec_srgb, dw, dh);
-    let ssim2 = fast_ssim2::compute_ssimulacra2(orig_srgb.as_ref(), dec_srgb_img.as_ref()).ok()?;
+    let ssim2 =
+        ssim2_compat::compute_imgref_ssimulacra2(orig_srgb.as_ref(), dec_srgb_img.as_ref()).ok()?;
     Some((bfly, ssim2))
 }
 

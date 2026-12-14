@@ -61,6 +61,8 @@
 //!   - examples/w44_139_ssim2_cost_gate.rs (single-knob SSIM2 cost-gate
 //!     pattern, here generalized to internal vs decoded scoring).
 
+mod ssim2_compat;
+
 #[cfg(not(all(
     feature = "__internal_recon_hook",
     feature = "butteraugli-loop",
@@ -88,6 +90,7 @@ fn main() {
     feature = "ssim2-loop"
 ))]
 mod inner {
+    use crate::ssim2_compat;
     use butteraugli::{ButteraugliParams, butteraugli_linear};
     use imgref::Img;
     use jxl_encoder::vardct::__recon_hook;
@@ -256,8 +259,9 @@ mod inner {
             })
             .collect();
         let dec_srgb_img: Img<Vec<[u8; 3]>> = Img::new(dec_srgb, dw, dh);
-        let ssim2 = fast_ssim2::compute_ssimulacra2(orig_srgb.as_ref(), dec_srgb_img.as_ref())
-            .unwrap_or(f64::NAN);
+        let ssim2 =
+            ssim2_compat::compute_imgref_ssimulacra2(orig_srgb.as_ref(), dec_srgb_img.as_ref())
+                .unwrap_or(f64::NAN);
         (bfly, ssim2)
     }
 

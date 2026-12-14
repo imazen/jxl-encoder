@@ -23,7 +23,7 @@
 //!
 //! Metrics: jxl-oxide `srgb_linear` decode + Rust `butteraugli_linear`
 //! (full resolution, i.e. AFTER the decoder's upsampling) +
-//! `fast_ssim2::compute_ssimulacra2`. CLAUDE.md compliant — no
+//! `ssim2_compat::compute_imgref_ssimulacra2`. CLAUDE.md compliant — no
 //! `butteraugli_main`, no PNG-metadata linearisation trap.
 //!
 //! Corpus (20 real images, stratified; big screenshots centre-cropped to
@@ -46,6 +46,8 @@
 //! not switch at that d; a difference shows its switch and, through the
 //! same decode+score path, whether the switch pays under butteraugli.
 //! Writes `auto_resample_monotonicity_cjxl_<TAG>.tsv` + `.meta`.
+
+mod ssim2_compat;
 
 use std::fs::{self, OpenOptions};
 use std::io::{Cursor, Write};
@@ -273,7 +275,8 @@ fn score(
         })
         .collect();
     let dec_srgb_img: Img<Vec<[u8; 3]>> = Img::new(dec_srgb_pixels, dw, dh);
-    let ssim2 = fast_ssim2::compute_ssimulacra2(orig_srgb.as_ref(), dec_srgb_img.as_ref()).ok()?;
+    let ssim2 =
+        ssim2_compat::compute_imgref_ssimulacra2(orig_srgb.as_ref(), dec_srgb_img.as_ref()).ok()?;
     Some((bfly, ssim2))
 }
 

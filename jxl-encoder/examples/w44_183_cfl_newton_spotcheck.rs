@@ -16,6 +16,8 @@
 //!       --manifest-path jxl-encoder/Cargo.toml \
 //!       --example w44_183_cfl_newton_spotcheck
 
+mod ssim2_compat;
+
 use butteraugli::{ButteraugliParams, butteraugli_linear};
 use imgref::{Img, ImgVec};
 use jxl_encoder::api::{LossyConfig, PixelLayout};
@@ -264,10 +266,12 @@ fn main() {
             let ours_srgb = linear_planar_to_srgb_arr3(&ours_lin, w, h);
             let cjxl_srgb = linear_planar_to_srgb_arr3(&cjxl_lin, w, h);
 
-            let ours_ssim2 = fast_ssim2::compute_ssimulacra2(src_srgb.as_ref(), ours_srgb.as_ref())
-                .unwrap_or(0.0);
-            let cjxl_ssim2 = fast_ssim2::compute_ssimulacra2(src_srgb.as_ref(), cjxl_srgb.as_ref())
-                .unwrap_or(0.0);
+            let ours_ssim2 =
+                ssim2_compat::compute_imgref_ssimulacra2(src_srgb.as_ref(), ours_srgb.as_ref())
+                    .unwrap_or(0.0);
+            let cjxl_ssim2 =
+                ssim2_compat::compute_imgref_ssimulacra2(src_srgb.as_ref(), cjxl_srgb.as_ref())
+                    .unwrap_or(0.0);
             let ours_bfly = butteraugli_linear(
                 src_lin.as_ref(),
                 ours_img.as_ref(),

@@ -14,7 +14,7 @@
 //! - 40 cells total
 //!
 //! Metric capture: jxl-oxide `srgb_linear` decode + Rust
-//! `butteraugli_linear` + `fast_ssim2::compute_ssimulacra2`
+//! `butteraugli_linear` + `ssim2_compat::compute_imgref_ssimulacra2`
 //! (CLAUDE.md-compliant — no `butteraugli_main`, no PNG metadata bug).
 //!
 //! Output:
@@ -25,6 +25,8 @@
 //!   cargo run -p jxl-encoder --release \
 //!       --features 'std butteraugli-loop ssim2-loop' \
 //!       --example hdr_loss_ssim2_promotion_ab
+
+mod ssim2_compat;
 
 use butteraugli::{ButteraugliParams, butteraugli_linear};
 use imgref::Img;
@@ -146,7 +148,8 @@ fn score(
         })
         .collect();
     let dec_srgb_img: Img<Vec<[u8; 3]>> = Img::new(dec_srgb_pixels, dw, dh);
-    let ssim2 = fast_ssim2::compute_ssimulacra2(orig_srgb.as_ref(), dec_srgb_img.as_ref()).ok()?;
+    let ssim2 =
+        ssim2_compat::compute_imgref_ssimulacra2(orig_srgb.as_ref(), dec_srgb_img.as_ref()).ok()?;
     Some((bfly, ssim2))
 }
 
@@ -436,7 +439,7 @@ fn main() {
     writeln!(meta, "# Decoder: jxl-oxide srgb_linear (metadata-immune).").unwrap();
     writeln!(
         meta,
-        "# Metric: Rust butteraugli_linear + fast_ssim2::compute_ssimulacra2."
+        "# Metric: Rust butteraugli_linear + ssim2_compat::compute_imgref_ssimulacra2."
     )
     .unwrap();
     writeln!(meta, "# Total rows: {}", rows.len()).unwrap();

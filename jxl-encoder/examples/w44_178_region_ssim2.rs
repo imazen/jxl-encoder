@@ -14,6 +14,8 @@
 //!   cargo run --release --features 'parallel butteraugli-loop ssim2-loop'
 //!     --manifest-path jxl-encoder/Cargo.toml --example w44_178_region_ssim2
 
+mod ssim2_compat;
+
 use butteraugli::{ButteraugliParams, butteraugli_linear};
 use imgref::Img;
 use jxl_encoder::api::{EncoderStrategy, LossyConfig, PixelLayout};
@@ -248,15 +250,21 @@ fn main() {
             let ours_srgb_reg = region_srgb(&ours_srgb_packed, width, x0, y0, rw, rh);
             let cjxl_srgb_reg = region_srgb(&cjxl_srgb_packed, width, x0, y0, rw, rh);
 
-            let ours_ssim2 =
-                fast_ssim2::compute_ssimulacra2(orig_srgb_reg.as_ref(), ours_srgb_reg.as_ref())
-                    .unwrap();
-            let cjxl_ssim2 =
-                fast_ssim2::compute_ssimulacra2(orig_srgb_reg.as_ref(), cjxl_srgb_reg.as_ref())
-                    .unwrap();
-            let ours_cjxl_ssim2 =
-                fast_ssim2::compute_ssimulacra2(ours_srgb_reg.as_ref(), cjxl_srgb_reg.as_ref())
-                    .unwrap();
+            let ours_ssim2 = ssim2_compat::compute_imgref_ssimulacra2(
+                orig_srgb_reg.as_ref(),
+                ours_srgb_reg.as_ref(),
+            )
+            .unwrap();
+            let cjxl_ssim2 = ssim2_compat::compute_imgref_ssimulacra2(
+                orig_srgb_reg.as_ref(),
+                cjxl_srgb_reg.as_ref(),
+            )
+            .unwrap();
+            let ours_cjxl_ssim2 = ssim2_compat::compute_imgref_ssimulacra2(
+                ours_srgb_reg.as_ref(),
+                cjxl_srgb_reg.as_ref(),
+            )
+            .unwrap();
             let ours_cjxl_bfly = butteraugli_linear(
                 ours_lin_reg.as_ref(),
                 cjxl_lin_reg.as_ref(),
