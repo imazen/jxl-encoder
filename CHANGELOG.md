@@ -12,6 +12,7 @@
 
 ### Changes
 
+- Add `buttloop_good_block_pow` strategy gate (ON for `Zenjxl`/`Aggressive`, OFF for `Libjxl`/`LeanFaster`) using iteration-0/1 good-block exponent `ZENJXL_CUR_POW = 0.5` except on flat-colour dominated images (`flat_color_block_ratio >= 0.5`, keeping libjxl's `0.2`), plus the doc-hidden `vardct::__buttloop_overrides::LATE_CUR_POW_X1000` sweep override.
 - Pin development and optional research dependencies to the same immutable
   revisions as CI, removing the need for sibling source paths without changing
   feature definitions or encoder algorithms.

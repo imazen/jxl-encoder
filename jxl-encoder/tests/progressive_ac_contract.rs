@@ -99,7 +99,7 @@ fn progressive_real_pixels_keep_single_pass_coefficients() {
             let baseline = render(&out, &baseline, "single", width, height, PixelLayout::Rgb8);
             for mode in [
                 ProgressiveMode::QuantizedAcFullAc,
-                ProgressiveMode::DcVlfLfAc,
+                ProgressiveMode::Quantized3Pass,
             ] {
                 let bytes = config
                     .clone()
@@ -216,7 +216,7 @@ fn check_config(out: &Path, config: LossyConfig, case: PixelCase<'_>) {
     let mut failures = Vec::new();
     for mode in [
         ProgressiveMode::QuantizedAcFullAc,
-        ProgressiveMode::DcVlfLfAc,
+        ProgressiveMode::Quantized3Pass,
     ] {
         let bytes = encode_entry(
             &config.clone().with_progressive(mode),
@@ -582,7 +582,7 @@ fn progressive_animation_entries_preserve_every_displayed_frame() {
                         );
                         for progressive in [
                             ProgressiveMode::QuantizedAcFullAc,
-                            ProgressiveMode::DcVlfLfAc,
+                            ProgressiveMode::Quantized3Pass,
                         ] {
                             let decoded = render_animation(
                                 &out,
@@ -684,7 +684,7 @@ fn progressive_prepared_engines_preserve_final_coefficients() {
                     for progressive in [
                         ProgressiveMode::Single,
                         ProgressiveMode::QuantizedAcFullAc,
-                        ProgressiveMode::DcVlfLfAc,
+                        ProgressiveMode::Quantized3Pass,
                     ] {
                         encoder.progressive = progressive;
                         let bytes = match (entry, with_alpha) {
@@ -849,7 +849,7 @@ fn progressive_multi_dc_groups_and_already_downsampled_preserve_final_pixels() {
                 for progressive in [
                     ProgressiveMode::Single,
                     ProgressiveMode::QuantizedAcFullAc,
-                    ProgressiveMode::DcVlfLfAc,
+                    ProgressiveMode::Quantized3Pass,
                 ] {
                     let config = LossyConfig::new(1.0)
                         .with_effort(4)
@@ -915,7 +915,7 @@ fn progressive_corpus_patches_preserve_final_pixels() {
             for progressive in [
                 ProgressiveMode::Single,
                 ProgressiveMode::QuantizedAcFullAc,
-                ProgressiveMode::DcVlfLfAc,
+                ProgressiveMode::Quantized3Pass,
             ] {
                 let config = LossyConfig::new(1.0)
                     .with_effort(7)
@@ -1035,7 +1035,7 @@ fn progressive_reference_only_and_cropped_animation_frames() {
                         for progressive in [
                             ProgressiveMode::Single,
                             ProgressiveMode::QuantizedAcFullAc,
-                            ProgressiveMode::DcVlfLfAc,
+                            ProgressiveMode::Quantized3Pass,
                         ] {
                             let config = LossyConfig::new(1.0)
                                 .with_effort(4)
@@ -1087,7 +1087,10 @@ fn progressive_reference_only_and_cropped_animation_frames() {
                                     let wanted = match progressive {
                                         ProgressiveMode::Single => 1,
                                         ProgressiveMode::QuantizedAcFullAc => 2,
-                                        ProgressiveMode::DcVlfLfAc => 3,
+                                        ProgressiveMode::Quantized3Pass
+                                        | ProgressiveMode::Spectral
+                                        | ProgressiveMode::SalienceSpectral => 3,
+                                        other => panic!("unexpected progressive mode: {other:?}"),
                                     };
                                     for index in [1, 3] {
                                         assert_eq!(
@@ -1182,7 +1185,7 @@ fn progressive_rate_control_and_region_precompute_preserve_final_pixels() {
                 for (progressive, wanted) in [
                     (ProgressiveMode::Single, 1),
                     (ProgressiveMode::QuantizedAcFullAc, 2),
-                    (ProgressiveMode::DcVlfLfAc, 3),
+                    (ProgressiveMode::Quantized3Pass, 3),
                 ] {
                     encoder.progressive = progressive;
                     let (bytes, iterations) = encoder
@@ -1260,7 +1263,7 @@ fn progressive_typed_animation_layout_inventory() {
                 for progressive in [
                     ProgressiveMode::Single,
                     ProgressiveMode::QuantizedAcFullAc,
-                    ProgressiveMode::DcVlfLfAc,
+                    ProgressiveMode::Quantized3Pass,
                 ] {
                     let config = LossyConfig::new(1.0)
                         .with_effort(4)
@@ -1581,7 +1584,7 @@ fn animation_alpha_policy_precision_matrix() {
                     let progressive = [
                         ProgressiveMode::Single,
                         ProgressiveMode::QuantizedAcFullAc,
-                        ProgressiveMode::DcVlfLfAc,
+                        ProgressiveMode::Quantized3Pass,
                     ][index % 3];
                     let config = LossyConfig::new(1.0)
                         .with_effort(3)

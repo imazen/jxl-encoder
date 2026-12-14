@@ -15,6 +15,9 @@
 use super::ac_strategy::AcStrategyMap;
 use super::coeff_order::{NUM_ORDER_BUCKETS, STRATEGY_TO_BUCKET};
 
+#[cfg(feature = "adaptive-rdo")]
+pub(super) mod extraslow;
+
 /// Number of predicted nonzeros buckets (0 to 36 inclusive = 37 values).
 pub const NON_ZERO_BUCKETS: usize = 37;
 
@@ -151,6 +154,60 @@ impl Default for BlockCtxMap {
 }
 
 impl BlockCtxMap {
+    #[cfg(feature = "adaptive-rdo")]
+    pub(super) fn is_extraslow_price_map(&self) -> bool {
+        self.num_ctxs == 2 * NUM_BLOCK_CTXS_LIBJXL_DEFAULT
+    }
+
+    /// ExtraSlow provisional price contexts. These exist only in the price
+    /// model; the codestream must use its own block context map.
+    #[cfg(feature = "adaptive-rdo")]
+    pub(super) fn extraslow_price_contexts(quant: &[u8]) -> Self {
+        let mut populations = [0usize; 256];
+        for &q in quant {
+            populations[q as usize] += 1;
+        }
+        let median = quant.len().div_ceil(2);
+        let mut below = 0;
+        let threshold = populations
+            .iter()
+            .position(|&count| {
+                below += count;
+                below >= median
+            })
+            .expect("the histogram counts every field element");
+
+        Self {
+            dc_thresholds: [vec![], vec![], vec![]],
+            qf_thresholds: vec![threshold as u32],
+            ctx_map: LIBJXL_DEFAULT_CTX_MAP
+                .iter()
+                .flat_map(|&context| [2 * context, 2 * context + 1])
+                .collect(),
+            num_dc_ctxs: 1,
+            num_ctxs: 2 * NUM_BLOCK_CTXS_LIBJXL_DEFAULT,
+        }
+    }
+
+    pub(super) fn is_compact_default(&self) -> bool {
+        self.num_ctxs == NUM_BLOCK_CTXS
+            && self.num_dc_ctxs == 1
+            && self.qf_thresholds.is_empty()
+            && self.dc_thresholds.iter().all(Vec::is_empty)
+            && self.ctx_map == COMPACT_BLOCK_CONTEXT_MAP
+    }
+
+    /// True when this map equals the JPEG XL specification's built-in
+    /// `all_default = 1` 15-context map (`kDefaultCtxMap`), which signals
+    /// in a single bit instead of an explicit context-map header.
+    pub(super) fn is_spec_default(&self) -> bool {
+        self.num_ctxs == NUM_BLOCK_CTXS_LIBJXL_DEFAULT
+            && self.num_dc_ctxs == 1
+            && self.qf_thresholds.is_empty()
+            && self.dc_thresholds.iter().all(Vec::is_empty)
+            && self.ctx_map == LIBJXL_DEFAULT_CTX_MAP
+    }
+
     /// Returns the libjxl 15-context default map ([`LIBJXL_DEFAULT_CTX_MAP`]).
     /// **Per-divergence opt-in only — NOT the default.** See
     /// [`LIBJXL_DEFAULT_CTX_MAP`] doc-comment for the regression history.
@@ -455,21 +512,49 @@ pub fn compute_block_ctx_map(
     block_ctx_map_15_cluster: bool,
     bcm_qf_zero_based: bool,
 ) -> BlockCtxMap {
+    let k_bcm = super::tuning_policy::ssim2_knobs();
+    let bcm_rich_min = if k_bcm.bcm_rich_min > 0 && distance <= k_bcm.bcm_rich_max_d {
+        k_bcm.bcm_rich_min as usize
+    } else {
+        0
+    };
+    let max_qf_segs = if k_bcm.bcm_rich_min > 0 && distance > k_bcm.bcm_rich_max_d {
+        0
+    } else {
+        k_bcm.bcm_max_qf_segs
+    };
+    compute_block_ctx_map_explicit(
+        quant_field,
+        ac_strategy,
+        distance,
+        xsize_blocks,
+        ysize_blocks,
+        block_ctx_map_15_cluster,
+        bcm_qf_zero_based,
+        bcm_rich_min,
+        max_qf_segs,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compute_block_ctx_map_explicit(
+    quant_field: &[u8],
+    ac_strategy: &AcStrategyMap,
+    distance: f32,
+    xsize_blocks: usize,
+    ysize_blocks: usize,
+    block_ctx_map_15_cluster: bool,
+    bcm_qf_zero_based: bool,
+    bcm_rich_min: usize,
+    max_qf_segs: u8,
+) -> BlockCtxMap {
     let tot = xsize_blocks * ysize_blocks;
 
     // Small images: no benefit from adaptive context modeling
     // Matches libjxl: tot < (1 << 10) * distance
-    //
-    // Issue #61 (W44-AUDIT post-W44-73 retry): env-gated diagnostic
-    // hook that widens the gate to a distance-independent value.
-    // - JXL_ISSUE_61_WIDEN_THRESHOLD=A   ⇒ tot < 1024 (drop distance scaling)
-    // - JXL_ISSUE_61_WIDEN_THRESHOLD=B   ⇒ tot < 512 * distance (half-scale)
-    // - JXL_ISSUE_61_WIDEN_THRESHOLD=C   ⇒ tot < 512 (very aggressive)
-    // - unset / other                    ⇒ libjxl parity (default)
-    //
-    // Used only by `examples/issue_61_block_ctx_map_widen_ab.rs` for AB
-    // measurement. Production code path is unchanged.
-    let size_for_ctx_model: usize = {
+    let size_for_ctx_model: usize = if bcm_rich_min > 0 {
+        512
+    } else {
         #[cfg(feature = "std")]
         {
             match std::env::var("JXL_ISSUE_61_WIDEN_THRESHOLD")
@@ -515,9 +600,15 @@ pub fn compute_block_ctx_map(
         }
     }
 
-    // Determine number of QF segments (1 or 2)
+    // Determine number of QF segments (1, 2, or 3 when SSIM2 BCM tuning overrides)
     let size_for_qf_split = ((1u64 << 13) as f64 * distance as f64) as usize;
-    let num_qf_segments: usize = if tot < size_for_qf_split { 1 } else { 2 };
+    let num_qf_segments: usize = if max_qf_segs >= 2 && tot >= 2048 {
+        (max_qf_segs as usize).clamp(2, 4)
+    } else if tot < size_for_qf_split {
+        1
+    } else {
+        2
+    };
 
     // Find QF thresholds by median-cut of the QF distribution
     let mut qf_thresholds: Vec<u32> = Vec::new();
@@ -571,8 +662,14 @@ pub fn compute_block_ctx_map(
     // remap[cell] = canonical cell it maps to
     let mut remap: Vec<u8> = (0..num_cells as u8).collect();
     let mut clusters: Vec<u8> = remap.clone();
-    let nb_clusters_luma = (tot / size_for_ctx_model / 2).clamp(2, 9);
-    let nb_clusters_chroma = (tot / size_for_ctx_model / 3).clamp(1, 5);
+    let min_luma = bcm_rich_min.clamp(2, 9);
+    let min_chroma = if bcm_rich_min > 0 {
+        (bcm_rich_min / 2).clamp(2, 5)
+    } else {
+        1
+    };
+    let nb_clusters_luma = (tot / size_for_ctx_model / 2).clamp(min_luma, 9);
+    let nb_clusters_chroma = (tot / size_for_ctx_model / 3).clamp(min_chroma, 5);
 
     while clusters.len() > nb_clusters_luma {
         // Sort by count descending (most common first)
@@ -663,19 +760,22 @@ static BLOCK_CONTEXT_MAP: [u8; 81] = [
     //  DCT32X16=10, DCT16X32=11 have order_id=6 → compact[19]=3
     //  DCT64X64=18 has order_id=7 → compact[20]=3
     //  DCT64X32=19, DCT32X64=20 have order_id=8 → compact[21]=3
-    2, 2, 2, 2, 2, 2, 3, 3, 0, 0, 3, 3, 2, 2, 0, 0, 0, 0, 3, 3, 3, 0, 0, 0, 0, 0, 0,
+    //  DCT128X128=21 (order 9), DCT128X64=22, DCT64X128=23 (order 10) → compact=3
+    2, 2, 2, 2, 2, 2, 3, 3, 0, 0, 3, 3, 2, 2, 0, 0, 0, 0, 3, 3, 3, 3, 3, 3, 0, 0, 0,
     // Y (c=1): decoder reads with ch_idx=0 (compact group 0)
     //  IDENTITY=1, DCT2X2=2, DCT4X8=12, DCT8X4=13, DCT4X4=3 all have order_id=1 → compact[1]=0
     //  DCT32X16=10, DCT16X32=11 have order_id=6 → compact[6]=1
     //  DCT64X64=18 has order_id=7 → compact[7]=1
     //  DCT64X32=19, DCT32X64=20 have order_id=8 → compact[8]=1
-    0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0,
+    //  DCT128X128=21, DCT128X64=22, DCT64X128=23 → compact=1
+    0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0,
     // B (c=2): decoder reads with ch_idx=2 (compact group 2)
     //  IDENTITY=1, DCT2X2=2, DCT4X4=3 all have order_id=1 → compact[27]=2
     //  DCT32X16=10, DCT16X32=11 have order_id=6 → compact[32]=3
     //  DCT64X64=18 has order_id=7 → compact[33]=3
     //  DCT64X32=19, DCT32X64=20 have order_id=8 → compact[34]=3
-    2, 2, 2, 2, 2, 2, 3, 3, 0, 0, 3, 3, 2, 2, 0, 0, 0, 0, 3, 3, 3, 0, 0, 0, 0, 0, 0,
+    //  DCT128X128=21, DCT128X64=22, DCT64X128=23 → compact=3
+    2, 2, 2, 2, 2, 2, 3, 3, 0, 0, 3, 3, 2, 2, 0, 0, 0, 0, 3, 3, 3, 3, 3, 3, 0, 0, 0,
 ];
 
 /// Get block context from channel and AC strategy code.
@@ -739,6 +839,39 @@ mod tests {
     #![allow(clippy::assertions_on_constants)]
 
     use super::*;
+
+    #[cfg(feature = "adaptive-rdo")]
+    #[test]
+    fn adaptive_rdo_prices_use_full_fine_contexts_and_lower_median() {
+        let contexts = BlockCtxMap::extraslow_price_contexts(&[10, 5, 7, 6, 8, 32]);
+        assert_eq!(contexts.qf_thresholds, [7]);
+        assert_eq!(contexts.num_ac_contexts(), 14_850);
+        for strategy in [22, 23, 21] {
+            assert_eq!(contexts.block_context(1, strategy, 7), 12);
+            assert_eq!(contexts.block_context(1, strategy, 8), 13);
+            assert_eq!(contexts.block_context(0, strategy, 7), 28);
+            assert_eq!(contexts.block_context(2, strategy, 8), 29);
+        }
+        assert_eq!(contexts.non_zero_context(64, 29), 1109);
+        assert_eq!(contexts.zero_density_contexts_offset(29), 14_392);
+    }
+
+    #[test]
+    fn compact_header_requires_the_exact_builtin_map() {
+        let mut map = BlockCtxMap::default();
+        assert!(map.is_compact_default());
+        assert!(!map.is_spec_default());
+        let a = map.ctx_map[0];
+        let different = map.ctx_map.iter().position(|&ctx| ctx != a).unwrap();
+        map.ctx_map.swap(0, different);
+        assert!(!map.is_compact_default());
+
+        let mut spec = BlockCtxMap::libjxl_default();
+        assert!(spec.is_spec_default());
+        assert!(!spec.is_compact_default());
+        spec.qf_thresholds.push(4);
+        assert!(!spec.is_spec_default());
+    }
 
     #[test]
     fn test_non_zero_context() {

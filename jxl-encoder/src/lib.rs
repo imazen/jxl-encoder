@@ -133,20 +133,32 @@ pub mod convenience;
 #[cfg(feature = "__external_metric")]
 pub use loop_metric::{ExternalLoopMetric, ExternalMetric};
 #[cfg(feature = "psy-loop")]
-pub use loop_metric::{PsyLoopMetric, PsySteeringPolicy};
+pub use loop_metric::{PsyJudgeConfig, PsyLoopMetric, PsySteeringPolicy};
 pub use loop_trace::{LoopFrame, LoopTrace};
 /// Shared EXIF/JPEG XL display orientation from zenpixels.
 pub use zenpixels_convert::Orientation;
 // Re-export new API as primary
 pub use api::{
     AnimationFrame, AnimationParams, At, BlendMode, Buffering, ChromaSubsampling, ContainerMode,
-    EncodeError, EncodeMode, EncodeRequest, EncodeResult, EncodeStats, EncoderMode, EpfDispatch,
-    ImageMetadata, Limits, LosslessConfig, LosslessEncoder, LossyConfig, LossyEncoder, Lz77Method,
-    MAX_FASTER_DECODING, MAX_PROGRESSIVE_DC, NonFiniteAction, PatchesDispatch, PixelLayout,
-    PixelLossDispatch, PremultipliedAlphaMode, ProgressiveMode, Quality, ResultAtExt,
-    SinglePassEntropyDispatch, Stop, Unstoppable, at, calibrated_jxl_quality,
-    downsample_channel_u8, quality_to_distance,
+    EncodeError, EncodeMode, EncodeRequest, EncodeResult, EncodeStats, EncoderMode, ImageMetadata,
+    Limits, LosslessConfig, LosslessEncoder, LossyConfig, LossyEncoder, LossyTuning, Lz77Method,
+    MAX_FASTER_DECODING, MAX_PROGRESSIVE_DC, NonFiniteAction, PixelLayout, PremultipliedAlphaMode,
+    ProgressiveMode, Quality, ResultAtExt, SalienceFaceRect, SalienceFocusConfig, SalienceMap,
+    SalienceProgressiveConfig, Stop, Unstoppable, at, calibrated_jxl_quality, quality_to_distance,
 };
+#[doc(hidden)]
+pub use api::{
+    EpfDispatch, PatchesDispatch, PixelLossDispatch, SinglePassEntropyDispatch,
+    downsample_channel_u8,
+};
+#[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
+#[doc(hidden)]
+pub use vardct::rdo_oracle;
+#[doc(hidden)]
+pub use vardct::ssim2_rdo::ssim2_breakdown_rgb8;
+#[cfg(feature = "__internals")]
+#[doc(hidden)]
+pub use vardct::tuning_policy::{Ssim2TuneKnobs, set_ssim2_tune_knobs};
 // Streaming refactor #11 chunk 6: seekable output sink trait. Required
 // by `LossyEncoder::finish_to_seekable` / `LosslessEncoder::finish_to_seekable`.
 // Lives behind `feature = "std"` because it depends on `std::io::Seek`.
@@ -167,6 +179,7 @@ pub use api::HdrLoss;
 // that still reference it keep working.
 #[doc(hidden)]
 pub use effort::EffortProfile;
+#[doc(hidden)]
 pub use effort::EntropyMulTable;
 pub use effort::ImageContentClass;
 #[cfg(feature = "__expert")]
@@ -358,6 +371,9 @@ pub mod __bench_internals {
 #[cfg(feature = "__internals")]
 #[doc(hidden)]
 pub mod __internals {
+    #[cfg(feature = "std")]
+    pub use crate::vardct::adaptive_rdo::distance_words as adaptive_seed_distance_words;
+
     // ── W44-194 divergence-metadata harvester (CI drift test) ───────
     //
     // The W44-194 inline drift test reads every gate's
@@ -608,6 +624,58 @@ pub mod __internals {
     /// between the sweep that picks a threshold and the gate that uses it.
     /// (Also reachable via `__pre_quantized`; this is the lighter path.)
     pub use crate::vardct::encoder::ZenanalyzeProxies;
+
+    /// Standalone RSS + parity probe helper for [`crate::vardct::rdo_math::ButteraugliLpRef`].
+    ///
+    /// Converts interleaved sRGB u8 to tight `jxl-xyb` planes, constructs a deterministic
+    /// perturbed candidate, runs `ButteraugliLpRef::new_from_jxl_xyb` + `eval_and_xyb_grad`,
+    /// and returns `(pnorm_3, l3, l6, l12, grad_l2_sum)`.
+    #[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
+    pub fn probe_butteraugli_lp_ref_rgb8(
+        rgb: &[u8],
+        width: usize,
+        height: usize,
+    ) -> (f64, f64, f64, f64, f64) {
+        let n = width * height;
+        let mut rx = alloc::vec![0.0f32; n];
+        let mut ry = alloc::vec![0.0f32; n];
+        let mut rb = alloc::vec![0.0f32; n];
+        for i in 0..n {
+            let (x, y, b) = crate::color::xyb::srgb_to_xyb(
+                f32::from(rgb[i * 3]),
+                f32::from(rgb[i * 3 + 1]),
+                f32::from(rgb[i * 3 + 2]),
+            );
+            rx[i] = x;
+            ry[i] = y;
+            rb[i] = b;
+        }
+        let mut cx = rx.clone();
+        let mut cy = ry.clone();
+        let mut cb = rb.clone();
+        for i in 0..n {
+            let phase = ((i.wrapping_mul(2654435761) >> 24) as f32) * (1.0 / 255.0) - 0.5;
+            cx[i] += 0.004 * phase;
+            cy[i] += 0.012 * phase;
+            cb[i] += 0.008 * phase;
+        }
+        let bref = crate::vardct::rdo_math::ButteraugliLpRef::new_from_jxl_xyb(
+            [&rx, &ry, &rb],
+            width,
+            height,
+            width,
+            255.0,
+        );
+        let ev = bref.eval_and_xyb_grad([&cx, &cy, &cb], width);
+        let grad_l2: f64 = ev
+            .g_xyb
+            .iter()
+            .flat_map(|p| p.iter())
+            .map(|&v| f64::from(v) * f64::from(v))
+            .sum::<f64>()
+            .sqrt();
+        (ev.pnorm_3, ev.l3, ev.l6, ev.l12, grad_l2)
+    }
 }
 
 /// Pre-quantized AC entry point — accepts an already-prepared

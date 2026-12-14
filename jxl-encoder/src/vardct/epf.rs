@@ -12,6 +12,7 @@
 //! - epf_iters=2: Step 1 + Step 2
 //! - epf_iters=3: Step 0 + Step 1 + Step 2 (heaviest)
 
+#![allow(clippy::needless_range_loop)]
 use super::ac_strategy::AcStrategyMap;
 use super::chroma_from_luma::CflMap;
 use super::common::BLOCK_DIM;
@@ -20,6 +21,8 @@ use super::reconstruct::{gab_smooth, reconstruct_xyb};
 use crate::budget::MemoryBudget;
 use crate::error::Result;
 use alloc::sync::Arc;
+#[cfg(target_arch = "x86_64")]
+use archmage::SimdToken;
 
 /// Constants from libjxl epf.h
 pub(crate) const K_INV_SIGMA_NUM: f32 = -1.171_572_9;
@@ -65,8 +68,75 @@ pub(crate) const EPF_AUTO_SMOOTH_MASK_THRESHOLD: f32 = 60.0;
 /// Used by the [`crate::api::EpfDispatch::AlwaysDefault`] and
 /// [`crate::api::EpfDispatch::Auto`] (smooth-region) dispatch paths
 /// when the per-block search is skipped.
+/// Custom ISO/IEC 18181-1 `RestorationFilter` EPF sigma parameters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct EpfSigmaParams {
+    pub(crate) quant_mul: f32,
+    pub(crate) pass0_sigma_scale: f32,
+    pub(crate) pass2_sigma_scale: f32,
+    pub(crate) border_sad_mul: f32,
+}
+
+impl Default for EpfSigmaParams {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            quant_mul: EPF_QUANT_MUL,
+            pass0_sigma_scale: EPF_PASS0_SIGMA_SCALE,
+            pass2_sigma_scale: EPF_PASS2_SIGMA_SCALE,
+            border_sad_mul: EPF_BORDER_SAD_MUL,
+        }
+    }
+}
+
+impl EpfSigmaParams {
+    /// Atomically roundtrip all 4 fields through IEEE-754 binary16 so encoder
+    /// reconstruction and decoder header parsing observe identical values.
+    pub(crate) fn f16_roundtripped(self) -> Result<Self> {
+        let rt = |v: f32, name: &str| -> Result<f32> {
+            if !v.is_finite() || !(1e-3..=65000.0).contains(&v) {
+                return Err(crate::error::Error::InvalidInput(alloc::format!(
+                    "epf_sigma {name}={v} outside safe normal F16 range"
+                )));
+            }
+            let out = crate::f16::f16_roundtrip(v)?;
+            if !out.is_finite() || out <= 0.0 {
+                return Err(crate::error::Error::InvalidInput(alloc::format!(
+                    "epf_sigma f16 roundtrip non-positive {name}={out}"
+                )));
+            }
+            Ok(out)
+        };
+        Ok(Self {
+            quant_mul: rt(self.quant_mul, "quant_mul")?,
+            pass0_sigma_scale: rt(self.pass0_sigma_scale, "pass0_sigma_scale")?,
+            pass2_sigma_scale: rt(self.pass2_sigma_scale, "pass2_sigma_scale")?,
+            border_sad_mul: rt(self.border_sad_mul, "border_sad_mul")?,
+        })
+    }
+
+    #[inline]
+    pub(crate) fn to_array(self) -> [f32; 4] {
+        [
+            self.quant_mul,
+            self.pass0_sigma_scale,
+            self.pass2_sigma_scale,
+            self.border_sad_mul,
+        ]
+    }
+}
+
 pub(crate) fn uniform_default_sharpness_map(xsize_blocks: usize, ysize_blocks: usize) -> Vec<u8> {
     vec![EPF_DEFAULT_SHARPNESS; xsize_blocks * ysize_blocks]
+}
+
+/// Build a uniform sharpness map filled with explicit value `sharpness` (clamped to `0..=7`).
+pub(crate) fn uniform_sharpness_map(
+    xsize_blocks: usize,
+    ysize_blocks: usize,
+    sharpness: u8,
+) -> Vec<u8> {
+    vec![sharpness.min(7); xsize_blocks * ysize_blocks]
 }
 
 /// Compute the mean of `mask1x1` across the whole image. Cheap O(N)
@@ -106,6 +176,7 @@ pub(crate) const EPF_SHARP_LUT: [f32; 8] = [
 /// `inv_sigma = 1 / sigma` where `sigma = epf_quant_mul / (quant_scale * raw_quant * K_INV_SIGMA_NUM) * sharp_lut[sharpness]`
 ///
 /// The sigma stays negative (K_INV_SIGMA_NUM is negative), so inv_sigma is negative.
+#[allow(dead_code)]
 pub(crate) fn compute_inv_sigma_map(
     quant_field: &[u8],
     sharpness_map: &[u8],
@@ -114,6 +185,27 @@ pub(crate) fn compute_inv_sigma_map(
     ysize_blocks: usize,
     ac_strategy: &AcStrategyMap,
 ) -> Vec<f32> {
+    compute_inv_sigma_map_with_sigma(
+        quant_field,
+        sharpness_map,
+        quant_scale,
+        xsize_blocks,
+        ysize_blocks,
+        ac_strategy,
+        None,
+    )
+}
+
+pub(crate) fn compute_inv_sigma_map_with_sigma(
+    quant_field: &[u8],
+    sharpness_map: &[u8],
+    quant_scale: f32,
+    xsize_blocks: usize,
+    ysize_blocks: usize,
+    ac_strategy: &AcStrategyMap,
+    sigma_params: Option<EpfSigmaParams>,
+) -> Vec<f32> {
+    let quant_mul = sigma_params.map_or(EPF_QUANT_MUL, |sp| sp.quant_mul);
     let mut inv_sigma = vec![0.0f32; xsize_blocks * ysize_blocks];
     for by in 0..ysize_blocks {
         for bx in 0..xsize_blocks {
@@ -124,7 +216,7 @@ pub(crate) fn compute_inv_sigma_map(
             // libjxl epf.cc::ComputeSigma broadcasts it over the covered
             // blocks, while each 8x8 block retains its own sharpness.
             let raw_quant = quant_field[by * xsize_blocks + bx] as f32;
-            let sigma_quant = EPF_QUANT_MUL / (quant_scale * raw_quant * K_INV_SIGMA_NUM);
+            let sigma_quant = quant_mul / (quant_scale * raw_quant * K_INV_SIGMA_NUM);
             for iy in 0..ac_strategy.covered_blocks_y(bx, by) {
                 for ix in 0..ac_strategy.covered_blocks_x(bx, by) {
                     let idx = (by + iy) * xsize_blocks + bx + ix;
@@ -189,7 +281,7 @@ fn pad_plane_into(plane: &[f32], width: usize, height: usize, pad: usize, out: &
 }
 
 /// Mirror the visible image, excluding the transform's padded rows/columns.
-#[cfg(any(test, feature = "butteraugli-loop"))]
+#[cfg(test)]
 fn pad_visible_plane(
     plane: &[f32],
     stride: usize,
@@ -218,20 +310,95 @@ fn pad_visible_plane(
     out
 }
 
+/// Band height (rows, multiple of `BLOCK_DIM = 8`) for banded in-place `apply_epf_with_sigma`.
+/// Gives 16 parallel 32-row SIMD strips per band while cutting 12 MP EPF transient memory from
+/// ~293 MB (full-frame `padded` + `out`) down to ~19 MB (`-274 MB`, bit-exact).
+const EPF_BAND_H: usize = 512;
+
+/// Mirror-pad one horizontal band `[y0, y0 + rows)` of a visible plane into `out`,
+/// reading any already-overwritten rows `< y0` from `prev_tail[prev_tail_y0..prev_tail_y1]`.
+#[allow(clippy::too_many_arguments)]
+fn pad_visible_band_into(
+    plane: &[f32],
+    prev_tail: &[f32],
+    prev_tail_y0: usize,
+    prev_tail_y1: usize,
+    stride: usize,
+    y0: usize,
+    rows: usize,
+    pad: usize,
+    visible_size: (usize, usize),
+    out: &mut [f32],
+) {
+    let (vis_w, vis_h) = visible_size;
+    let out_stride = stride + 2 * pad;
+    for r in 0..rows + 2 * pad {
+        let gy = y0 + r;
+        let sy = mirrored_edge(if gy < pad { pad - gy - 1 } else { gy - pad }, vis_h);
+        let src = if sy >= prev_tail_y0 && sy < prev_tail_y1 {
+            let tr = sy - prev_tail_y0;
+            &prev_tail[tr * stride..tr * stride + vis_w]
+        } else {
+            &plane[sy * stride..sy * stride + vis_w]
+        };
+        let dst = &mut out[r * out_stride..(r + 1) * out_stride];
+        dst[pad..pad + vis_w].copy_from_slice(src);
+        for x in 0..pad {
+            dst[x] = src[mirrored_edge(pad - x - 1, vis_w)];
+        }
+        for x in pad + vis_w..out_stride {
+            dst[x] = src[mirrored_edge(x - pad, vis_w)];
+        }
+    }
+}
+
+/// Save the bottom `tail_rows` original rows ending at `y1` before overwriting `planes[y0..y1]`.
+fn save_epf_tail_rows(
+    planes: &[Vec<f32>; 3],
+    prev_tail: &[Vec<f32>; 3],
+    prev_tail_y0: usize,
+    prev_tail_y1: usize,
+    stride: usize,
+    next_tail_y0: usize,
+    y1: usize,
+) -> [Vec<f32>; 3] {
+    let tail_rows = y1 - next_tail_y0;
+    core::array::from_fn(|c| {
+        let mut v = jxl_simd::vec_f32_dirty(tail_rows * stride);
+        for r in 0..tail_rows {
+            let sy = next_tail_y0 + r;
+            let dst = &mut v[r * stride..(r + 1) * stride];
+            if sy >= prev_tail_y0 && sy < prev_tail_y1 {
+                let tr = sy - prev_tail_y0;
+                dst.copy_from_slice(&prev_tail[c][tr * stride..(tr + 1) * stride]);
+            } else {
+                dst.copy_from_slice(&planes[c][sy * stride..(sy + 1) * stride]);
+            }
+        }
+        v
+    })
+}
+
 /// Get the border SAD multiplier for a pixel position within a block.
 ///
 /// Pixels at block edges (first/last row or column of an 8x8 block) use a
 /// reduced multiplier to avoid filtering across block boundaries where
 /// quantization may cause artificial edges.
 #[inline(always)]
-fn border_mul(px: usize, py: usize) -> f32 {
+fn border_mul_with(px: usize, py: usize, border_sad_mul: f32) -> f32 {
     let at_border_x = px.is_multiple_of(BLOCK_DIM) || px % BLOCK_DIM == BLOCK_DIM - 1;
     let at_border_y = py.is_multiple_of(BLOCK_DIM) || py % BLOCK_DIM == BLOCK_DIM - 1;
     if at_border_x || at_border_y {
-        EPF_BORDER_SAD_MUL
+        border_sad_mul
     } else {
         1.0
     }
+}
+
+#[allow(dead_code)]
+#[inline(always)]
+fn border_mul(px: usize, py: usize) -> f32 {
+    border_mul_with(px, py, EPF_BORDER_SAD_MUL)
 }
 
 /// Strip height for parallel EPF (multiple of BLOCK_DIM for border-mul alignment).
@@ -258,19 +425,8 @@ const EPF0_NEIGHBORS: [(isize, isize); 12] = [
     (2, 0),
 ];
 
-/// Compute `rows` rows of EPF step 0 output, starting at global row `py_start`.
-///
-/// `padded_planes` must contain at least rows `[py_start, py_start + rows + 2*pad)`
-/// (indexed from the slice's own origin — i.e., the slice passed in should already
-/// be shifted so its row 0 corresponds to global row `py_start - pad`... actually,
-/// we pass the FULL padded plane unchanged and pass `py_start` so row arithmetic
-/// matches the original non-parallel version exactly, preserving bit-exactness).
-///
-/// Visibility note: bumped from `fn` to `pub(crate) fn` so the
-/// `__internals` cargo feature's free-function wrapper
-/// `epf_step0_strip_free` (below) can call it.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn epf_step0_strip(
+fn epf_step0_strip_with_sigma(
     padded_planes: [&[f32]; 3],
     inv_sigma: &[f32],
     xsize_blocks: usize,
@@ -282,8 +438,151 @@ pub(crate) fn epf_step0_strip(
     out_x: &mut [f32],
     out_y: &mut [f32],
     out_b: &mut [f32],
+    sigma_params: Option<EpfSigmaParams>,
 ) {
-    let base_sm = EPF_PASS0_SIGMA_SCALE * 1.65;
+    #[cfg(target_arch = "x86_64")]
+    if width.is_multiple_of(BLOCK_DIM)
+        && let Some(token) = archmage::X64V3Token::summon()
+    {
+        epf_step0_blocks_v3_t(
+            token,
+            padded_planes,
+            inv_sigma,
+            xsize_blocks,
+            width,
+            py_start,
+            rows,
+            in_stride,
+            pad,
+            [out_x, out_y, out_b],
+            sigma_params.unwrap_or_default(),
+        );
+        return;
+    }
+    epf_step0_scalar(
+        padded_planes,
+        inv_sigma,
+        xsize_blocks,
+        width,
+        py_start,
+        rows,
+        in_stride,
+        pad,
+        out_x,
+        out_y,
+        out_b,
+        sigma_params,
+    );
+}
+
+/// Process the eight pixels that share a block's inverse sigma. The lanes
+/// retain the scalar SAD site order, channel order and unfused accumulation.
+#[archmage::attune(_v3_t)]
+#[allow(clippy::too_many_arguments, unused_mut)]
+fn epf_step0_blocks(
+    planes: [&[f32]; 3],
+    inv_sigma: &[f32],
+    xsize_blocks: usize,
+    width: usize,
+    py_start: usize,
+    rows: usize,
+    stride: usize,
+    pad: usize,
+    mut out: [&mut [f32]; 3],
+    sp: EpfSigmaParams,
+) {
+    let base_scale = sp.pass0_sigma_scale * 1.65;
+    let border_scale = base_scale * sp.border_sad_mul;
+    let inner_row = [
+        border_scale,
+        base_scale,
+        base_scale,
+        base_scale,
+        base_scale,
+        base_scale,
+        base_scale,
+        border_scale,
+    ];
+    let border_row = [border_scale; BLOCK_DIM];
+    let plus = [0, -(stride as isize), -1, 1, stride as isize];
+    for row in 0..rows {
+        let py = py_start + row;
+        let scale = if py.is_multiple_of(BLOCK_DIM) || py % BLOCK_DIM == BLOCK_DIM - 1 {
+            &border_row
+        } else {
+            &inner_row
+        };
+        let sigma_row = py / BLOCK_DIM * xsize_blocks;
+        for x in (0..width).step_by(BLOCK_DIM) {
+            let center = (py + pad) * stride + x + pad;
+            let start = row * width + x;
+            let inverse = inv_sigma[sigma_row + x / BLOCK_DIM];
+            if inverse == 0.0 || inverse < jxl_simd::K_MIN_SIGMA {
+                for (dst, src) in out.iter_mut().zip(planes) {
+                    dst[start..start + BLOCK_DIM].copy_from_slice(&src[center..center + BLOCK_DIM]);
+                }
+                continue;
+            }
+            let effective = scale.map(|s| inverse * s);
+            let block = |c: usize, start: usize| -> &[f32; BLOCK_DIM] {
+                planes[c][start..start + BLOCK_DIM].try_into().unwrap()
+            };
+            let reference = plus.map(|offset| {
+                let i = center.wrapping_add_signed(offset);
+                [block(0, i), block(1, i), block(2, i)]
+            });
+            let mut sums = reference[0].map(|values| *values);
+            let mut weights = [1.0f32; BLOCK_DIM];
+            for (dy, dx) in EPF0_NEIGHBORS {
+                let neighbor = center.wrapping_add_signed(dy * stride as isize + dx);
+                let mut sad = [0.0; BLOCK_DIM];
+                for (offset, old) in plus.into_iter().zip(reference) {
+                    for c in 0..3 {
+                        let new = block(c, neighbor.wrapping_add_signed(offset));
+                        for lane in 0..BLOCK_DIM {
+                            sad[lane] += (old[c][lane] - new[lane]).abs() * EPF_CHANNEL_SCALE[c];
+                        }
+                    }
+                }
+                let weight =
+                    core::array::from_fn::<_, BLOCK_DIM, _>(|i| epf_weight(sad[i], effective[i]));
+                for i in 0..BLOCK_DIM {
+                    weights[i] += weight[i];
+                }
+                for c in 0..3 {
+                    let next = block(c, neighbor);
+                    for i in 0..BLOCK_DIM {
+                        sums[c][i] += weight[i] * next[i];
+                    }
+                }
+            }
+            let recip = weights.map(|weight| 1.0 / weight);
+            for (dst, sum) in out.iter_mut().zip(sums) {
+                for i in 0..BLOCK_DIM {
+                    dst[start + i] = sum[i] * recip[i];
+                }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn epf_step0_scalar(
+    padded_planes: [&[f32]; 3],
+    inv_sigma: &[f32],
+    xsize_blocks: usize,
+    width: usize,
+    py_start: usize,
+    rows: usize,
+    in_stride: usize,
+    pad: usize,
+    out_x: &mut [f32],
+    out_y: &mut [f32],
+    out_b: &mut [f32],
+    sigma_params: Option<EpfSigmaParams>,
+) {
+    let sp = sigma_params.unwrap_or_default();
+    let base_sm = sp.pass0_sigma_scale * 1.65;
 
     for row in 0..rows {
         let py = py_start + row;
@@ -304,7 +603,7 @@ pub(crate) fn epf_step0_strip(
                 continue;
             }
 
-            let sm = base_sm * border_mul(px, py);
+            let sm = base_sm * border_mul_with(px, py, sp.border_sad_mul);
             let eff_inv_sigma = is * sm;
 
             // Coordinates in padded-buffer space
@@ -356,7 +655,7 @@ pub fn epf_step0_strip_free(
     out_y: &mut [f32],
     out_b: &mut [f32],
 ) {
-    epf_step0_strip(
+    epf_step0_strip_with_sigma(
         padded_planes,
         inv_sigma,
         xsize_blocks,
@@ -368,6 +667,7 @@ pub fn epf_step0_strip_free(
         out_x,
         out_y,
         out_b,
+        None,
     );
 }
 
@@ -383,7 +683,7 @@ pub fn epf_step0_strip_free(
 /// split into strips of `EPF_STRIP_H` rows and processed in parallel. Strip
 /// boundaries are aligned to `BLOCK_DIM` so `border_mul` produces identical
 /// results — floating-point output is bit-exact with the serial path.
-#[allow(clippy::too_many_arguments)]
+#[allow(dead_code, clippy::too_many_arguments)]
 fn epf_step0(
     padded_planes: &[Vec<f32>; 3],
     inv_sigma: &[f32],
@@ -393,6 +693,31 @@ fn epf_step0(
     in_stride: usize,
     pad: usize,
     budget: Option<&Arc<MemoryBudget>>,
+) -> Result<[Vec<f32>; 3]> {
+    epf_step0_with_sigma(
+        padded_planes,
+        inv_sigma,
+        xsize_blocks,
+        width,
+        height,
+        in_stride,
+        pad,
+        budget,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn epf_step0_with_sigma(
+    padded_planes: &[Vec<f32>; 3],
+    inv_sigma: &[f32],
+    xsize_blocks: usize,
+    width: usize,
+    height: usize,
+    in_stride: usize,
+    pad: usize,
+    budget: Option<&Arc<MemoryBudget>>,
+    sigma_params: Option<EpfSigmaParams>,
 ) -> Result<[Vec<f32>; 3]> {
     // Three w*h f32 planes — transient against the budget. They live only for
     // this `epf_step0` call (the caller `apply_epf` then swaps them into
@@ -442,7 +767,7 @@ fn epf_step0(
             .for_each(|(strip_idx, ((cx, cy), cb))| {
                 let py_start = strip_idx * strip_h;
                 let rows = (strip_h).min(height - py_start);
-                epf_step0_strip(
+                epf_step0_strip_with_sigma(
                     pad_slices,
                     inv_sigma,
                     xsize_blocks,
@@ -454,6 +779,7 @@ fn epf_step0(
                     cx,
                     cy,
                     cb,
+                    sigma_params,
                 );
             });
     }
@@ -461,7 +787,7 @@ fn epf_step0(
     #[cfg(not(feature = "parallel"))]
     {
         let [ref mut ox, ref mut oy, ref mut ob] = output;
-        epf_step0_strip(
+        epf_step0_strip_with_sigma(
             pad_slices,
             inv_sigma,
             xsize_blocks,
@@ -473,10 +799,79 @@ fn epf_step0(
             ox,
             oy,
             ob,
+            sigma_params,
         );
     }
 
     Ok(output)
+}
+
+/// Parallel strip-dispatched EPF Step 0 writing directly into pre-allocated slices `out_x/y/b`.
+#[allow(clippy::too_many_arguments)]
+fn epf_step0_into_with_sigma(
+    padded_planes: [&[f32]; 3],
+    inv_sigma: &[f32],
+    xsize_blocks: usize,
+    width: usize,
+    rows: usize,
+    in_stride: usize,
+    pad: usize,
+    out_x: &mut [f32],
+    out_y: &mut [f32],
+    out_b: &mut [f32],
+    sigma_params: Option<EpfSigmaParams>,
+) {
+    #[cfg(feature = "parallel")]
+    {
+        use rayon::prelude::*;
+        let strip_h = EPF_STRIP_H;
+        let stride_out = strip_h * width;
+        let chunks_x: Vec<&mut [f32]> = out_x.par_chunks_mut(stride_out).collect();
+        let chunks_y: Vec<&mut [f32]> = out_y.par_chunks_mut(stride_out).collect();
+        let chunks_b: Vec<&mut [f32]> = out_b.par_chunks_mut(stride_out).collect();
+
+        chunks_x
+            .into_par_iter()
+            .zip(chunks_y.into_par_iter())
+            .zip(chunks_b.into_par_iter())
+            .enumerate()
+            .for_each(|(strip_idx, ((cx, cy), cb))| {
+                let py_start = strip_idx * strip_h;
+                let strip_rows = strip_h.min(rows - py_start);
+                epf_step0_strip_with_sigma(
+                    padded_planes,
+                    inv_sigma,
+                    xsize_blocks,
+                    width,
+                    py_start,
+                    strip_rows,
+                    in_stride,
+                    pad,
+                    cx,
+                    cy,
+                    cb,
+                    sigma_params,
+                );
+            });
+    }
+
+    #[cfg(not(feature = "parallel"))]
+    {
+        epf_step0_strip_with_sigma(
+            padded_planes,
+            inv_sigma,
+            xsize_blocks,
+            width,
+            0,
+            rows,
+            in_stride,
+            pad,
+            out_x,
+            out_y,
+            out_b,
+            sigma_params,
+        );
+    }
 }
 
 /// Strip-parallel wrapper for a SIMD EPF kernel (step 1 or step 2).
@@ -660,8 +1055,7 @@ fn sad_3x3_plus_padded_slices(
 ///
 /// Only the butteraugli loop (and tests in this module) call this;
 /// gated on the same set so non-loop builds don't trip dead-code warnings.
-#[cfg(any(test, feature = "butteraugli-loop"))]
-#[allow(clippy::too_many_arguments)]
+#[allow(dead_code, clippy::too_many_arguments)]
 pub(crate) fn apply_epf(
     planes: &mut [Vec<f32>; 3],
     quant_field: &[u8],
@@ -676,139 +1070,366 @@ pub(crate) fn apply_epf(
     visible_size: (usize, usize),
     budget: Option<&Arc<MemoryBudget>>,
 ) -> Result<()> {
+    apply_epf_with_sigma(
+        planes,
+        quant_field,
+        sharpness_map,
+        quant_scale,
+        epf_iters,
+        xsize_blocks,
+        ysize_blocks,
+        width,
+        height,
+        ac_strategy,
+        visible_size,
+        budget,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_epf_with_sigma(
+    planes: &mut [Vec<f32>; 3],
+    quant_field: &[u8],
+    sharpness_map: &[u8],
+    quant_scale: f32,
+    epf_iters: u32,
+    xsize_blocks: usize,
+    ysize_blocks: usize,
+    width: usize,
+    height: usize,
+    ac_strategy: &AcStrategyMap,
+    visible_size: (usize, usize),
+    budget: Option<&Arc<MemoryBudget>>,
+    sigma_params: Option<EpfSigmaParams>,
+) -> Result<()> {
     if epf_iters == 0 {
         return Ok(());
     }
-
-    let inv_sigma = compute_inv_sigma_map(
+    let inv_sigma = compute_inv_sigma_map_with_sigma(
         quant_field,
         sharpness_map,
         quant_scale,
         xsize_blocks,
         ysize_blocks,
         ac_strategy,
+        sigma_params,
     );
+    apply_epf_banded(
+        planes,
+        &inv_sigma,
+        epf_iters,
+        xsize_blocks,
+        width,
+        height,
+        visible_size,
+        budget,
+        sigma_params,
+    )
+}
 
-    // Step 0: heavy 5x5 plus (only at epf_iters >= 3)
-    // Max reach ±3 pixels (±2 neighbor + ±1 SAD extension)
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply_epf_banded(
+    planes: &mut [Vec<f32>; 3],
+    inv_sigma: &[f32],
+    epf_iters: u32,
+    xsize_blocks: usize,
+    width: usize,
+    height: usize,
+    visible_size: (usize, usize),
+    budget: Option<&Arc<MemoryBudget>>,
+    sigma_params: Option<EpfSigmaParams>,
+) -> Result<()> {
+    let sp = sigma_params.unwrap_or_default();
+    // Step 0: heavy 5x5 plus (only at epf_iters >= 3), banded in-place (`~19 MB` vs `293 MB` at 12 MP).
+    // Max reach ±3 pixels (±2 neighbor + ±1 SAD extension).
     if epf_iters >= 3 {
         let pad = 3;
         let in_stride = width + 2 * pad;
-        // Three padded f32 planes: stride * (height + 2*pad) each.
-        // W44-AUDIT-2: transient (not permanent) — these padded planes drop at the
-        // end of this `if` block, and `*planes = result` swaps in the new
-        // planes while dropping the old (net zero permanent delta). The prior
-        // `reserve_permanent_opt` leaked ~padded*12 bytes per call, which
-        // accumulated across buttloop iters (4 at e9) and blew the 2 GiB cap on
-        // 4 MP+ inputs at d>=4. See `compute_epf_sharpness`-callsite trace in
-        // the AUDIT-2 root-cause memo.
-        let padded_len = in_stride.saturating_mul(height + 2 * pad);
-        let _padded_guard =
-            MemoryBudget::reserve_opt(budget, (padded_len as u64).saturating_mul(4 * 3))?;
-        let padded: [Vec<f32>; 3] = core::array::from_fn(|c| {
-            pad_visible_plane(&planes[c], width, height, pad, visible_size)
-        });
-        let result = epf_step0(
-            &padded,
-            &inv_sigma,
-            xsize_blocks,
-            width,
-            height,
-            in_stride,
-            pad,
-            budget,
-        )?;
-        *planes = result;
+        let band_cap = EPF_BAND_H.min(height);
+        let band_padded_len = in_stride.saturating_mul(band_cap + 2 * pad);
+        let _step0_guard =
+            MemoryBudget::reserve_opt(budget, (band_padded_len as u64).saturating_mul(4 * 3))?;
+        let mut band_px = jxl_simd::vec_f32_dirty(band_padded_len);
+        let mut band_py = jxl_simd::vec_f32_dirty(band_padded_len);
+        let mut band_pb = jxl_simd::vec_f32_dirty(band_padded_len);
+        let mut prev_tail: [Vec<f32>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+        let mut prev_tail_y0 = 0usize;
+        let mut prev_tail_y1 = 0usize;
+
+        let mut y0 = 0usize;
+        while y0 < height {
+            let y1 = (y0 + EPF_BAND_H).min(height);
+            let rows = y1 - y0;
+            let cur_pad_len = in_stride * (rows + 2 * pad);
+            pad_visible_band_into(
+                &planes[0],
+                &prev_tail[0],
+                prev_tail_y0,
+                prev_tail_y1,
+                width,
+                y0,
+                rows,
+                pad,
+                visible_size,
+                &mut band_px[..cur_pad_len],
+            );
+            pad_visible_band_into(
+                &planes[1],
+                &prev_tail[1],
+                prev_tail_y0,
+                prev_tail_y1,
+                width,
+                y0,
+                rows,
+                pad,
+                visible_size,
+                &mut band_py[..cur_pad_len],
+            );
+            pad_visible_band_into(
+                &planes[2],
+                &prev_tail[2],
+                prev_tail_y0,
+                prev_tail_y1,
+                width,
+                y0,
+                rows,
+                pad,
+                visible_size,
+                &mut band_pb[..cur_pad_len],
+            );
+            if y1 < height {
+                let tail_rows = (pad + 8).min(y1);
+                let next_tail_y0 = y1 - tail_rows;
+                prev_tail = save_epf_tail_rows(
+                    planes,
+                    &prev_tail,
+                    prev_tail_y0,
+                    prev_tail_y1,
+                    width,
+                    next_tail_y0,
+                    y1,
+                );
+                prev_tail_y0 = next_tail_y0;
+                prev_tail_y1 = y1;
+            }
+            let by0 = y0 / BLOCK_DIM;
+            let by1 = y1 / BLOCK_DIM;
+            let band_sig = &inv_sigma[by0 * xsize_blocks..by1 * xsize_blocks];
+            let [ref mut px_out, ref mut py_out, ref mut pb_out] = *planes;
+            epf_step0_into_with_sigma(
+                [
+                    &band_px[..cur_pad_len],
+                    &band_py[..cur_pad_len],
+                    &band_pb[..cur_pad_len],
+                ],
+                band_sig,
+                xsize_blocks,
+                width,
+                rows,
+                in_stride,
+                pad,
+                &mut px_out[y0 * width..y1 * width],
+                &mut py_out[y0 * width..y1 * width],
+                &mut pb_out[y0 * width..y1 * width],
+                sigma_params,
+            );
+            y0 = y1;
+        }
     }
 
-    let n = width * height;
-
-    // Step 1 / EPF1: medium 3x3 cross with multi-point SAD (epf_iters >= 1)
-    // Max reach ±2 pixels (±1 neighbor + ±1 SAD extension)
-    // libjxl dec_cache.cc:164: if (lf.epf_iters >= 1) AddStage(EPF1)
-    // EPF1 always runs when EPF is enabled — it's the primary smoothing step.
+    // Step 1 / EPF1: medium 3x3 cross with multi-point SAD (epf_iters >= 1), banded in-place.
+    // Max reach ±2 pixels (±1 neighbor + ±1 SAD extension).
     if epf_iters >= 1 {
         let pad = 2;
         let in_stride = width + 2 * pad;
-        let padded_len = in_stride.saturating_mul(height + 2 * pad);
-        // W44-AUDIT-2: transient — three padded planes (in scope only for this
-        // `if`) and three out planes (swapped into `planes` while old planes
-        // drop, net zero permanent). Was `reserve_permanent_opt` which leaked
-        // ~150 MB per call on 4 MP inputs and accumulated across buttloop iters.
-        let _step1_guard = MemoryBudget::reserve_opt(
-            budget,
-            (padded_len as u64)
-                .saturating_mul(4 * 3)
-                .saturating_add((n as u64).saturating_mul(4 * 3)),
-        )?;
-        let padded_x = pad_visible_plane(&planes[0], width, height, pad, visible_size);
-        let padded_y = pad_visible_plane(&planes[1], width, height, pad, visible_size);
-        let padded_b = pad_visible_plane(&planes[2], width, height, pad, visible_size);
-        let mut out_x = jxl_simd::vec_f32_dirty(n);
-        let mut out_y = jxl_simd::vec_f32_dirty(n);
-        let mut out_b = jxl_simd::vec_f32_dirty(n);
-        epf_simd_strip_parallel(
-            jxl_simd::epf_step1,
-            &padded_x,
-            &padded_y,
-            &padded_b,
-            &mut out_x,
-            &mut out_y,
-            &mut out_b,
-            &inv_sigma,
-            xsize_blocks,
-            width,
-            height,
-            in_stride,
-            pad,
-            1.65, // sigma_scale for step 1
-            EPF_BORDER_SAD_MUL,
-        );
-        planes[0] = out_x;
-        planes[1] = out_y;
-        planes[2] = out_b;
+        let band_cap = EPF_BAND_H.min(height);
+        let band_padded_len = in_stride.saturating_mul(band_cap + 2 * pad);
+        let _step1_guard =
+            MemoryBudget::reserve_opt(budget, (band_padded_len as u64).saturating_mul(4 * 3))?;
+        let mut band_px = jxl_simd::vec_f32_dirty(band_padded_len);
+        let mut band_py = jxl_simd::vec_f32_dirty(band_padded_len);
+        let mut band_pb = jxl_simd::vec_f32_dirty(band_padded_len);
+        let mut prev_tail: [Vec<f32>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+        let mut prev_tail_y0 = 0usize;
+        let mut prev_tail_y1 = 0usize;
+
+        let mut y0 = 0usize;
+        while y0 < height {
+            let y1 = (y0 + EPF_BAND_H).min(height);
+            let rows = y1 - y0;
+            let cur_pad_len = in_stride * (rows + 2 * pad);
+            pad_visible_band_into(
+                &planes[0],
+                &prev_tail[0],
+                prev_tail_y0,
+                prev_tail_y1,
+                width,
+                y0,
+                rows,
+                pad,
+                visible_size,
+                &mut band_px[..cur_pad_len],
+            );
+            pad_visible_band_into(
+                &planes[1],
+                &prev_tail[1],
+                prev_tail_y0,
+                prev_tail_y1,
+                width,
+                y0,
+                rows,
+                pad,
+                visible_size,
+                &mut band_py[..cur_pad_len],
+            );
+            pad_visible_band_into(
+                &planes[2],
+                &prev_tail[2],
+                prev_tail_y0,
+                prev_tail_y1,
+                width,
+                y0,
+                rows,
+                pad,
+                visible_size,
+                &mut band_pb[..cur_pad_len],
+            );
+            if y1 < height {
+                let tail_rows = (pad + 8).min(y1);
+                let next_tail_y0 = y1 - tail_rows;
+                prev_tail = save_epf_tail_rows(
+                    planes,
+                    &prev_tail,
+                    prev_tail_y0,
+                    prev_tail_y1,
+                    width,
+                    next_tail_y0,
+                    y1,
+                );
+                prev_tail_y0 = next_tail_y0;
+                prev_tail_y1 = y1;
+            }
+            let by0 = y0 / BLOCK_DIM;
+            let by1 = y1 / BLOCK_DIM;
+            let band_sig = &inv_sigma[by0 * xsize_blocks..by1 * xsize_blocks];
+            let [ref mut px_out, ref mut py_out, ref mut pb_out] = *planes;
+            epf_simd_strip_parallel(
+                jxl_simd::epf_step1,
+                &band_px[..cur_pad_len],
+                &band_py[..cur_pad_len],
+                &band_pb[..cur_pad_len],
+                &mut px_out[y0 * width..y1 * width],
+                &mut py_out[y0 * width..y1 * width],
+                &mut pb_out[y0 * width..y1 * width],
+                band_sig,
+                xsize_blocks,
+                width,
+                rows,
+                in_stride,
+                pad,
+                1.65, // sigma_scale for step 1
+                sp.border_sad_mul,
+            );
+            y0 = y1;
+        }
     }
 
-    // Step 2 / EPF2: light 3x3 cross with single-pixel SAD (epf_iters >= 2)
-    // Max reach ±1 pixel (±1 neighbor, no SAD extension)
-    // libjxl dec_cache.cc:165: if (lf.epf_iters >= 2) AddStage(EPF2)
+    // Step 2 / EPF2: light 3x3 cross with single-pixel SAD (epf_iters >= 2), banded in-place.
+    // Max reach ±1 pixel (±1 neighbor, no SAD extension).
     if epf_iters >= 2 {
         let pad = 1;
         let in_stride = width + 2 * pad;
-        let padded_len = in_stride.saturating_mul(height + 2 * pad);
-        // W44-AUDIT-2: transient (see step-1 comment above for rationale).
-        let _step2_guard = MemoryBudget::reserve_opt(
-            budget,
-            (padded_len as u64)
-                .saturating_mul(4 * 3)
-                .saturating_add((n as u64).saturating_mul(4 * 3)),
-        )?;
-        let padded_x = pad_visible_plane(&planes[0], width, height, pad, visible_size);
-        let padded_y = pad_visible_plane(&planes[1], width, height, pad, visible_size);
-        let padded_b = pad_visible_plane(&planes[2], width, height, pad, visible_size);
-        let mut out_x = jxl_simd::vec_f32_dirty(n);
-        let mut out_y = jxl_simd::vec_f32_dirty(n);
-        let mut out_b = jxl_simd::vec_f32_dirty(n);
-        epf_simd_strip_parallel(
-            jxl_simd::epf_step2,
-            &padded_x,
-            &padded_y,
-            &padded_b,
-            &mut out_x,
-            &mut out_y,
-            &mut out_b,
-            &inv_sigma,
-            xsize_blocks,
-            width,
-            height,
-            in_stride,
-            pad,
-            EPF_PASS2_SIGMA_SCALE * 1.65, // sigma_scale for step 2
-            EPF_BORDER_SAD_MUL,
-        );
-        planes[0] = out_x;
-        planes[1] = out_y;
-        planes[2] = out_b;
+        let band_cap = EPF_BAND_H.min(height);
+        let band_padded_len = in_stride.saturating_mul(band_cap + 2 * pad);
+        let _step2_guard =
+            MemoryBudget::reserve_opt(budget, (band_padded_len as u64).saturating_mul(4 * 3))?;
+        let mut band_px = jxl_simd::vec_f32_dirty(band_padded_len);
+        let mut band_py = jxl_simd::vec_f32_dirty(band_padded_len);
+        let mut band_pb = jxl_simd::vec_f32_dirty(band_padded_len);
+        let mut prev_tail: [Vec<f32>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+        let mut prev_tail_y0 = 0usize;
+        let mut prev_tail_y1 = 0usize;
+
+        let mut y0 = 0usize;
+        while y0 < height {
+            let y1 = (y0 + EPF_BAND_H).min(height);
+            let rows = y1 - y0;
+            let cur_pad_len = in_stride * (rows + 2 * pad);
+            pad_visible_band_into(
+                &planes[0],
+                &prev_tail[0],
+                prev_tail_y0,
+                prev_tail_y1,
+                width,
+                y0,
+                rows,
+                pad,
+                visible_size,
+                &mut band_px[..cur_pad_len],
+            );
+            pad_visible_band_into(
+                &planes[1],
+                &prev_tail[1],
+                prev_tail_y0,
+                prev_tail_y1,
+                width,
+                y0,
+                rows,
+                pad,
+                visible_size,
+                &mut band_py[..cur_pad_len],
+            );
+            pad_visible_band_into(
+                &planes[2],
+                &prev_tail[2],
+                prev_tail_y0,
+                prev_tail_y1,
+                width,
+                y0,
+                rows,
+                pad,
+                visible_size,
+                &mut band_pb[..cur_pad_len],
+            );
+            if y1 < height {
+                let tail_rows = (pad + 8).min(y1);
+                let next_tail_y0 = y1 - tail_rows;
+                prev_tail = save_epf_tail_rows(
+                    planes,
+                    &prev_tail,
+                    prev_tail_y0,
+                    prev_tail_y1,
+                    width,
+                    next_tail_y0,
+                    y1,
+                );
+                prev_tail_y0 = next_tail_y0;
+                prev_tail_y1 = y1;
+            }
+            let by0 = y0 / BLOCK_DIM;
+            let by1 = y1 / BLOCK_DIM;
+            let band_sig = &inv_sigma[by0 * xsize_blocks..by1 * xsize_blocks];
+            let [ref mut px_out, ref mut py_out, ref mut pb_out] = *planes;
+            epf_simd_strip_parallel(
+                jxl_simd::epf_step2,
+                &band_px[..cur_pad_len],
+                &band_py[..cur_pad_len],
+                &band_pb[..cur_pad_len],
+                &mut px_out[y0 * width..y1 * width],
+                &mut py_out[y0 * width..y1 * width],
+                &mut pb_out[y0 * width..y1 * width],
+                band_sig,
+                xsize_blocks,
+                width,
+                rows,
+                in_stride,
+                pad,
+                sp.pass2_sigma_scale * 1.65, // sigma_scale for step 2
+                sp.border_sad_mul,
+            );
+            y0 = y1;
+        }
     }
     Ok(())
 }
@@ -833,10 +1454,12 @@ fn apply_epf_with_scratch(
     scratch_b: &mut Vec<f32>,
     padded_scratch: &mut [Vec<f32>; 3],
     budget: Option<&Arc<MemoryBudget>>,
+    sigma_params: Option<EpfSigmaParams>,
 ) -> Result<()> {
     if epf_iters == 0 {
         return Ok(());
     }
+    let sp = sigma_params.unwrap_or_default();
 
     // Step 0: heavy 5x5 plus (only at epf_iters >= 3)
     // Max reach ±3 pixels
@@ -851,7 +1474,7 @@ fn apply_epf_with_scratch(
             MemoryBudget::reserve_opt(budget, (padded_len as u64).saturating_mul(4 * 3))?;
         let padded: [Vec<f32>; 3] =
             core::array::from_fn(|c| pad_plane(&planes[c], width, height, pad));
-        let result = epf_step0(
+        let result = epf_step0_with_sigma(
             &padded,
             inv_sigma,
             xsize_blocks,
@@ -860,6 +1483,7 @@ fn apply_epf_with_scratch(
             in_stride,
             pad,
             budget,
+            sigma_params,
         )?;
         *planes = result;
     }
@@ -894,7 +1518,7 @@ fn apply_epf_with_scratch(
             in_stride,
             pad,
             1.65,
-            EPF_BORDER_SAD_MUL,
+            sp.border_sad_mul,
         );
         core::mem::swap(&mut planes[0], scratch_x);
         core::mem::swap(&mut planes[1], scratch_y);
@@ -929,8 +1553,8 @@ fn apply_epf_with_scratch(
             height,
             in_stride,
             pad,
-            EPF_PASS2_SIGMA_SCALE * 1.65,
-            EPF_BORDER_SAD_MUL,
+            sp.pass2_sigma_scale * 1.65,
+            sp.border_sad_mul,
         );
         core::mem::swap(&mut planes[0], scratch_x);
         core::mem::swap(&mut planes[1], scratch_y);
@@ -1117,13 +1741,14 @@ pub(crate) fn compute_epf_sharpness(
         }
 
         let uniform_sharpness = vec![sharpness_val; nblocks];
-        let inv_sigma = compute_inv_sigma_map(
+        let inv_sigma = compute_inv_sigma_map_with_sigma(
             quant_field,
             &uniform_sharpness,
             params.scale,
             xsize_blocks,
             ysize_blocks,
             ac_strategy,
+            params.epf_sigma,
         );
         apply_epf_with_scratch(
             &mut recon,
@@ -1137,6 +1762,7 @@ pub(crate) fn compute_epf_sharpness(
             &mut scratch_b,
             &mut padded_scratch,
             budget,
+            params.epf_sigma,
         )?;
 
         error_maps.push(compute_block_l2_errors(
@@ -1177,8 +1803,7 @@ pub(crate) fn compute_epf_sharpness(
                 .unwrap();
         }
         for c in 0..3 {
-            f.write_all(bytemuck::cast_slice(&original_xyb[c][..]))
-                .unwrap();
+            f.write_all(bytemuck::cast_slice(original_xyb[c])).unwrap();
         }
     }
 
@@ -1882,5 +2507,144 @@ mod tests {
         assert!(mask1x1_is_smooth_enough_to_skip_sharpness(&at_threshold));
         let just_below: Vec<f32> = vec![EPF_AUTO_SMOOTH_MASK_THRESHOLD - 0.1; 1024];
         assert!(!mask1x1_is_smooth_enough_to_skip_sharpness(&just_below));
+    }
+
+    #[test]
+    fn apply_epf_with_sigma_banded_matches_full_frame_bit_exact() {
+        // Tall non-mod-8 image (`vis = 37x603`, `padded = 40x608 > EPF_BAND_H = 512`)
+        // forces 2 bands AND non-mod-8 bottom reflection across all 3 EPF steps.
+        let (vis_w, vis_h) = (37usize, 603usize);
+        let (w, h) = (40usize, 608usize);
+        let xb = w / BLOCK_DIM;
+        let yb = h / BLOCK_DIM;
+        let n = w * h;
+
+        let mut init_planes: [Vec<f32>; 3] = core::array::from_fn(|_| vec![0.0f32; n]);
+        for y in 0..h {
+            for x in 0..w {
+                let i = y * w + x;
+                init_planes[0][i] = 0.03 * ((x as f32 * 0.41 + y as f32 * 0.17).sin());
+                init_planes[1][i] = 0.40
+                    + 0.25 * ((x as f32 * 0.29 - y as f32 * 0.13).cos())
+                    + 0.05 * (((x ^ y) & 7) as f32 - 3.5);
+                init_planes[2][i] = 0.35 + 0.15 * ((x as f32 * 0.19 + y as f32 * 0.23).sin());
+            }
+        }
+        let qf: Vec<u8> = (0..xb * yb).map(|i| 4 + ((i * 7) % 15) as u8).collect();
+        let sharp: Vec<u8> = (0..xb * yb).map(|i| ((i * 3) % 8) as u8).collect();
+        let acs = AcStrategyMap::new_dct8(xb, yb);
+        let sp = EpfSigmaParams::default();
+        let quant_scale = 0.08f32;
+        let inv_sigma =
+            compute_inv_sigma_map_with_sigma(&qf, &sharp, quant_scale, xb, yb, &acs, Some(sp));
+
+        for epf_iters in [1u32, 2u32, 3u32] {
+            let mut ref_planes = init_planes.clone();
+            if epf_iters >= 3 {
+                let pad = 3;
+                let in_stride = w + 2 * pad;
+                let padded: [Vec<f32>; 3] = core::array::from_fn(|c| {
+                    pad_visible_plane(&ref_planes[c], w, h, pad, (vis_w, vis_h))
+                });
+                ref_planes = epf_step0_with_sigma(
+                    &padded,
+                    &inv_sigma,
+                    xb,
+                    w,
+                    h,
+                    in_stride,
+                    pad,
+                    None,
+                    Some(sp),
+                )
+                .unwrap();
+            }
+            if epf_iters >= 1 {
+                let pad = 2;
+                let in_stride = w + 2 * pad;
+                let px = pad_visible_plane(&ref_planes[0], w, h, pad, (vis_w, vis_h));
+                let py = pad_visible_plane(&ref_planes[1], w, h, pad, (vis_w, vis_h));
+                let pb = pad_visible_plane(&ref_planes[2], w, h, pad, (vis_w, vis_h));
+                let mut ox = vec![0.0f32; n];
+                let mut oy = vec![0.0f32; n];
+                let mut ob = vec![0.0f32; n];
+                epf_simd_strip_parallel(
+                    jxl_simd::epf_step1,
+                    &px,
+                    &py,
+                    &pb,
+                    &mut ox,
+                    &mut oy,
+                    &mut ob,
+                    &inv_sigma,
+                    xb,
+                    w,
+                    h,
+                    in_stride,
+                    pad,
+                    1.65,
+                    sp.border_sad_mul,
+                );
+                ref_planes = [ox, oy, ob];
+            }
+            if epf_iters >= 2 {
+                let pad = 1;
+                let in_stride = w + 2 * pad;
+                let px = pad_visible_plane(&ref_planes[0], w, h, pad, (vis_w, vis_h));
+                let py = pad_visible_plane(&ref_planes[1], w, h, pad, (vis_w, vis_h));
+                let pb = pad_visible_plane(&ref_planes[2], w, h, pad, (vis_w, vis_h));
+                let mut ox = vec![0.0f32; n];
+                let mut oy = vec![0.0f32; n];
+                let mut ob = vec![0.0f32; n];
+                epf_simd_strip_parallel(
+                    jxl_simd::epf_step2,
+                    &px,
+                    &py,
+                    &pb,
+                    &mut ox,
+                    &mut oy,
+                    &mut ob,
+                    &inv_sigma,
+                    xb,
+                    w,
+                    h,
+                    in_stride,
+                    pad,
+                    sp.pass2_sigma_scale * 1.65,
+                    sp.border_sad_mul,
+                );
+                ref_planes = [ox, oy, ob];
+            }
+
+            let mut banded_planes = init_planes.clone();
+            apply_epf_with_sigma(
+                &mut banded_planes,
+                &qf,
+                &sharp,
+                quant_scale,
+                epf_iters,
+                xb,
+                yb,
+                w,
+                h,
+                &acs,
+                (vis_w, vis_h),
+                None,
+                Some(sp),
+            )
+            .unwrap();
+
+            for c in 0..3 {
+                for i in 0..n {
+                    assert_eq!(
+                        banded_planes[c][i].to_bits(),
+                        ref_planes[c][i].to_bits(),
+                        "epf_iters={epf_iters} c={c} i={i}: banded={} ref={}",
+                        banded_planes[c][i],
+                        ref_planes[c][i]
+                    );
+                }
+            }
+        }
     }
 }

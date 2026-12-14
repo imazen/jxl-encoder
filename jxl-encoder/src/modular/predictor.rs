@@ -253,10 +253,20 @@ impl Neighbors {
     /// - toptop: `y>1 ? toptop_row[x] : top`
     #[inline]
     pub fn gather(channel: &Channel, x: usize, y: usize) -> Self {
+        Self::gather_in_row(channel, x, y, None)
+    }
+
+    #[inline]
+    pub(crate) fn gather_in_row(
+        channel: &Channel,
+        x: usize,
+        y: usize,
+        history: Option<&[RowPredictorSample; 2]>,
+    ) -> Self {
         let width = channel.width();
 
         let w = if x > 0 {
-            channel.get(x - 1, y)
+            history.map_or_else(|| channel.get(x - 1, y), |h| h[0].level)
         } else if y > 0 {
             channel.get(0, y - 1)
         } else {
@@ -277,7 +287,11 @@ impl Neighbors {
             n
         };
 
-        let ww = if x > 1 { channel.get(x - 2, y) } else { w };
+        let ww = if x > 1 {
+            history.map_or_else(|| channel.get(x - 2, y), |h| h[1].level)
+        } else {
+            w
+        };
 
         let nn = if y > 1 { channel.get(x, y - 2) } else { n };
 
@@ -497,9 +511,38 @@ fn weighted_average(
     (sum * DIVLOOKUP[(weight_sum - 1) as usize] as i64) >> 24
 }
 
+/// The sample and exact weighted-predictor update produced by a row path.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct RowPredictorSample {
+    pub(crate) level: i32,
+    error: i32,
+    sub_errors: [u32; NUM_WP_PREDICTORS],
+}
+
+/// The predictor at one trellis transition, before the selected value is known.
+#[derive(Clone, Copy)]
+pub(crate) struct RowPredictorQuote {
+    prediction: [i64; NUM_WP_PREDICTORS],
+    weighted: i64,
+}
+
+impl RowPredictorQuote {
+    #[inline]
+    pub(crate) fn sample_update(self, level: i32) -> RowPredictorSample {
+        let value = add_bits(level);
+        RowPredictorSample {
+            level,
+            error: (self.weighted - value) as i32,
+            sub_errors: self
+                .prediction
+                .map(|p| (((p - value).abs() + PREDICTION_ROUND) >> PRED_EXTRA_BITS) as u32),
+        }
+    }
+}
+
 /// Full weighted predictor state for adaptive prediction.
 /// Matches libjxl/jxl-rs implementation for encoding parity.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct WeightedPredictorState {
     /// Current predictions from each sub-predictor.
     prediction: [i64; NUM_WP_PREDICTORS],
@@ -515,6 +558,225 @@ pub struct WeightedPredictorState {
 }
 
 impl WeightedPredictorState {
+    #[cfg(all(
+        feature = "std",
+        feature = "ssim2-loop",
+        feature = "__internal_recon_hook"
+    ))]
+    pub(crate) fn same_history(&self, other: &Self) -> bool {
+        if self.error.len() != other.error.len()
+            || self.pred_errors_buffer.len() != other.pred_errors_buffer.len()
+        {
+            return false;
+        }
+        let stride = self.error.len() / 2;
+        let width = stride.saturating_sub(2);
+        let row0 = 0..width;
+        let row1 = stride..stride + width;
+        let e0 = 0..width * NUM_WP_PREDICTORS;
+        let e1 = stride * NUM_WP_PREDICTORS..(stride + width) * NUM_WP_PREDICTORS;
+        self.error[row0.clone()] == other.error[row0]
+            && self.error[row1.clone()] == other.error[row1]
+            && self.pred_errors_buffer[e0.clone()] == other.pred_errors_buffer[e0]
+            && self.pred_errors_buffer[e1.clone()] == other.pred_errors_buffer[e1]
+    }
+
+    /// Copy only the previous-row window `[start..end]` needed to start a
+    /// local quote on row `y`, avoiding a full-row state clone.
+    #[cfg(feature = "adaptive-rdo-polish")]
+    pub(crate) fn copy_prev_row_window(
+        &mut self,
+        src: &Self,
+        y: usize,
+        width: usize,
+        start: usize,
+        end: usize,
+    ) {
+        let prev = if y & 1 != 0 { width + 2 } else { 0 };
+        let range = prev + start..prev + end;
+        self.error[range.clone()].copy_from_slice(&src.error[range.clone()]);
+        let entries = range.start * NUM_WP_PREDICTORS..range.end * NUM_WP_PREDICTORS;
+        self.pred_errors_buffer[entries.clone()].copy_from_slice(&src.pred_errors_buffer[entries]);
+    }
+
+    /// Enter a local quote with only the two prefix columns `[end-2..end]`
+    /// whose `apply_sample` updates reach `cur_row[end-1]` or
+    /// `prev_row[end-1..=end]`. Earlier columns never affect `[end..]` on
+    /// `y` or any subsequent row in the same window.
+    #[cfg(feature = "adaptive-rdo-polish")]
+    pub(crate) fn restore_row_prefix_window(
+        &mut self,
+        next: &Self,
+        y: usize,
+        width: usize,
+        end: usize,
+    ) {
+        let current = if y & 1 != 0 { 0 } else { width + 2 };
+        for x in end.saturating_sub(2)..end {
+            let sample = RowPredictorSample {
+                level: 0,
+                error: next.error[current + x],
+                sub_errors: *next.get_errors_at_pos(current + x),
+            };
+            self.apply_sample(sample, x, y, width);
+        }
+    }
+
+    /// Carry the single east-boundary cell `col` of row `y` into the next row's
+    /// north-east tap (`pos_ne` at `x = col - 1`).
+    #[cfg(feature = "adaptive-rdo-polish")]
+    pub(crate) fn restore_row_suffix_cell(
+        &mut self,
+        next: &Self,
+        y: usize,
+        width: usize,
+        col: usize,
+    ) {
+        if col >= width {
+            return;
+        }
+        let current = if y & 1 != 0 { 0 } else { width + 2 };
+        let pos = current + col;
+        self.error[pos] = next.error[pos];
+        *self.get_errors_at_pos_mut(pos) = *next.get_errors_at_pos(pos);
+    }
+
+    /// Copy the invariant prefix `[0..end)` of `cur_row` and `[0..=end]` of
+    /// `prev_row` from the post-row snapshot `next` when re-walking a row from
+    /// column `end` inside `LocalDcRates::accept`.
+    #[cfg(feature = "adaptive-rdo-polish")]
+    pub(crate) fn copy_accepted_prefix_from(
+        &mut self,
+        next: &Self,
+        y: usize,
+        width: usize,
+        end: usize,
+    ) {
+        if end == 0 {
+            return;
+        }
+        let (cur_row, prev_row) = if y & 1 != 0 {
+            (0, width + 2)
+        } else {
+            (width + 2, 0)
+        };
+        let cur_range = cur_row..cur_row + end;
+        self.error[cur_range.clone()].copy_from_slice(&next.error[cur_range.clone()]);
+        let cur_entries = cur_range.start * NUM_WP_PREDICTORS..cur_range.end * NUM_WP_PREDICTORS;
+        self.pred_errors_buffer[cur_entries.clone()]
+            .copy_from_slice(&next.pred_errors_buffer[cur_entries]);
+
+        let prev_end = (end + 1).min(width);
+        let prev_range = prev_row..prev_row + prev_end;
+        self.error[prev_range.clone()].copy_from_slice(&next.error[prev_range.clone()]);
+        let prev_entries = prev_range.start * NUM_WP_PREDICTORS..prev_range.end * NUM_WP_PREDICTORS;
+        self.pred_errors_buffer[prev_entries.clone()]
+            .copy_from_slice(&next.pred_errors_buffer[prev_entries]);
+    }
+
+    /// Copy the converged suffix `[start..width)` of `cur_row` and `prev_row`
+    /// from `next` into `self` when an accepted row's walk stops early at `start`.
+    #[cfg(feature = "adaptive-rdo-polish")]
+    pub(crate) fn copy_accepted_suffix_from(
+        &mut self,
+        next: &Self,
+        y: usize,
+        width: usize,
+        start: usize,
+    ) {
+        if start >= width {
+            return;
+        }
+        let (cur_row, prev_row) = if y & 1 != 0 {
+            (0, width + 2)
+        } else {
+            (width + 2, 0)
+        };
+        let cur_range = cur_row + start..cur_row + width;
+        self.error[cur_range.clone()].copy_from_slice(&next.error[cur_range.clone()]);
+        let cur_entries = cur_range.start * NUM_WP_PREDICTORS..cur_range.end * NUM_WP_PREDICTORS;
+        self.pred_errors_buffer[cur_entries.clone()]
+            .copy_from_slice(&next.pred_errors_buffer[cur_entries]);
+
+        let prev_range = prev_row + start..prev_row + width;
+        self.error[prev_range.clone()].copy_from_slice(&next.error[prev_range.clone()]);
+        let prev_entries = prev_range.start * NUM_WP_PREDICTORS..prev_range.end * NUM_WP_PREDICTORS;
+        self.pred_errors_buffer[prev_entries.clone()]
+            .copy_from_slice(&next.pred_errors_buffer[prev_entries]);
+    }
+
+    /// True if column `x` on `cur_row(y)` differs from `next` in either
+    /// transmission error or sub-predictor errors.
+    #[cfg(feature = "adaptive-rdo-polish")]
+    #[inline]
+    pub(crate) fn cur_cell_differs(&self, next: &Self, x: usize, y: usize, width: usize) -> bool {
+        let cur_row = if y & 1 != 0 { 0 } else { width + 2 };
+        let pos = cur_row + x;
+        self.error[pos] != next.error[pos]
+            || self.get_errors_at_pos(pos) != next.get_errors_at_pos(pos)
+    }
+
+    /// Copy the modified span `[start..end)` of `cur_row(y)` and
+    /// `[start..=end]` (clamped to `width`) of `prev_row(y)` from `self` into `dst`.
+    #[cfg(feature = "adaptive-rdo-polish")]
+    pub(crate) fn copy_accepted_span_to(
+        &self,
+        dst: &mut Self,
+        y: usize,
+        width: usize,
+        start: usize,
+        end: usize,
+    ) {
+        if start >= end {
+            return;
+        }
+        let (cur_row, prev_row) = if y & 1 != 0 {
+            (0, width + 2)
+        } else {
+            (width + 2, 0)
+        };
+        let cur_range = cur_row + start..cur_row + end;
+        dst.error[cur_range.clone()].copy_from_slice(&self.error[cur_range.clone()]);
+        let cur_entries = cur_range.start * NUM_WP_PREDICTORS..cur_range.end * NUM_WP_PREDICTORS;
+        dst.pred_errors_buffer[cur_entries.clone()]
+            .copy_from_slice(&self.pred_errors_buffer[cur_entries]);
+
+        let prev_end = (end + 1).min(width);
+        let prev_range = prev_row + start..prev_row + prev_end;
+        dst.error[prev_range.clone()].copy_from_slice(&self.error[prev_range.clone()]);
+        let prev_entries = prev_range.start * NUM_WP_PREDICTORS..prev_range.end * NUM_WP_PREDICTORS;
+        dst.pred_errors_buffer[prev_entries.clone()]
+            .copy_from_slice(&self.pred_errors_buffer[prev_entries]);
+    }
+
+    /// Enter a local quote with the records left by the unchanged prefix.
+    /// The following row's snapshot contains the completed current row.
+    #[cfg(feature = "adaptive-rdo-polish")]
+    #[allow(dead_code)]
+    pub(crate) fn restore_row_prefix(&mut self, next: &Self, y: usize, width: usize, end: usize) {
+        let current = if y & 1 != 0 { 0 } else { width + 2 };
+        for x in 0..end {
+            let sample = RowPredictorSample {
+                level: 0,
+                error: next.error[current + x],
+                sub_errors: *next.get_errors_at_pos(current + x),
+            };
+            self.apply_sample(sample, x, y, width);
+        }
+    }
+
+    /// Carry the original suffix into the next row after a local quote.
+    /// Its effect on the previous row is outside the local rate window.
+    #[cfg(feature = "adaptive-rdo-polish")]
+    #[allow(dead_code)]
+    pub(crate) fn restore_row_suffix(&mut self, next: &Self, y: usize, width: usize, start: usize) {
+        let current = if y & 1 != 0 { 0 } else { width + 2 };
+        let range = current + start..current + width;
+        self.error[range.clone()].copy_from_slice(&next.error[range.clone()]);
+        let entries = range.start * NUM_WP_PREDICTORS..range.end * NUM_WP_PREDICTORS;
+        self.pred_errors_buffer[entries.clone()].copy_from_slice(&next.pred_errors_buffer[entries]);
+    }
+
     /// Creates a new weighted predictor state.
     pub fn new(params: &WeightedPredictorParams, xsize: usize) -> Self {
         let num_errors = (xsize + 2) * 2;
@@ -582,6 +844,15 @@ impl WeightedPredictorState {
         Self::new_with_budget(&WeightedPredictorParams::default(), xsize, budget)
     }
 
+    /// Begin an independent crop or LF group using the allocated row scratch.
+    #[cfg(feature = "std")]
+    pub(crate) fn clear(&mut self) {
+        self.prediction.fill(0);
+        self.pred = 0;
+        self.pred_errors_buffer.fill(0);
+        self.error.fill(0);
+    }
+
     /// Get all predictor errors for a given position (contiguous in memory).
     #[inline(always)]
     fn get_errors_at_pos(&self, pos: usize) -> &[u32; NUM_WP_PREDICTORS] {
@@ -610,6 +881,21 @@ impl WeightedPredictorState {
         xsize: usize,
         neighbors: &Neighbors,
     ) -> (i64, i32) {
+        self.predict_in_row(x, y, xsize, neighbors, None)
+    }
+
+    /// Preview a path with `[west, west-west]` while the buffers still hold
+    /// the state before this row. Earlier updates only touch columns west of
+    /// the three north taps, so the full prefix is unnecessary for prediction.
+    #[inline]
+    pub(crate) fn predict_in_row(
+        &mut self,
+        x: usize,
+        y: usize,
+        xsize: usize,
+        neighbors: &Neighbors,
+        history: Option<&[RowPredictorSample; 2]>,
+    ) -> (i64, i32) {
         let (cur_row, prev_row) = if y & 1 != 0 {
             (0, xsize + 2)
         } else {
@@ -623,6 +909,12 @@ impl WeightedPredictorState {
         let errors_n = self.get_errors_at_pos(pos_n);
         let errors_ne = self.get_errors_at_pos(pos_ne);
         let errors_nw = self.get_errors_at_pos(pos_nw);
+        let west_errors = history
+            .filter(|_| x > 0)
+            .map_or([0; NUM_WP_PREDICTORS], |h| h[0].sub_errors);
+        let west_west_errors = history
+            .filter(|_| x > 1)
+            .map_or([0; NUM_WP_PREDICTORS], |h| h[1].sub_errors);
 
         // Compute weights from errors
         let mut weights = [0u32; NUM_WP_PREDICTORS];
@@ -630,7 +922,10 @@ impl WeightedPredictorState {
             weights[i] = error_weight(
                 errors_n[i]
                     .wrapping_add(errors_ne[i])
-                    .wrapping_add(errors_nw[i]),
+                    .wrapping_add(errors_nw[i])
+                    .wrapping_add(west_errors[i])
+                    .wrapping_add(if pos_ne == pos_n { west_errors[i] } else { 0 })
+                    .wrapping_add(west_west_errors[i]),
                 self.params.w(i),
             );
         }
@@ -646,7 +941,7 @@ impl WeightedPredictorState {
         let te_w = if x == 0 {
             0
         } else {
-            self.error[cur_row + x - 1] as i64
+            i64::from(history.map_or_else(|| self.error[cur_row + x - 1], |h| h[0].error))
         };
         let te_n = self.error[pos_n] as i64;
         let te_nw = self.error[pos_nw] as i64;
@@ -693,27 +988,42 @@ impl WeightedPredictorState {
     /// Update error buffers after seeing actual value.
     #[inline]
     pub fn update_errors(&mut self, actual: i32, x: usize, y: usize, xsize: usize) {
+        self.apply_sample(self.sample_update(actual), x, y, xsize);
+    }
+
+    #[inline]
+    pub(crate) fn sample_update(&self, level: i32) -> RowPredictorSample {
+        self.row_quote().sample_update(level)
+    }
+
+    #[inline]
+    pub(crate) fn row_quote(&self) -> RowPredictorQuote {
+        RowPredictorQuote {
+            prediction: self.prediction,
+            weighted: self.pred,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn apply_sample(
+        &mut self,
+        sample: RowPredictorSample,
+        x: usize,
+        y: usize,
+        xsize: usize,
+    ) {
         let (cur_row, prev_row) = if y & 1 != 0 {
             (0, xsize + 2)
         } else {
             (xsize + 2, 0)
         };
-        let val = add_bits(actual);
-        self.error[cur_row + x] = (self.pred - val) as i32;
-
-        // Compute errors for all predictors
-        let mut errs = [0u32; NUM_WP_PREDICTORS];
-        for (err, &pred) in errs.iter_mut().zip(self.prediction.iter()) {
-            *err = (((pred - val).abs() + PREDICTION_ROUND) >> PRED_EXTRA_BITS) as u32;
-        }
-
-        // Write to current position
-        *self.get_errors_at_pos_mut(cur_row + x) = errs;
+        self.error[cur_row + x] = sample.error;
+        *self.get_errors_at_pos_mut(cur_row + x) = sample.sub_errors;
 
         // Update previous row position
         let prev_errors = self.get_errors_at_pos_mut(prev_row + x + 1);
-        for i in 0..NUM_WP_PREDICTORS {
-            prev_errors[i] = prev_errors[i].wrapping_add(errs[i]);
+        for (error, added) in prev_errors.iter_mut().zip(sample.sub_errors) {
+            *error = error.wrapping_add(added);
         }
     }
 
@@ -789,8 +1099,8 @@ pub fn pack_signed(value: i32) -> u32 {
 /// (`lib/jxl/pack_signed.h:30`); total over the whole `u32` range, where the
 /// previous form's `-((value / 2) as i32) - 1` overflowed near `u32::MAX`.
 #[inline]
-#[cfg(test)]
-pub fn unpack_signed(value: u32) -> i32 {
+#[cfg(any(test, all(feature = "std", feature = "__internal_recon_hook")))]
+pub(crate) fn unpack_signed(value: u32) -> i32 {
     ((value >> 1) ^ ((!value & 1).wrapping_sub(1))) as i32
 }
 

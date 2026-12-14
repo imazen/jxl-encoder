@@ -81,6 +81,9 @@ jxl-oxide-common = { git = "https://github.com/imazen/jxl-oxide.git", rev = "083
 # The JPEG reencoding API uses the paired native JPEG revision.
 zenjpeg = { git = "https://github.com/imazen/zenjpeg", rev = "318431b4052cd7577dd0412c72b678416b3e6511" }
 zenjxl-decoder = { git = "https://github.com/imazen/zenjxl-decoder", rev = "71cc45f4d1b1b7c5bcaef5a5c192378150c1cc6c" }
+# Pin the approved pre-allocation accounting API while 0.9.4 is unreleased.
+# A git revision also prevents unrelated local sibling WIP changing the build.
+butteraugli = { git = "https://github.com/imazen/butteraugli", rev = "855009f80a439653fe0ba1ffef7ba7ce654db063" }
 # Optional research backends retain the exact source revisions used by the
 # existing CI sibling manifest, without requiring adjacent mutable checkouts.
 butteraugli-gpu = { git = "https://github.com/imazen/zenmetrics", rev = "168bd59be8a483acee29a1c1fea34997d687ba1f" }
@@ -89,7 +92,5 @@ zensim-gpu = { git = "https://github.com/imazen/zenmetrics", rev = "168bd59be8a4
 zensim = { git = "https://github.com/imazen/zensimx", rev = "ef588fcc30b0bde3c4469aa0f2a298b38070cce5" }
 zenanalyze = { git = "https://github.com/imazen/zenanalyze", rev = "d21abbdd718ca7c9624eec32af57998bce28b91b" }
 zenpredict = { git = "https://github.com/imazen/zenanalyze", rev = "8bf61bc96ab05a7a88d2fa93c00cf0613eb24ae3" }
-# Temporary patch pointing to zenpixels PR #202 (`zenpsy-api` 0.1.1+ trimmed contract);
-# drop once `zenpsy-api` 0.1.2 is published on crates.io.
 zenpixels = { git = "https://github.com/imazen/zenpixels.git", rev = "9ffa42cea296873dfef0aadf81db8ae4c8620df9" }
 zenpsy-api = { git = "https://github.com/imazen/zenpixels.git", rev = "9ffa42cea296873dfef0aadf81db8ae4c8620df9" }

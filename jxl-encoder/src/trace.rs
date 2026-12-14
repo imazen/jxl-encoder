@@ -48,6 +48,7 @@
 //! trace_section!(end "FRAME_HEADER" @ writer);
 //! ```
 
+#![allow(dead_code)]
 #[cfg(feature = "trace-bitstream")]
 use std::cell::RefCell;
 #[cfg(feature = "trace-bitstream")]

@@ -528,7 +528,7 @@ fn run(cells: Vec<Cell>) {
         [
             ProgressiveMode::Single,
             ProgressiveMode::QuantizedAcFullAc,
-            ProgressiveMode::DcVlfLfAc,
+            ProgressiveMode::Quantized3Pass,
         ]
         .map(|progressive| Cell {
             progressive,
@@ -638,7 +638,7 @@ fn high_precision_alpha_large_quantizers_keep_native_planes() {
             [
                 ProgressiveMode::Single,
                 ProgressiveMode::QuantizedAcFullAc,
-                ProgressiveMode::DcVlfLfAc,
+                ProgressiveMode::Quantized3Pass,
             ]
             .map(|progressive| {
                 Cell {

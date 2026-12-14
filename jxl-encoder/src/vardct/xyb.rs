@@ -284,6 +284,7 @@ impl VarDctEncoder {
         padded_width: usize,
         padded_height: usize,
         linear_rgb: &[f32],
+        _stop: Option<&dyn enough::Stop>,
     ) -> crate::error::Result<(Vec<f32>, Vec<f32>, Vec<f32>)> {
         // Determine if we need a primaries-to-sRGB conversion.
         // The XYB opsin matrix is defined for sRGB/BT.709 primaries.
@@ -325,23 +326,34 @@ impl VarDctEncoder {
         // takes libjxl's own cube root so the opsin values match the reference
         // bit for bit; the zen strategies take the fastest variant that met the
         // accuracy budget.
+        #[cfg(feature = "std")]
+        let adaptive_cbrt = self.adaptive_rdo;
+        #[cfg(not(feature = "std"))]
+        let adaptive_cbrt = false;
+        // The adaptive RDO operating point spends seconds per frame on
+        // closed-loop decisions, so it takes the 3-ULP cube root instead of
+        // the fast 259-ULP default.
         let cbrt = if self.resolved_improvements.xyb_cbrt_libjxl_parity {
             jxl_simd::XybCubeRoot::Libjxl
+        } else if adaptive_cbrt {
+            jxl_simd::XybCubeRoot::MidP
         } else {
             ZEN_XYB_CBRT
         };
-        convert_rows_to_xyb(
-            cbrt,
-            width,
-            height,
-            padded_width,
-            linear_rgb,
-            primaries_matrix.as_ref(),
-            intensity_mul,
-            &mut xyb_x,
-            &mut xyb_y,
-            &mut xyb_b,
-        );
+        {
+            convert_rows_to_xyb(
+                cbrt,
+                width,
+                height,
+                padded_width,
+                linear_rgb,
+                primaries_matrix.as_ref(),
+                intensity_mul,
+                &mut xyb_x,
+                &mut xyb_y,
+                &mut xyb_b,
+            );
+        }
 
         // Pad bottom rows by copying the last row. Each channel's pad loop
         // is independent; run the three channels in parallel via rayon::scope

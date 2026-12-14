@@ -672,7 +672,8 @@ impl ColorEncoding {
     }
 
     /// Writes the color encoding to the bitstream.
-    pub fn write(&self, writer: &mut BitWriter) -> Result<()> {
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn write(&self, writer: &mut BitWriter) -> Result<()> {
         self.write_with_spec_default_fast_path(writer, true)
     }
 

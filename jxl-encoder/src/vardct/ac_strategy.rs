@@ -13,6 +13,7 @@
 //! Selection is based on entropy estimation: the strategy that yields the
 //! lowest estimated coded size (including information-loss penalty) wins.
 
+#![allow(clippy::needless_range_loop)]
 use super::ac_strategy_search::{
     find_best_16x16_transform, find_best_32x32_transform, find_best_64x64_transform,
     try_merge_16x16, try_merge_32x32, try_merge_dct64_halves,
@@ -26,16 +27,19 @@ use super::common::{
 };
 use super::dct::{
     dct_4x4_full, dct_4x4_full_lj, dct_4x8_full, dct_4x8_full_lj, dct_8x4_full, dct_8x4_full_lj,
-    dct_8x8, dct_8x16, dct_8x16_lj, dct_16x8, dct_16x8_lj, dct_16x16, dct_16x16_lj, dct_16x32,
-    dct_16x32_lj, dct_32x16, dct_32x16_lj, dct_32x32, dct_32x32_lj, dct_32x64, dct_32x64_lj,
-    dct_64x32, dct_64x32_lj, dct_64x64, dct_64x64_lj, dct2x2_transform, idct_4x4_full,
-    idct_4x4_full_lj, idct_4x8_full, idct_4x8_full_lj, idct_8x4_full, idct_8x4_full_lj, idct_8x8,
-    idct_8x16, idct_16x8, idct_16x16, idct_16x16_lj, idct_16x32, idct_16x32_lj, idct_32x16,
-    idct_32x16_lj, idct_32x32, idct_32x32_lj, idct_32x64, idct_32x64_lj, idct_64x32, idct_64x32_lj,
-    idct_64x64, idct_64x64_lj, identity_transform, inverse_dct2x2_transform,
+    dct_8x8, dct_8x16, dct_8x16_lj, dct_8x32, dct_8x32_lj, dct_16x8, dct_16x8_lj, dct_16x16,
+    dct_16x16_lj, dct_16x32, dct_16x32_lj, dct_32x8, dct_32x8_lj, dct_32x16, dct_32x16_lj,
+    dct_32x32, dct_32x32_lj, dct_32x64, dct_32x64_lj, dct_64x32, dct_64x32_lj, dct_64x64,
+    dct_64x64_lj, dct_64x128, dct_64x128_lj, dct_128x64, dct_128x64_lj, dct_128x128,
+    dct_128x128_lj, dct2x2_transform, idct_4x4_full, idct_4x4_full_lj, idct_4x8_full,
+    idct_4x8_full_lj, idct_8x4_full, idct_8x4_full_lj, idct_8x8, idct_8x16, idct_8x32,
+    idct_8x32_lj, idct_16x8, idct_16x16, idct_16x16_lj, idct_16x32, idct_16x32_lj, idct_32x8,
+    idct_32x8_lj, idct_32x16, idct_32x16_lj, idct_32x32, idct_32x32_lj, idct_32x64, idct_32x64_lj,
+    idct_64x32, idct_64x32_lj, idct_64x64, idct_64x64_lj, idct_64x128, idct_64x128_lj, idct_128x64,
+    idct_128x64_lj, idct_128x128, idct_128x128_lj, identity_transform, inverse_dct2x2_transform,
     inverse_identity_transform,
 };
-use super::quant::{dequant_weights, dequant_weights_full, quant_weights, quant_weights_full};
+use super::quant::{dequant_weights_full, quant_weights_full};
 use crate::effort::EffortProfile;
 #[cfg(feature = "__expert")]
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -153,11 +157,27 @@ pub(super) struct EntropyEstScratch {
     /// Assigned explicitly on every pool acquisition — never rely on
     /// the `new()` default for pooled instances.
     pub strict_dct_order: bool,
+    /// Optional custom Mode-6 dequantization tables for AC strategy cost estimation.
+    pub custom_dequant: Option<alloc::sync::Arc<super::quant::CustomDequantTables>>,
+    /// Disable Butteraugli's X-channel large-transform 1..4x penalty under SSIM2 tuning.
+    pub ssim2_no_x_pen: bool,
+    /// Pixel-domain loss norm exponent (`8` = Butteraugli L8 default, `4` = SSIM2 L4, `2` = L2).
+    pub ac_loss_norm_pow: u8,
+    /// Multiplier on `k_info_loss_mul` (used for L2/L4 SSIM2 RD balance; 1.0 = default).
+    pub ac_loss_scale: f32,
+    /// Mask exponent (`1.0` = standard Butteraugli mask, `0.5` = sqrt mask, `0.0` = unmasked).
+    pub ac_mask_pow: f32,
+    /// Enable DCT32X8 / DCT8X32 strip search under SSIM2 tuning.
+    pub enable_dct32x8: bool,
+    /// Entropy multiplier override for DCT32X8 / DCT8X32 (relative to `table.dct16x32`).
+    pub ent_mul_32x8: f32,
+    #[cfg(feature = "__external_metric")]
+    layout: Option<Box<isolated_layout::Scratch>>,
 }
 
 impl EntropyEstScratch {
     pub fn new() -> Self {
-        const MAX: usize = 4096; // DCT64x64
+        const MAX: usize = 16384; // DCT128x128
         Self {
             block: vec![0.0f32; 3 * MAX],
             error_coeffs: vec![0.0f32; MAX],
@@ -166,8 +186,74 @@ impl EntropyEstScratch {
             pixels_8x8: [[0.0; 64]; 3],
             pixels_8x8_pos: (usize::MAX, usize::MAX),
             strict_dct_order: false,
+            custom_dequant: None,
+            ssim2_no_x_pen: false,
+            ac_loss_norm_pow: 8,
+            ac_loss_scale: 1.0,
+            ac_mask_pow: 1.0,
+            enable_dct32x8: false,
+            ent_mul_32x8: 1.0,
+            #[cfg(feature = "__external_metric")]
+            layout: None,
         }
     }
+}
+
+/// Pure safe Rust L4 / L2 pixel-domain masked loss for SSIM2-aligned AC strategy search.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn pixel_domain_loss_lp(
+    pixel_error: &[f32],
+    mask: &[f32],
+    mask_row_base: usize,
+    mask_stride: usize,
+    mask_offset: f32,
+    block_width: usize,
+    block_height: usize,
+    norm_pow: u8,
+    mask_pow: f32,
+) -> f64 {
+    let mut sum = 0.0f64;
+    if norm_pow == 2 {
+        for py in 0..block_height {
+            let m_row = &mask
+                [mask_row_base + py * mask_stride..mask_row_base + py * mask_stride + block_width];
+            let e_row = &pixel_error[py * block_width..py * block_width + block_width];
+            let mut row_s = 0.0f32;
+            if mask_pow <= 0.01 {
+                let flat_m = 40.0 + mask_offset;
+                for x in 0..block_width {
+                    let m = flat_m * e_row[x];
+                    row_s += m * m;
+                }
+            } else if (mask_pow - 0.5).abs() < 0.05 {
+                for x in 0..block_width {
+                    let m = ((m_row[x] + mask_offset).max(0.0).sqrt() * 6.325) * e_row[x];
+                    row_s += m * m;
+                }
+            } else {
+                for x in 0..block_width {
+                    let m = (m_row[x] + mask_offset) * e_row[x];
+                    row_s += m * m;
+                }
+            }
+            sum += row_s as f64;
+        }
+    } else {
+        for py in 0..block_height {
+            let m_row = &mask
+                [mask_row_base + py * mask_stride..mask_row_base + py * mask_stride + block_width];
+            let e_row = &pixel_error[py * block_width..py * block_width + block_width];
+            let mut row_s = 0.0f32;
+            for x in 0..block_width {
+                let m = (m_row[x] + mask_offset) * e_row[x];
+                let m2 = m * m;
+                row_s += m2 * m2;
+            }
+            sum += row_s as f64;
+        }
+    }
+    sum
 }
 
 /// Raw strategy codes matching the C++ `AcStrategy::Type` enum.
@@ -192,31 +278,43 @@ pub const RAW_STRATEGY_AFV3: u8 = 15;
 pub const RAW_STRATEGY_DCT64X64: u8 = 16;
 pub const RAW_STRATEGY_DCT64X32: u8 = 17;
 pub const RAW_STRATEGY_DCT32X64: u8 = 18;
+pub const RAW_STRATEGY_DCT32X8: u8 = 19;
+pub const RAW_STRATEGY_DCT8X32: u8 = 20;
+pub const RAW_STRATEGY_DCT128X128: u8 = 21;
+pub const RAW_STRATEGY_DCT128X64: u8 = 22;
+pub const RAW_STRATEGY_DCT64X128: u8 = 23;
 
 /// Number of supported raw strategies.
-pub const NUM_RAW_STRATEGIES: usize = 19;
+pub const NUM_RAW_STRATEGIES: usize = 24;
 
 /// Strategy code as written to the bitstream (via `StrategyCode()`).
 /// These differ from raw strategy codes.
 /// From libjxl ac_strategy.h: DCT=0, IDENTITY=1, DCT2X2=2, DCT4X4=3, DCT16X16=4,
-/// DCT32X32=5, DCT16X8=6, DCT8X16=7, DCT32X16=10, DCT16X32=11, DCT4X8=12, DCT8X4=13,
-/// AFV0=14, AFV1=15, AFV2=16, AFV3=17, DCT64X64=18, DCT64X32=19, DCT32X64=20.
+/// DCT32X32=5, DCT16X8=6, DCT8X16=7, DCT32X8=8, DCT8X32=9, DCT32X16=10, DCT16X32=11,
+/// DCT4X8=12, DCT8X4=13, AFV0=14, AFV1=15, AFV2=16, AFV3=17,
+/// DCT64X64=18, DCT64X32=19, DCT32X64=20, DCT128X128=21, DCT128X64=22, DCT64X128=23.
 pub(crate) const STRATEGY_CODE_LUT: [u8; NUM_RAW_STRATEGIES] = [
-    0, 6, 7, 4, 5, 12, 13, 3, 1, 2, 10, 11, 14, 15, 16, 17, 18, 19, 20,
+    0, 6, 7, 4, 5, 12, 13, 3, 1, 2, 10, 11, 14, 15, 16, 17, 18, 19, 20, 8, 9, 21, 22, 23,
 ];
 
 /// Covered blocks in X direction for each raw strategy.
 /// IDENTITY, DCT2X2, DCT4X8, DCT8X4, DCT4X4, and AFV0-3 cover 1×1 blocks.
 /// DCT32X16 (32 rows × 16 cols): 2 cols × 4 rows of 8×8 blocks
 /// DCT16X32 (16 rows × 32 cols): 4 cols × 2 rows of 8×8 blocks
+/// DCT32X8 (32 rows × 8 cols): 1 col × 4 rows of 8×8 blocks
+/// DCT8X32 (8 rows × 32 cols): 4 cols × 1 row of 8×8 blocks
 /// DCT64X64: 8 cols × 8 rows. DCT64X32 (64r × 32c): 4 cols × 8 rows.
 /// DCT32X64 (32r × 64c): 8 cols × 4 rows.
-pub(crate) const COVERED_X: [usize; NUM_RAW_STRATEGIES] =
-    [1, 1, 2, 2, 4, 1, 1, 1, 1, 1, 2, 4, 1, 1, 1, 1, 8, 4, 8];
+/// DCT128X128: 16 cols × 16 rows. DCT128X64 (128r × 64c): 8 cols × 16 rows.
+/// DCT64X128 (64r × 128c): 16 cols × 8 rows.
+pub(crate) const COVERED_X: [usize; NUM_RAW_STRATEGIES] = [
+    1, 1, 2, 2, 4, 1, 1, 1, 1, 1, 2, 4, 1, 1, 1, 1, 8, 4, 8, 1, 4, 16, 8, 16,
+];
 
 /// Covered blocks in Y direction for each raw strategy.
-pub(crate) const COVERED_Y: [usize; NUM_RAW_STRATEGIES] =
-    [1, 2, 1, 2, 4, 1, 1, 1, 1, 1, 4, 2, 1, 1, 1, 1, 8, 8, 4];
+pub(crate) const COVERED_Y: [usize; NUM_RAW_STRATEGIES] = [
+    1, 2, 1, 2, 4, 1, 1, 1, 1, 1, 4, 2, 1, 1, 1, 1, 8, 8, 4, 4, 1, 16, 16, 8,
+];
 
 /// Per-block AC strategy map.
 ///
@@ -247,6 +345,23 @@ pub struct AcStrategyMap {
 }
 
 impl AcStrategyMap {
+    #[cfg(all(
+        feature = "std",
+        feature = "ssim2-loop",
+        feature = "__internal_recon_hook"
+    ))]
+    pub(super) fn copy_for_trial(&self) -> Self {
+        Self {
+            data: self.data.clone(),
+            xsize_blocks: self.xsize_blocks,
+            ysize_blocks: self.ysize_blocks,
+            win_x0: self.win_x0,
+            win_y0: self.win_y0,
+            win_w: self.win_w,
+            win_h: self.win_h,
+        }
+    }
+
     /// Create a new map filled with DCT8 (all blocks are first blocks).
     pub fn new_dct8(xsize_blocks: usize, ysize_blocks: usize) -> Self {
         // DCT8: raw_strategy=0, is_first=true → (0 << 1) | 1 = 1
@@ -287,6 +402,21 @@ impl AcStrategyMap {
             win_y0: y0,
             win_w: w,
             win_h: h,
+        }
+    }
+
+    /// Clone this map's backing tile window as a standalone `win_w × win_h` map
+    /// anchored at `(0, 0)`, avoiding a per-block `set()` rebuild.
+    #[cfg(feature = "adaptive-rdo-polish")]
+    pub(crate) fn rebased_to_origin(&self) -> Self {
+        Self {
+            data: self.data.clone(),
+            xsize_blocks: self.win_w,
+            ysize_blocks: self.win_h,
+            win_x0: 0,
+            win_y0: 0,
+            win_w: self.win_w,
+            win_h: self.win_h,
         }
     }
 
@@ -414,6 +544,35 @@ impl AcStrategyMap {
         }
     }
 
+    /// Set a block and all its covered sub-blocks inside a crop-local `AcStrategyMap`.
+    ///
+    /// Crop-local coordinates are offset by `(cbx0, cby0)` (aligned to 8-block tiles,
+    /// not 32-block AC groups), so valid full-frame transforms (`DCT128*`, shifted
+    /// `DCT64*`) can legitimately cross local multiples of `GROUP_DIM_IN_BLOCKS`.
+    /// Still bounds-checks against the crop grid (`xsize_blocks × ysize_blocks`);
+    /// `reconstruct_xyb` detects `crosses_32` and reconstructs cleanly in one band.
+    #[allow(dead_code)]
+    pub(crate) fn set_crop_local(&mut self, bx: usize, by: usize, raw_strategy: u8) {
+        let cx = COVERED_X[raw_strategy as usize];
+        let cy = COVERED_Y[raw_strategy as usize];
+        let crosses_image = bx + cx > self.xsize_blocks || by + cy > self.ysize_blocks;
+        debug_assert!(
+            !crosses_image,
+            "crop-local varblock extends past crop grid: bx={bx}, by={by}, raw_strategy={raw_strategy}, cx={cx}, cy={cy}, xsize_blocks={}, ysize_blocks={}",
+            self.xsize_blocks, self.ysize_blocks
+        );
+        if crosses_image {
+            return;
+        }
+        for iy in 0..cy {
+            for ix in 0..cx {
+                let is_first = (iy | ix) == 0;
+                let i = self.idx(bx + ix, by + iy);
+                self.data[i] = (raw_strategy << 1) | (is_first as u8);
+            }
+        }
+    }
+
     /// Get the raw packed byte at (bx, by).
     /// The byte is `(raw_strategy << 1) | is_first`.
     #[inline]
@@ -473,7 +632,6 @@ impl AcStrategyMap {
     /// - DCT16x16/DCT16x8/DCT8x16 → DCT8
     ///
     /// Returns true if a split occurred (block was a multi-block transform).
-    #[cfg(feature = "zensim-loop")]
     #[allow(dead_code)]
     pub fn split_one_level(&mut self, bx: usize, by: usize) -> bool {
         let (fx, fy, raw) = self.find_first_block(bx, by);
@@ -485,12 +643,17 @@ impl AcStrategyMap {
         }
 
         let sub = match raw {
+            RAW_STRATEGY_DCT128X128 | RAW_STRATEGY_DCT128X64 | RAW_STRATEGY_DCT64X128 => {
+                RAW_STRATEGY_DCT64X64
+            }
             RAW_STRATEGY_DCT64X64 | RAW_STRATEGY_DCT64X32 | RAW_STRATEGY_DCT32X64 => {
                 RAW_STRATEGY_DCT32X32
             }
             RAW_STRATEGY_DCT32X32 | RAW_STRATEGY_DCT32X16 | RAW_STRATEGY_DCT16X32 => {
                 RAW_STRATEGY_DCT16X16
             }
+            RAW_STRATEGY_DCT32X8 => RAW_STRATEGY_DCT16X8,
+            RAW_STRATEGY_DCT8X32 => RAW_STRATEGY_DCT8X16,
             RAW_STRATEGY_DCT16X16 | RAW_STRATEGY_DCT16X8 | RAW_STRATEGY_DCT8X16 => {
                 RAW_STRATEGY_DCT8
             }
@@ -850,10 +1013,13 @@ pub(super) fn entropy_mul_for_strategy(raw_strategy: u8, table: &EntropyMulTable
         // Larger transforms: use RAW values (libjxl TryMergeAcs uses raw entropy_mul)
         RAW_STRATEGY_DCT16X8 | RAW_STRATEGY_DCT8X16 => table.dct16x8,
         RAW_STRATEGY_DCT16X16 => table.dct16x16,
+        RAW_STRATEGY_DCT32X8 | RAW_STRATEGY_DCT8X32 => table.dct16x32,
         RAW_STRATEGY_DCT32X16 | RAW_STRATEGY_DCT16X32 => table.dct16x32,
         RAW_STRATEGY_DCT32X32 => table.dct32x32,
         RAW_STRATEGY_DCT64X32 | RAW_STRATEGY_DCT32X64 => table.dct64x32,
         RAW_STRATEGY_DCT64X64 => table.dct64x64,
+        RAW_STRATEGY_DCT128X64 | RAW_STRATEGY_DCT64X128 => table.dct64x32,
+        RAW_STRATEGY_DCT128X128 => table.dct64x64,
         _ => 1.0,
     }
 }
@@ -1094,14 +1260,17 @@ fn estimate_entropy_full_impl(
         let mask_row_base = pixel_y * mask1x1_stride + pixel_x;
 
         // Process per-channel entropy + pixel-domain loss via inline closure
+        let custom_dq = scratch.custom_dequant.as_deref();
         let mut process_channel =
             |c: usize, y_dct_ref: &[f32; 64], dct_out: Option<&mut [f32; 64]>| {
-                let weights: &[f32; 64] = quant_weights(RAW_STRATEGY_DCT8 as usize, c)
-                    .try_into()
-                    .unwrap();
-                let inv_wts: &[f32; 64] = dequant_weights(RAW_STRATEGY_DCT8 as usize, c)
-                    .try_into()
-                    .unwrap();
+                let weights: &[f32; 64] =
+                    super::quant::quant_weights_for(custom_dq, RAW_STRATEGY_DCT8 as usize, c)
+                        .try_into()
+                        .unwrap();
+                let inv_wts: &[f32; 64] =
+                    super::quant::dequant_weights_for(custom_dq, RAW_STRATEGY_DCT8 as usize, c)
+                        .try_into()
+                        .unwrap();
 
                 // W44-9 Sub-chunk B: optionally route through the explicit
                 // non-fused fallback (separate DCT + entropy) instead of the
@@ -1195,16 +1364,36 @@ fn estimate_entropy_full_impl(
                     }
                 }
                 let mask_offset = MASK_CHANNEL_OFFSET[c];
-                let mut channel_loss = jxl_simd::pixel_domain_loss(
-                    pixel_error_buf,
-                    mask,
-                    mask_row_base,
-                    mask1x1_stride,
-                    mask_offset,
-                    BLOCK_DIM,
-                    BLOCK_DIM,
-                );
-                channel_loss *= channel_loss_mul[c];
+                let norm_pow = scratch.ac_loss_norm_pow;
+                let channel_loss = if norm_pow == 8 {
+                    jxl_simd::pixel_domain_loss(
+                        pixel_error_buf,
+                        mask,
+                        mask_row_base,
+                        mask1x1_stride,
+                        mask_offset,
+                        BLOCK_DIM,
+                        BLOCK_DIM,
+                    ) * channel_loss_mul[c]
+                } else {
+                    let lp = pixel_domain_loss_lp(
+                        pixel_error_buf,
+                        mask,
+                        mask_row_base,
+                        mask1x1_stride,
+                        mask_offset,
+                        BLOCK_DIM,
+                        BLOCK_DIM,
+                        norm_pow,
+                        scratch.ac_mask_pow,
+                    );
+                    let w = if norm_pow == 2 {
+                        channel_loss_mul[c].sqrt().sqrt()
+                    } else {
+                        channel_loss_mul[c].sqrt()
+                    };
+                    lp * w
+                };
                 total_pixel_loss += channel_loss;
             };
 
@@ -1219,10 +1408,14 @@ fn estimate_entropy_full_impl(
 
         // Final cost: entropy * entropy_mul + loss
         let n = DCT_BLOCK_SIZE as f64;
-        let loss_scalar = (total_pixel_loss / n).sqrt().sqrt().sqrt() * n / quant_for_coeffs as f64;
+        let loss_scalar = match scratch.ac_loss_norm_pow {
+            2 => (total_pixel_loss / n).sqrt() * n / quant_for_coeffs as f64,
+            4 => (total_pixel_loss / n).sqrt().sqrt() * n / quant_for_coeffs as f64,
+            _ => (total_pixel_loss / n).sqrt().sqrt().sqrt() * n / quant_for_coeffs as f64,
+        };
         let entropy_pre_loss_dct8 = entropy * entropy_mul;
         entropy *= entropy_mul;
-        entropy += k_info_loss_mul * loss_scalar as f32;
+        entropy += (k_info_loss_mul * scratch.ac_loss_scale) * loss_scalar as f32;
         // W44-58 / W44-59 fix: dump using libjxl wire strategy code (DCT8=0).
         dump_cost_inputs(
             STRATEGY_CODE_LUT[raw_strategy as usize],
@@ -1246,7 +1439,17 @@ fn estimate_entropy_full_impl(
         return entropy;
     }
 
-    // Use pre-allocated scratch buffers (no fill needed — transforms overwrite all positions)
+    // Use pre-allocated scratch buffers (no fill needed — transforms overwrite all positions).
+    // Resize lazily if evaluating DCT128* (> 4096 coeffs) so 64x64 callers pay zero extra RAM.
+    if scratch.block.len() < 3 * size {
+        scratch.block.resize(3 * size, 0.0);
+    }
+    if scratch.error_coeffs.len() < size {
+        scratch.error_coeffs.resize(size, 0.0);
+    }
+    if scratch.pixel_error.len() < size {
+        scratch.pixel_error.resize(size, 0.0);
+    }
     let block = &mut scratch.block[..3 * size];
 
     // For single-block strategies, cache extracted 8×8 pixels across strategy calls.
@@ -1361,6 +1564,24 @@ fn estimate_entropy_full_impl(
                     dct_16x32(&input, as_array_mut(block, offset));
                 }
             }
+            RAW_STRATEGY_DCT32X8 => {
+                let mut input = uninit_buf::<256>();
+                extract_block_32x8(xyb_c, stride, bx, by, &mut input);
+                if lj {
+                    dct_32x8_lj(&input, as_array_mut(block, offset));
+                } else {
+                    dct_32x8(&input, as_array_mut(block, offset));
+                }
+            }
+            RAW_STRATEGY_DCT8X32 => {
+                let mut input = uninit_buf::<256>();
+                extract_block_8x32(xyb_c, stride, bx, by, &mut input);
+                if lj {
+                    dct_8x32_lj(&input, as_array_mut(block, offset));
+                } else {
+                    dct_8x32(&input, as_array_mut(block, offset));
+                }
+            }
             RAW_STRATEGY_DCT64X64 => {
                 let mut input = uninit_buf::<4096>();
                 extract_block_64x64(xyb_c, stride, bx, by, &mut input);
@@ -1386,6 +1607,33 @@ fn estimate_entropy_full_impl(
                     dct_32x64_lj(&input, &mut block[offset..offset + 2048]);
                 } else {
                     dct_32x64(&input, &mut block[offset..offset + 2048]);
+                }
+            }
+            RAW_STRATEGY_DCT128X128 => {
+                let mut input = vec![0.0f32; 16384];
+                extract_block_128x128(xyb_c, stride, bx, by, &mut input);
+                if lj {
+                    dct_128x128_lj(&input, &mut block[offset..offset + 16384]);
+                } else {
+                    dct_128x128(&input, &mut block[offset..offset + 16384]);
+                }
+            }
+            RAW_STRATEGY_DCT128X64 => {
+                let mut input = vec![0.0f32; 8192];
+                extract_block_128x64(xyb_c, stride, bx, by, &mut input);
+                if lj {
+                    dct_128x64_lj(&input, &mut block[offset..offset + 8192]);
+                } else {
+                    dct_128x64(&input, &mut block[offset..offset + 8192]);
+                }
+            }
+            RAW_STRATEGY_DCT64X128 => {
+                let mut input = vec![0.0f32; 8192];
+                extract_block_64x128(xyb_c, stride, bx, by, &mut input);
+                if lj {
+                    dct_64x128_lj(&input, &mut block[offset..offset + 8192]);
+                } else {
+                    dct_64x128(&input, &mut block[offset..offset + 8192]);
                 }
             }
             _ => unreachable!(),
@@ -1497,8 +1745,14 @@ fn estimate_entropy_full_impl(
     // quant_weights/dequant_weights go through a 19-arm match that the compiler doesn't
     // inline; hoisting saves 4 match dispatches per call × 248K calls.
     let strat_idx = raw_strategy as usize;
-    let full_quant_weights = quant_weights_full(strat_idx);
-    let full_dequant_weights = dequant_weights_full(strat_idx);
+    let full_quant_weights = match scratch.custom_dequant.as_deref() {
+        Some(t) => t.quant_weights_full(strat_idx),
+        None => quant_weights_full(strat_idx),
+    };
+    let full_dequant_weights = match scratch.custom_dequant.as_deref() {
+        Some(t) => t.dequant_weights_full(strat_idx),
+        None => dequant_weights_full(strat_idx),
+    };
     let per_ch_size = super::quant::WEIGHT_SIZES[strat_idx];
 
     // Extract mask once to avoid per-channel Option pattern-match
@@ -1659,8 +1913,8 @@ fn estimate_entropy_full_impl(
         let nbits = ceil_log2_nonzero(num_nzeros + 1) as usize + 1;
         entropy += k_zeros_mul * (ceil_log2_nonzero(nbits + 17) + nbits as u32) as f32;
 
-        // X channel penalty for large transforms
-        if c == 0 && num_blocks >= 2 && use_pixel_domain {
+        // X channel penalty for large transforms (disabled under SSIM2 AC mode)
+        if c == 0 && num_blocks >= 2 && use_pixel_domain && !scratch.ssim2_no_x_pen {
             let w = 1.0 + (num_blocks as f32 / 8.0).min(3.0);
             entropy *= w;
         }
@@ -1687,18 +1941,36 @@ fn estimate_entropy_full_impl(
             let block_width_px = cx * BLOCK_DIM;
             let block_height_px = cy * BLOCK_DIM;
 
-            let mut channel_loss = jxl_simd::pixel_domain_loss(
-                pixel_error,
-                mask,
-                mask_row_base,
-                mask1x1_stride,
-                mask_offset,
-                block_width_px,
-                block_height_px,
-            );
-
-            // Apply channel multiplier
-            channel_loss *= channel_loss_mul[c];
+            let norm_pow = scratch.ac_loss_norm_pow;
+            let channel_loss = if norm_pow == 8 {
+                jxl_simd::pixel_domain_loss(
+                    pixel_error,
+                    mask,
+                    mask_row_base,
+                    mask1x1_stride,
+                    mask_offset,
+                    block_width_px,
+                    block_height_px,
+                ) * channel_loss_mul[c]
+            } else {
+                let lp = pixel_domain_loss_lp(
+                    pixel_error,
+                    mask,
+                    mask_row_base,
+                    mask1x1_stride,
+                    mask_offset,
+                    block_width_px,
+                    block_height_px,
+                    norm_pow,
+                    scratch.ac_mask_pow,
+                );
+                let w = if norm_pow == 2 {
+                    channel_loss_mul[c].sqrt().sqrt()
+                } else {
+                    channel_loss_mul[c].sqrt()
+                };
+                lp * w
+            };
 
             // W44-59: per-channel pixel loss
             if afv_coeff_target {
@@ -1725,7 +1997,7 @@ fn estimate_entropy_full_impl(
             // X channel penalty for large transforms - applied to TOTAL loss accumulator
             // (not per-channel). This matches libjxl enc_ac_strategy.cc:500-501
             // IMPORTANT: Apply AFTER adding channel_loss, so it multiplies entire accumulator
-            if c == 0 && num_blocks >= 2 {
+            if c == 0 && num_blocks >= 2 && !scratch.ssim2_no_x_pen {
                 let w = 1.0 + (num_blocks as f64 / 8.0).min(3.0);
                 total_pixel_loss *= w;
             }
@@ -1736,14 +2008,17 @@ fn estimate_entropy_full_impl(
     // CRITICAL: entropy_mul applies ONLY to entropy, not to loss!
     // This matches libjxl enc_ac_strategy.cc:508-509
     let (entropy_pre_loss, loss_scalar_for_dump) = if use_pixel_domain {
-        // Pixel-domain loss: (sum/n)^(1/8) * n / quant_norm16
+        // Pixel-domain loss: (sum/n)^(1/p) * n / quant_norm16
         let n = (num_blocks * DCT_BLOCK_SIZE) as f64;
-        // x^(1/8) = sqrt(sqrt(sqrt(x)))
-        let loss_scalar = (total_pixel_loss / n).sqrt().sqrt().sqrt() * n / quant_norm16 as f64;
+        let loss_scalar = match scratch.ac_loss_norm_pow {
+            2 => (total_pixel_loss / n).sqrt() * n / quant_norm16 as f64,
+            4 => (total_pixel_loss / n).sqrt().sqrt() * n / quant_norm16 as f64,
+            _ => (total_pixel_loss / n).sqrt().sqrt().sqrt() * n / quant_norm16 as f64,
+        };
         // Apply entropy_mul to entropy, then add loss
         let entropy_pre = entropy * entropy_mul;
         entropy *= entropy_mul;
-        entropy += k_info_loss_mul * loss_scalar as f32;
+        entropy += (k_info_loss_mul * scratch.ac_loss_scale) * loss_scalar as f32;
         (entropy_pre, loss_scalar as f32)
     } else {
         // Coefficient-domain loss (libjxl-tiny style)
@@ -2198,6 +2473,20 @@ pub(super) fn apply_idct_for_strategy(
                 idct_16x32(as_array_ref(error_coeffs, 0), as_array_mut(output, 0));
             }
         }
+        RAW_STRATEGY_DCT32X8 => {
+            if strict_dct_order {
+                idct_32x8_lj(as_array_ref(error_coeffs, 0), as_array_mut(output, 0));
+            } else {
+                idct_32x8(as_array_ref(error_coeffs, 0), as_array_mut(output, 0));
+            }
+        }
+        RAW_STRATEGY_DCT8X32 => {
+            if strict_dct_order {
+                idct_8x32_lj(as_array_ref(error_coeffs, 0), as_array_mut(output, 0));
+            } else {
+                idct_8x32(as_array_ref(error_coeffs, 0), as_array_mut(output, 0));
+            }
+        }
         RAW_STRATEGY_DCT64X64 => {
             if strict_dct_order {
                 idct_64x64_lj(&error_coeffs[..4096], &mut output[..4096]);
@@ -2217,6 +2506,27 @@ pub(super) fn apply_idct_for_strategy(
                 idct_32x64_lj(&error_coeffs[..2048], &mut output[..2048]);
             } else {
                 idct_32x64(&error_coeffs[..2048], &mut output[..2048]);
+            }
+        }
+        RAW_STRATEGY_DCT128X128 => {
+            if strict_dct_order {
+                idct_128x128_lj(&error_coeffs[..16384], &mut output[..16384]);
+            } else {
+                idct_128x128(&error_coeffs[..16384], &mut output[..16384]);
+            }
+        }
+        RAW_STRATEGY_DCT128X64 => {
+            if strict_dct_order {
+                idct_128x64_lj(&error_coeffs[..8192], &mut output[..8192]);
+            } else {
+                idct_128x64(&error_coeffs[..8192], &mut output[..8192]);
+            }
+        }
+        RAW_STRATEGY_DCT64X128 => {
+            if strict_dct_order {
+                idct_64x128_lj(&error_coeffs[..8192], &mut output[..8192]);
+            } else {
+                idct_64x128(&error_coeffs[..8192], &mut output[..8192]);
             }
         }
         RAW_STRATEGY_IDENTITY => {
@@ -2890,6 +3200,49 @@ pub(crate) fn compute_ac_strategy_stop(
     profile: &EffortProfile,
     stop: Option<&dyn enough::Stop>,
 ) -> AcStrategyMap {
+    compute_ac_strategy_stop_with_custom(
+        xyb_x,
+        xyb_y,
+        xyb_b,
+        stride,
+        buf_height,
+        xsize_blocks,
+        ysize_blocks,
+        distance,
+        quant_field_float,
+        masking,
+        cfl_map,
+        mask1x1,
+        mask1x1_stride,
+        profile,
+        None,
+        false,
+        8,
+        stop,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compute_ac_strategy_stop_with_custom(
+    xyb_x: &[f32],
+    xyb_y: &[f32],
+    xyb_b: &[f32],
+    stride: usize,
+    buf_height: usize,
+    xsize_blocks: usize,
+    ysize_blocks: usize,
+    distance: f32,
+    quant_field_float: &[f32],
+    masking: &[f32],
+    cfl_map: &CflMap,
+    mask1x1: Option<&[f32]>,
+    mask1x1_stride: usize,
+    profile: &EffortProfile,
+    custom_dequant: Option<alloc::sync::Arc<super::quant::CustomDequantTables>>,
+    ssim2_no_x_pen: bool,
+    ac_loss_norm_pow: u8,
+    stop: Option<&dyn enough::Stop>,
+) -> AcStrategyMap {
     // Collect tile coordinates covering the whole image.
     let mut tiles = Vec::new();
     for tile_by in (0..ysize_blocks).step_by(TILE_DIM_IN_BLOCKS) {
@@ -2897,7 +3250,7 @@ pub(crate) fn compute_ac_strategy_stop(
             tiles.push((tile_bx, tile_by));
         }
     }
-    compute_ac_strategy_for_tiles(
+    compute_ac_strategy_for_tiles_with_custom(
         xyb_x,
         xyb_y,
         xyb_b,
@@ -2913,8 +3266,677 @@ pub(crate) fn compute_ac_strategy_stop(
         mask1x1_stride,
         profile,
         &tiles,
+        custom_dequant,
+        ssim2_no_x_pen,
+        ac_loss_norm_pow,
         stop,
     )
+}
+
+/// Private calibration experiment. The incumbent search has already painted a legal tile.
+#[cfg(feature = "__external_metric")]
+mod isolated_layout {
+    use super::*;
+    use crate::vardct::adaptive_quant::quantize_quant_field;
+    use crate::vardct::encoder::VarDctEncoder;
+    use crate::vardct::frame::DistanceParams;
+    use crate::vardct::reconstruct::reconstruct_xyb;
+    use crate::vardct::transform::GroupTransformResult;
+
+    const ARM: &str = "isolated-16-v1";
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum Cover {
+        Four8,
+        One16,
+    }
+
+    impl Cover {
+        fn alternate(self) -> Self {
+            match self {
+                Self::Four8 => Self::One16,
+                Self::One16 => Self::Four8,
+            }
+        }
+
+        fn paint(self, map: &mut AcStrategyMap, bx: usize, by: usize) {
+            match self {
+                Self::Four8 => {
+                    for dy in 0..2 {
+                        for dx in 0..2 {
+                            map.set(bx + dx, by + dy, RAW_STRATEGY_DCT8);
+                        }
+                    }
+                }
+                Self::One16 => map.set(bx, by, RAW_STRATEGY_DCT16X16),
+            }
+        }
+    }
+
+    // Called only for in-window 2x2 candidates. Checking all four owner flags
+    // also excludes transforms whose top-left belongs to another placement.
+    fn incumbent(map: &AcStrategyMap, bx: usize, by: usize) -> Option<Cover> {
+        let raw = map.raw_strategy(bx, by);
+        let cover = match raw {
+            RAW_STRATEGY_DCT8 => Cover::Four8,
+            RAW_STRATEGY_DCT16X16 => Cover::One16,
+            _ => return None,
+        };
+        for dy in 0..2 {
+            for dx in 0..2 {
+                let first = cover == Cover::Four8 || (dx == 0 && dy == 0);
+                if map.raw_strategy(bx + dx, by + dy) != raw
+                    || map.is_first(bx + dx, by + dy) != first
+                {
+                    return None;
+                }
+            }
+        }
+        Some(cover)
+    }
+
+    // Full pixel-domain tiles at this effort populate the aligned-pass cost cache.
+    // Other paths can leave it stale. Use row-major order there and for equal costs.
+    fn shortlist(map: &AcStrategyMap, cached: Option<&[f32; 64]>) -> Option<(usize, usize, Cover)> {
+        let mut best = None;
+        let mut best_cost = f32::NEG_INFINITY;
+        #[cfg(feature = "__env_var_diagnostics")]
+        let mut eligible = 0;
+        // The API exposes block dimensions only. Excluding the last block row
+        // and column keeps replicated edge samples out of the comparison.
+        let end_x = (map.win_x0 + map.win_w).min(map.xsize_blocks.saturating_sub(1));
+        let end_y = (map.win_y0 + map.win_h).min(map.ysize_blocks.saturating_sub(1));
+        let start_x = map.win_x0.next_multiple_of(2);
+        let start_y = map.win_y0.next_multiple_of(2);
+        for by in (start_y..end_y.saturating_sub(1)).step_by(2) {
+            for bx in (start_x..end_x.saturating_sub(1)).step_by(2) {
+                let Some(cover) = incumbent(map, bx, by) else {
+                    continue;
+                };
+                #[cfg(feature = "__env_var_diagnostics")]
+                {
+                    eligible += 1;
+                }
+                let cost = cached.map_or(0.0, |cache| {
+                    let i = (by - map.win_y0) * TILE_DIM_IN_BLOCKS + bx - map.win_x0;
+                    let j = i + TILE_DIM_IN_BLOCKS;
+                    cache[i] + cache[i + 1] + cache[j] + cache[j + 1]
+                });
+                if cost.is_finite() && cost > best_cost {
+                    best = Some((bx, by, cover));
+                    best_cost = cost;
+                }
+            }
+        }
+        #[cfg(feature = "__env_var_diagnostics")]
+        eprintln!(
+            "isolated-16-v1 tile {} {} eligible={eligible}",
+            map.win_x0, map.win_y0
+        );
+        best
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct Score {
+        xyb_sse: f64,
+        coefficient_bits: u64,
+    }
+
+    impl Score {
+        fn improves(self, incumbent: Self) -> bool {
+            self.xyb_sse.is_finite()
+                && incumbent.xyb_sse.is_finite()
+                && self.xyb_sse <= incumbent.xyb_sse
+                && self.coefficient_bits <= incumbent.coefficient_bits
+                && (self.xyb_sse < incumbent.xyb_sse
+                    || self.coefficient_bits < incumbent.coefficient_bits)
+        }
+    }
+
+    // Both covers use the same four DC cells and the same total number of
+    // coefficient slots. Charge a sign and magnitude bits for each nonzero.
+    fn signed_cost(q: i32) -> u64 {
+        let magnitude = q.unsigned_abs();
+        if magnitude == 0 {
+            0
+        } else {
+            2 + u64::from(magnitude.ilog2())
+        }
+    }
+
+    pub(super) struct Scratch {
+        cfl: CflMap,
+        singles: AcStrategyMap,
+        merged: AcStrategyMap,
+        group: GroupTransformResult,
+        // reconstruct_xyb takes rows; the forward transform stores four flat blocks.
+        dc_rows: [Vec<Vec<i32>>; 3],
+        ac_rows: [Vec<Vec<[i32; DCT_BLOCK_SIZE]>>; 3],
+    }
+
+    impl Scratch {
+        fn new() -> Self {
+            Self {
+                cfl: CflMap::zeros(1, 1),
+                singles: AcStrategyMap::new_dct8(2, 2),
+                merged: AcStrategyMap::force_strategy(2, 2, RAW_STRATEGY_DCT16X16),
+                group: GroupTransformResult::new(0, 0, 2, 2),
+                dc_rows: core::array::from_fn(|_| vec![vec![0; 2]; 2]),
+                ac_rows: core::array::from_fn(|_| vec![vec![[0; DCT_BLOCK_SIZE]; 2]; 2]),
+            }
+        }
+    }
+
+    pub(super) struct Trial {
+        encoder: VarDctEncoder,
+        params: DistanceParams,
+    }
+
+    impl Trial {
+        fn supports(profile: &EffortProfile, arm: Option<&str>) -> bool {
+            arm == Some(ARM)
+                && profile.effort == 8
+                && profile.decoding_speed_tier == 0
+                && profile.ac_strategy_enabled
+                && profile.try_dct16
+                && !profile.dct_pass_order_libjxl
+                && !profile.quant_weights_libjxl
+                && !profile.cfl_zero_for_search
+        }
+
+        pub(super) fn configured(distance: f32, profile: &EffortProfile) -> Option<Self> {
+            let arm = std::env::var("IMAZEN_JXLRDO_LAYOUT").ok();
+            Self::supports(profile, arm.as_deref()).then(|| Self::new(distance, profile))
+        }
+
+        fn new(distance: f32, profile: &EffortProfile) -> Self {
+            let mut encoder = VarDctEncoder::new(distance);
+            encoder.profile = profile.clone();
+            encoder.effort = profile.effort;
+            encoder.error_diffusion = profile.error_diffusion;
+            Self {
+                encoder,
+                params: DistanceParams::compute_for_profile(distance, profile),
+            }
+        }
+
+        fn score(
+            &self,
+            pixels: [&[f32]; 3],
+            mut field: [f32; 4],
+            cover: Cover,
+            scratch: &mut Scratch,
+        ) -> Score {
+            let map = match cover {
+                Cover::Four8 => &scratch.singles,
+                Cover::One16 => &scratch.merged,
+            };
+            adjust_quant_field_float_with_distance(map, &mut field, self.encoder.distance);
+            let mut quant = quantize_quant_field(&field, self.params.inv_scale);
+            // Direct single-group entry avoids a nested transform work queue.
+            let group = &mut scratch.group;
+            group.quant_adjustments.clear();
+            // LLF slots can be skipped by quantization. Begin each comparison
+            // with the same zeroed coefficient store as a fresh group.
+            for channel in &mut group.quant_ac {
+                channel.fill([0; DCT_BLOCK_SIZE]);
+            }
+            self.encoder.transform_blocks_into(
+                pixels[0],
+                pixels[1],
+                pixels[2],
+                16,
+                2,
+                &self.params,
+                &quant,
+                &scratch.cfl,
+                map,
+                0,
+                2,
+                0,
+                2,
+                group,
+            );
+            for &(i, q) in &group.quant_adjustments {
+                quant[i] = q;
+            }
+            for c in 0..3 {
+                for by in 0..2 {
+                    let row = by * 2..by * 2 + 2;
+                    scratch.dc_rows[c][by].copy_from_slice(&group.quant_dc[c][row.clone()]);
+                    scratch.ac_rows[c][by].copy_from_slice(&group.quant_ac[c][row]);
+                }
+            }
+            let decoded = reconstruct_xyb(
+                &scratch.dc_rows,
+                &scratch.ac_rows,
+                &self.params,
+                &quant,
+                &scratch.cfl,
+                map,
+                2,
+                2,
+                false,
+                false,
+                false,
+            );
+            let mut xyb_sse = 0.0;
+            let mut coefficient_bits = 0;
+            for c in 0..3 {
+                for (&source, &recon) in pixels[c].iter().zip(&decoded[c]) {
+                    let error = f64::from(source) - f64::from(recon);
+                    xyb_sse += error * error;
+                }
+                coefficient_bits += group.quant_dc[c]
+                    .iter()
+                    .copied()
+                    .map(signed_cost)
+                    .sum::<u64>();
+                coefficient_bits += group.quant_ac[c]
+                    .iter()
+                    .flatten()
+                    .copied()
+                    .map(signed_cost)
+                    .sum::<u64>();
+            }
+            Score {
+                xyb_sse,
+                coefficient_bits,
+            }
+        }
+
+        pub(super) fn refine(
+            &self,
+            planner: &TileLayoutPlanner<'_>,
+            map: &mut AcStrategyMap,
+            scratch: &mut EntropyEstScratch,
+        ) {
+            let has_cache = map.win_w == TILE_DIM_IN_BLOCKS
+                && map.win_h == TILE_DIM_IN_BLOCKS
+                && planner.profile.try_dct64
+                && planner.mask1x1.is_some();
+            let cached = has_cache.then_some(&scratch.entropy_estimate);
+            let Some((bx, by, cover)) = shortlist(map, cached) else {
+                #[cfg(feature = "__env_var_diagnostics")]
+                eprintln!("isolated-16-v1 {} {} no-proposal", map.win_x0, map.win_y0);
+                return;
+            };
+
+            let trial = scratch
+                .layout
+                .get_or_insert_with(|| Box::new(Scratch::new()));
+            let tx = bx / TILE_DIM_IN_BLOCKS;
+            let ty = by / TILE_DIM_IN_BLOCKS;
+            trial.cfl.ytox[0] = planner.cfl_map.ytox_at(tx, ty);
+            trial.cfl.ytob[0] = planner.cfl_map.ytob_at(tx, ty);
+            let field = core::array::from_fn(|i| {
+                planner.quant_field_float[(by + i / 2) * planner.xsize_blocks + bx + i % 2]
+            });
+            // Reclaim a prefix of the incumbent's DCT scratch after its last
+            // read. Gather strided XYB once for the two local reconstructions.
+            for (c, plane) in planner.xyb.iter().enumerate() {
+                extract_block_16x16(
+                    plane,
+                    planner.stride,
+                    bx,
+                    by,
+                    as_array_mut(&mut scratch.block, 256 * c),
+                );
+            }
+            let pixels = core::array::from_fn(|c| &scratch.block[256 * c..256 * (c + 1)]);
+            let old = self.score(pixels, field, cover, trial);
+            let other = cover.alternate();
+            let new = self.score(pixels, field, other, trial);
+            let changed = new.improves(old);
+            if changed {
+                other.paint(map, bx, by);
+            }
+            #[cfg(feature = "__env_var_diagnostics")]
+            eprintln!("isolated-16-v1 {bx} {by} {cover:?} {old:?} {new:?} changed={changed}");
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn exact_ownership_survives_merge_and_split() {
+            let mut map = AcStrategyMap::new_dct8_tile(40, 39, 24, 24, 8, 8);
+            map.set(28, 26, RAW_STRATEGY_DCT32X32);
+            let before = map.data.clone();
+            assert_eq!(incumbent(&map, 26, 26), Some(Cover::Four8));
+            Cover::One16.paint(&mut map, 26, 26);
+            assert_eq!(incumbent(&map, 26, 26), Some(Cover::One16));
+            for y in 24..32 {
+                for x in 24..32 {
+                    if !(26..28).contains(&x) || !(26..28).contains(&y) {
+                        assert_eq!(map.raw_byte(x, y), before[map.idx(x, y)]);
+                    }
+                }
+            }
+            Cover::Four8.paint(&mut map, 26, 26);
+            assert_eq!(map.data, before);
+        }
+
+        #[test]
+        fn rejects_partial_owners_and_other_strategies() {
+            // Independent rectangle oracle for a legal map containing a single
+            // placed transform. Includes nonaligned placements on all four sides.
+            for raw in 0..NUM_RAW_STRATEGIES as u8 {
+                for y in 0..12 {
+                    for x in 0..12 {
+                        let mut map = AcStrategyMap::new_dct8(32, 32);
+                        map.set(x, y, raw);
+                        let intersects = x < 10
+                            && y < 10
+                            && x + COVERED_X[raw as usize] > 8
+                            && y + COVERED_Y[raw as usize] > 8;
+                        let expected = if !intersects || raw == RAW_STRATEGY_DCT8 {
+                            Some(Cover::Four8)
+                        } else if (x, y, raw) == (8, 8, RAW_STRATEGY_DCT16X16) {
+                            Some(Cover::One16)
+                        } else {
+                            None
+                        };
+                        assert_eq!(incumbent(&map, 8, 8), expected, "owner ({x},{y}) raw {raw}");
+                    }
+                }
+            }
+            let mut map = AcStrategyMap::new_dct8(8, 8);
+            Cover::One16.paint(&mut map, 2, 2);
+            map.set_raw_byte(3, 3, map.raw_byte(2, 2));
+            assert_eq!(incumbent(&map, 2, 2), None);
+        }
+
+        #[test]
+        fn shortlist_respects_window_alignment_group_and_padded_edges() {
+            for (w, h) in [(1, 5), (2, 8), (8, 2), (2, 2)] {
+                assert_eq!(shortlist(&AcStrategyMap::new_dct8(w, h), None), None);
+            }
+            let edge = AcStrategyMap::new_dct8_tile(35, 35, 32, 32, 3, 3);
+            assert_eq!(shortlist(&edge, None), Some((32, 32, Cover::Four8)));
+            let narrow = AcStrategyMap::new_dct8_tile(34, 36, 32, 32, 2, 4);
+            assert_eq!(shortlist(&narrow, None), None);
+            let strip = AcStrategyMap::new_dct8_tile(45, 42, 31, 30, 2, 8);
+            assert_eq!(shortlist(&strip, None), None);
+            let offset = AcStrategyMap::new_dct8_tile(45, 42, 31, 31, 4, 4);
+            assert_eq!(shortlist(&offset, None), Some((32, 32, Cover::Four8)));
+            let tile = AcStrategyMap::new_dct8_tile(32, 32, 8, 16, 8, 8);
+            let mut cache = [0.0; 64];
+            cache[63] = 5.0;
+            assert_eq!(shortlist(&tile, Some(&cache)), Some((14, 22, Cover::Four8)));
+            cache[0] = 5.0;
+            assert_eq!(shortlist(&tile, Some(&cache)), Some((8, 16, Cover::Four8)));
+        }
+
+        #[test]
+        fn score_preserves_ties_tradeoffs_and_nonfinite_values() {
+            let base = Score {
+                xyb_sse: 2.0,
+                coefficient_bits: 4,
+            };
+            for (sse, bits, better) in [
+                (1.0, 4, true),
+                (2.0, 3, true),
+                (2.0, 4, false),
+                (1.0, 5, false),
+                (3.0, 3, false),
+                (f64::NAN, 2, false),
+                (f64::INFINITY, 2, false),
+            ] {
+                assert_eq!(
+                    Score {
+                        xyb_sse: sse,
+                        coefficient_bits: bits
+                    }
+                    .improves(base),
+                    better
+                );
+            }
+            assert!(!base.improves(Score {
+                xyb_sse: f64::NAN,
+                coefficient_bits: 10
+            }));
+            assert_eq!(signed_cost(i32::MIN), 33);
+            assert_eq!(signed_cost(-1), 2);
+            assert_eq!(signed_cost(0), 0);
+        }
+
+        #[test]
+        fn selector_requires_named_arm_supported_profile_and_nonstrict_math() {
+            let p = EffortProfile::lossy(8, crate::api::EncoderMode::Reference);
+            assert!(Trial::supports(&p, Some(ARM)));
+            assert!(!Trial::supports(&p, None));
+            assert!(!Trial::supports(&p, Some("1")));
+            for edit in [
+                (|p: &mut EffortProfile| p.dct_pass_order_libjxl = true) as fn(&mut EffortProfile),
+                |p| p.quant_weights_libjxl = true,
+                |p| p.cfl_zero_for_search = true,
+                |p| p.effort = 7,
+                |p| p.decoding_speed_tier = 1,
+                |p| p.try_dct16 = false,
+                |p| p.ac_strategy_enabled = false,
+            ] {
+                let mut p = p.clone();
+                edit(&mut p);
+                assert!(!Trial::supports(&p, Some(ARM)));
+            }
+        }
+
+        #[test]
+        fn partial_tile_uses_absolute_strided_pixels_quant_and_cfl() {
+            let blocks = 11;
+            let width = blocks * 8;
+            let stride = width + 9;
+            let planes: [Vec<f32>; 3] = core::array::from_fn(|c| {
+                let mut plane = vec![f32::NAN; stride * width];
+                for y in 0..width {
+                    for x in 0..width {
+                        plane[y * stride + x] =
+                            0.03 + ((x * 3 + y * x + y + 7 * c) % 23) as f32 * 0.006;
+                    }
+                }
+                plane
+            });
+            let source: [[f32; 256]; 3] = core::array::from_fn(|c| {
+                core::array::from_fn(|i| planes[c][(64 + i / 16) * stride + 64 + i % 16])
+            });
+            let qf: Vec<_> = (0..blocks * blocks)
+                .map(|i| 0.5 + (i % 7) as f32 * 0.4)
+                .collect();
+            let mut cfl = CflMap::zeros(2, 2);
+            cfl.ytox[3] = -17;
+            cfl.ytob[3] = 23;
+            let p = EffortProfile::lossy(8, crate::api::EncoderMode::Reference);
+            let trial = Trial::new(2.0, &p);
+            let planner = TileLayoutPlanner {
+                xyb: planes.each_ref().map(|plane| plane.as_slice()),
+                stride,
+                xsize_blocks: blocks,
+                ysize_blocks: blocks,
+                distance: 2.0,
+                quant_field_float: &qf,
+                masking: &[],
+                cfl_map: &cfl,
+                mask1x1: None,
+                mask1x1_stride: stride,
+                profile: &p,
+                custom_dequant: None,
+                ssim2_no_x_pen: false,
+                ac_loss_norm_pow: 8,
+                layout: None,
+                scratch_pool: std::sync::Mutex::new(Vec::new()),
+            };
+            let mut work = Scratch::new();
+            work.cfl.ytox[0] = -17;
+            work.cfl.ytob[0] = 23;
+            let field = [qf[96], qf[97], qf[107], qf[108]];
+            let pixels = source.each_ref().map(|plane| plane.as_slice());
+            let four = trial.score(pixels, field, Cover::Four8, &mut work);
+            let one = trial.score(pixels, field, Cover::One16, &mut work);
+            let mut pooled = EntropyEstScratch::new();
+            pooled.entropy_estimate.fill(f32::NAN);
+            for (cover, old, alt) in [(Cover::One16, one, four), (Cover::Four8, four, one)] {
+                let mut map = AcStrategyMap::new_dct8_tile(11, 11, 8, 8, 3, 3);
+                cover.paint(&mut map, 8, 8);
+                let mut expected = AcStrategyMap::new_dct8_tile(11, 11, 8, 8, 3, 3);
+                if alt.improves(old) {
+                    cover.alternate().paint(&mut expected, 8, 8);
+                } else {
+                    cover.paint(&mut expected, 8, 8);
+                }
+                trial.refine(&planner, &mut map, &mut pooled);
+                assert_eq!(map.data, expected.data);
+                for (c, expected_plane) in source.iter().enumerate() {
+                    assert_eq!(&pooled.block[c * 256..(c + 1) * 256], expected_plane);
+                }
+                let local = &pooled.layout.as_ref().unwrap().cfl;
+                assert_eq!((local.ytox_at(0, 0), local.ytob_at(0, 0)), (-17, 23));
+            }
+        }
+
+        #[test]
+        fn reconstructed_scores_match_across_reused_scratch_and_order() {
+            let p = EffortProfile::lossy(8, crate::api::EncoderMode::Reference);
+            let trial = Trial::new(2.0, &p);
+            let mut work = Scratch::new();
+            let mut fresh = Scratch::new();
+            for s in [&mut work, &mut fresh] {
+                s.cfl.ytox[0] = 15;
+                s.cfl.ytob[0] = -27;
+            }
+            let planes: [[f32; 256]; 3] = core::array::from_fn(|c| {
+                core::array::from_fn(|i| {
+                    let x = i % 16;
+                    let y = i / 16;
+                    0.05 + ((x * 3 + y * y + x * y + c * 3) % (11 + c)) as f32 * 0.014
+                })
+            });
+            let pixels = planes.each_ref().map(|a| a.as_slice());
+            let qf = [0.7, 1.4, 1.1, 1.9];
+            let four = trial.score(pixels, qf, Cover::Four8, &mut work);
+            let one = trial.score(pixels, qf, Cover::One16, &mut work);
+            assert!(four.xyb_sse.is_finite() && four.xyb_sse > 0.0 && four.coefficient_bits > 0);
+            assert!(one.xyb_sse.is_finite() && one.xyb_sse > 0.0 && one.coefficient_bits > 0);
+            assert_ne!(four.xyb_sse, one.xyb_sse);
+            assert_eq!(trial.score(pixels, qf, Cover::One16, &mut fresh), one);
+            assert_eq!(trial.score(pixels, qf, Cover::Four8, &mut fresh), four);
+            let zeros = [&[0.0; 256][..]; 3];
+            for cover in [Cover::Four8, Cover::One16] {
+                assert_eq!(
+                    trial.score(zeros, qf, cover, &mut work),
+                    Score {
+                        xyb_sse: 0.0,
+                        coefficient_bits: 0
+                    }
+                );
+            }
+        }
+    }
+}
+
+/// Tile search inputs shared by whole-image and per-DC-group planning.
+struct TileLayoutPlanner<'a> {
+    xyb: [&'a [f32]; 3],
+    stride: usize,
+    xsize_blocks: usize,
+    ysize_blocks: usize,
+    distance: f32,
+    quant_field_float: &'a [f32],
+    masking: &'a [f32],
+    cfl_map: &'a CflMap,
+    mask1x1: Option<&'a [f32]>,
+    mask1x1_stride: usize,
+    profile: &'a EffortProfile,
+    custom_dequant: Option<alloc::sync::Arc<super::quant::CustomDequantTables>>,
+    ssim2_no_x_pen: bool,
+    ac_loss_norm_pow: u8,
+    #[cfg(feature = "__external_metric")]
+    layout: Option<Box<isolated_layout::Trial>>,
+    scratch_pool: std::sync::Mutex<Vec<EntropyEstScratch>>,
+}
+
+impl TileLayoutPlanner<'_> {
+    fn plan_tile(
+        &self,
+        tile_bx: usize,
+        tile_by: usize,
+        stop: Option<&dyn enough::Stop>,
+    ) -> AcStrategyMap {
+        let tile_w = TILE_DIM_IN_BLOCKS.min(self.xsize_blocks - tile_bx);
+        let tile_h = TILE_DIM_IN_BLOCKS.min(self.ysize_blocks - tile_by);
+
+        let mut local_strategy = AcStrategyMap::new_dct8_tile(
+            self.xsize_blocks,
+            self.ysize_blocks,
+            tile_bx,
+            tile_by,
+            tile_w,
+            tile_h,
+        );
+        // Cooperative cancellation: per-tile poll. On a fired token the
+        // tile keeps its DCT8 default and the caller propagates
+        // `Error::Cancelled` before the merged map is consumed.
+        if crate::error::check_stop(stop).is_err() {
+            return local_strategy;
+        }
+        let idle = self
+            .scratch_pool
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pop();
+        let mut scratch = idle.unwrap_or_else(EntropyEstScratch::new);
+        scratch.pixels_8x8_pos = (usize::MAX, usize::MAX);
+        // W45-RECON part 15: explicit per-acquisition assignment —
+        // pooled instances carry the previous encode's value.
+        scratch.strict_dct_order = self.profile.dct_pass_order_libjxl;
+        scratch.custom_dequant = self.custom_dequant.clone();
+        scratch.ssim2_no_x_pen = self.ssim2_no_x_pen;
+        scratch.ac_loss_norm_pow = self.ac_loss_norm_pow;
+        if self.ac_loss_norm_pow != 8 || self.ssim2_no_x_pen {
+            let k = super::tuning_policy::ssim2_knobs();
+            scratch.ac_loss_scale = k.ac_loss_scale;
+            scratch.ac_mask_pow = k.ac_mask_pow;
+            scratch.enable_dct32x8 = k.enable_dct32x8;
+            scratch.ent_mul_32x8 = k.ent_mul_32x8;
+        } else {
+            scratch.ac_loss_scale = 1.0;
+            scratch.ac_mask_pow = 1.0;
+            scratch.enable_dct32x8 = false;
+            scratch.ent_mul_32x8 = 1.0;
+        }
+
+        process_tile(
+            &self.xyb,
+            self.stride,
+            self.xsize_blocks,
+            self.ysize_blocks,
+            tile_bx,
+            tile_by,
+            tile_w,
+            tile_h,
+            self.distance,
+            self.quant_field_float,
+            self.masking,
+            self.cfl_map,
+            self.mask1x1,
+            self.mask1x1_stride,
+            self.profile,
+            &mut local_strategy,
+            &mut scratch,
+        );
+
+        #[cfg(feature = "__external_metric")]
+        if let Some(trial) = &self.layout {
+            trial.refine(self, &mut local_strategy, &mut scratch);
+        }
+        self.scratch_pool
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(scratch);
+        local_strategy
+    }
 }
 
 /// Per-tile-list variant of [`compute_ac_strategy`]. Runs the
@@ -2933,6 +3955,7 @@ pub(crate) fn compute_ac_strategy_stop(
 /// each per-tile worker reads only from the passed-in whole-image
 /// slices (XYB / quant_field / masking / mask1x1 / CfL) — there is no
 /// cross-tile state.
+#[cfg(any(feature = "rate-control", feature = "__pre_quantized", test))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn compute_ac_strategy_for_tiles(
     xyb_x: &[f32],
@@ -2952,84 +3975,77 @@ pub(crate) fn compute_ac_strategy_for_tiles(
     tile_list: &[(usize, usize)],
     stop: Option<&dyn enough::Stop>,
 ) -> AcStrategyMap {
+    compute_ac_strategy_for_tiles_with_custom(
+        xyb_x,
+        xyb_y,
+        xyb_b,
+        stride,
+        buf_height,
+        xsize_blocks,
+        ysize_blocks,
+        distance,
+        quant_field_float,
+        masking,
+        cfl_map,
+        mask1x1,
+        mask1x1_stride,
+        profile,
+        tile_list,
+        None,
+        false,
+        8,
+        stop,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compute_ac_strategy_for_tiles_with_custom(
+    xyb_x: &[f32],
+    xyb_y: &[f32],
+    xyb_b: &[f32],
+    stride: usize,
+    buf_height: usize,
+    xsize_blocks: usize,
+    ysize_blocks: usize,
+    distance: f32,
+    quant_field_float: &[f32],
+    masking: &[f32],
+    cfl_map: &CflMap,
+    mask1x1: Option<&[f32]>,
+    mask1x1_stride: usize,
+    profile: &EffortProfile,
+    tile_list: &[(usize, usize)],
+    custom_dequant: Option<alloc::sync::Arc<super::quant::CustomDequantTables>>,
+    ssim2_no_x_pen: bool,
+    ac_loss_norm_pow: u8,
+    stop: Option<&dyn enough::Stop>,
+) -> AcStrategyMap {
     let _ = buf_height; // Used for documentation; buffer is padded to ysize_blocks * 8
 
     let xyb = [xyb_x, xyb_y, xyb_b];
 
-    // Process tiles in parallel. Each tile gets its own AcStrategyMap and scratch
-    // buffer. Tiles are spatially disjoint, so results can be merged by copying
-    // each tile's region into the final map.
-    //
-    // The per-tile scratch map is WINDOWED to the tile rect (≤ 64 bytes)
-    // — before 2026-08-01 it was a full-image map per tile and
-    // `parallel_map`'s collect held all of them alive at once:
-    // `n_tiles × n_blocks` = px²/262144 bytes, a quadratic term measuring
-    // ~8.8 GiB at 48 MP and ~44 GiB at 108 MP (the whole-process OOM on
-    // 32 GiB hosts; `benchmarks/jxl_encode_mem_threads_2026-08-01.tsv` +
-    // heaptrack `ht_mp48_e5_t1`). Windowing is byte-identical: every
-    // process_tile read/write is tile-bounded and the merge only reads
-    // the tile rect (hash-locks + Libjxl byte-lock verify).
-    // Pooled per-worker scratch: EntropyEstScratch is ~82 KB zero-filled,
-    // and a fresh one per tile cost ~167 MB of alloc+memset per 4K encode
-    // (~3 % of e5 t1 wall in the sampler). Contents are overwritten before
-    // every read (the buffers carry no cross-tile state; the pixels_8x8
-    // cache is keyed by ABSOLUTE block coords, which tiles never share,
-    // and is re-sentineled on reuse anyway) — byte-identical.
-    let scratch_pool: std::sync::Mutex<Vec<EntropyEstScratch>> = std::sync::Mutex::new(Vec::new());
+    let planner = TileLayoutPlanner {
+        xyb,
+        stride,
+        xsize_blocks,
+        ysize_blocks,
+        distance,
+        quant_field_float,
+        masking,
+        cfl_map,
+        mask1x1,
+        mask1x1_stride,
+        profile,
+        custom_dequant,
+        ssim2_no_x_pen,
+        ac_loss_norm_pow,
+        #[cfg(feature = "__external_metric")]
+        layout: isolated_layout::Trial::configured(distance, profile).map(Box::new),
+        scratch_pool: std::sync::Mutex::new(Vec::new()),
+    };
     let tile_results = crate::parallel::parallel_map(tile_list.len(), |tile_idx| {
         let (tile_bx, tile_by) = tile_list[tile_idx];
-        let tile_w = TILE_DIM_IN_BLOCKS.min(xsize_blocks - tile_bx);
-        let tile_h = TILE_DIM_IN_BLOCKS.min(ysize_blocks - tile_by);
-
-        let mut local_strategy = AcStrategyMap::new_dct8_tile(
-            xsize_blocks,
-            ysize_blocks,
-            tile_bx,
-            tile_by,
-            tile_w,
-            tile_h,
-        );
-        // Cooperative cancellation: per-tile poll. On a fired token the
-        // tile keeps its DCT8 default and the caller propagates
-        // `Error::Cancelled` before the merged map is consumed.
-        if crate::error::check_stop(stop).is_err() {
-            return local_strategy;
-        }
-        let idle = scratch_pool
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .pop();
-        let mut scratch = idle.unwrap_or_else(EntropyEstScratch::new);
-        scratch.pixels_8x8_pos = (usize::MAX, usize::MAX);
-        // W45-RECON part 15: explicit per-acquisition assignment —
-        // pooled instances carry the previous encode's value.
-        scratch.strict_dct_order = profile.dct_pass_order_libjxl;
-
-        process_tile(
-            &xyb,
-            stride,
-            xsize_blocks,
-            ysize_blocks,
-            tile_bx,
-            tile_by,
-            tile_w,
-            tile_h,
-            distance,
-            quant_field_float,
-            masking,
-            cfl_map,
-            mask1x1,
-            mask1x1_stride,
-            profile,
-            &mut local_strategy,
-            &mut scratch,
-        );
-
-        scratch_pool
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(scratch);
-        local_strategy
+        planner.plan_tile(tile_bx, tile_by, stop)
     });
 
     // Merge tile results into a single map
@@ -3119,6 +4135,101 @@ pub(crate) fn compute_ac_strategy_for_tiles(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tile_layout_matches_whole_image_with_independent_row_strides() {
+        let (blocks_w, blocks_h) = (10, 9);
+        let (width, height) = (blocks_w * BLOCK_DIM, blocks_h * BLOCK_DIM);
+        let plane = |stride: usize, channel: usize| {
+            let mut values = vec![f32::NAN; stride * height];
+            for y in 0..height {
+                for x in 0..width {
+                    let pattern = (x / (channel + 1) + y / 3) % 31;
+                    values[y * stride + x] = 0.1 + 0.007 * pattern as f32;
+                }
+            }
+            values
+        };
+        let profile = EffortProfile::lossy(8, crate::api::EncoderMode::Reference);
+        let cfl = CflMap::zeros(2, 2);
+        let quant = vec![1.2; blocks_w * blocks_h];
+        let masking = vec![1.0; blocks_w * blocks_h];
+        let tight = [plane(width, 0), plane(width, 1), plane(width, 2)];
+        let tight_mask = plane(width, 3);
+        let whole = compute_ac_strategy(
+            &tight[0],
+            &tight[1],
+            &tight[2],
+            width,
+            height,
+            blocks_w,
+            blocks_h,
+            2.0,
+            &quant,
+            &masking,
+            &cfl,
+            Some(&tight_mask),
+            width,
+            &profile,
+        );
+
+        let stride = width + 7;
+        let mask_stride = width + 13;
+        let padded = [plane(stride, 0), plane(stride, 1), plane(stride, 2)];
+        let padded_mask = plane(mask_stride, 3);
+        let tiles = [(8, 8), (0, 8), (8, 0), (0, 0)];
+        let plan = |tiles: &[(usize, usize)], stop: Option<&dyn enough::Stop>| {
+            compute_ac_strategy_for_tiles(
+                &padded[0],
+                &padded[1],
+                &padded[2],
+                stride,
+                height,
+                blocks_w,
+                blocks_h,
+                2.0,
+                &quant,
+                &masking,
+                &cfl,
+                Some(&padded_mask),
+                mask_stride,
+                &profile,
+                tiles,
+                stop,
+            )
+        };
+        let permuted = plan(&tiles, None);
+        for tile @ (bx, by) in tiles {
+            let part = plan(&[tile], None);
+            for y in by..(by + TILE_DIM_IN_BLOCKS).min(blocks_h) {
+                for x in bx..(bx + TILE_DIM_IN_BLOCKS).min(blocks_w) {
+                    let expected = whole.raw_byte(x, y);
+                    assert_eq!(
+                        permuted.raw_byte(x, y),
+                        expected,
+                        "permuted block ({x}, {y})"
+                    );
+                    assert_eq!(part.raw_byte(x, y), expected, "individual block ({x}, {y})");
+                }
+            }
+        }
+        // Sorting and reusing a stale tile could agree for an all-DCT8 map.
+        assert!((0..blocks_h).any(|y| (0..blocks_w).any(|x| whole.raw_strategy(x, y) != 0)));
+
+        struct Cancelled;
+        impl enough::Stop for Cancelled {
+            fn check(&self) -> Result<(), enough::StopReason> {
+                Err(enough::StopReason::Cancelled)
+            }
+        }
+        let cancelled = plan(&tiles, Some(&Cancelled));
+        for y in 0..blocks_h {
+            for x in 0..blocks_w {
+                assert!(cancelled.is_first(x, y));
+                assert_eq!(cancelled.raw_strategy(x, y), RAW_STRATEGY_DCT8);
+            }
+        }
+    }
 
     #[test]
     fn test_ac_strategy_map_default() {

@@ -10,9 +10,10 @@
 
 use super::ac_strategy::{
     RAW_STRATEGY_DCT2X2, RAW_STRATEGY_DCT4X4, RAW_STRATEGY_DCT4X8, RAW_STRATEGY_DCT8X4,
-    RAW_STRATEGY_DCT8X16, RAW_STRATEGY_DCT16X8, RAW_STRATEGY_DCT16X16, RAW_STRATEGY_DCT16X32,
-    RAW_STRATEGY_DCT32X16, RAW_STRATEGY_DCT32X32, RAW_STRATEGY_DCT32X64, RAW_STRATEGY_DCT64X32,
-    RAW_STRATEGY_DCT64X64, RAW_STRATEGY_IDENTITY,
+    RAW_STRATEGY_DCT8X16, RAW_STRATEGY_DCT8X32, RAW_STRATEGY_DCT16X8, RAW_STRATEGY_DCT16X16,
+    RAW_STRATEGY_DCT16X32, RAW_STRATEGY_DCT32X8, RAW_STRATEGY_DCT32X16, RAW_STRATEGY_DCT32X32,
+    RAW_STRATEGY_DCT32X64, RAW_STRATEGY_DCT64X32, RAW_STRATEGY_DCT64X64, RAW_STRATEGY_DCT64X128,
+    RAW_STRATEGY_DCT128X64, RAW_STRATEGY_DCT128X128, RAW_STRATEGY_IDENTITY,
 };
 use super::afv::{RAW_STRATEGY_AFV0, RAW_STRATEGY_AFV1, RAW_STRATEGY_AFV2, RAW_STRATEGY_AFV3};
 use super::common::{BLOCK_DIM, DCT_BLOCK_SIZE, as_array_ref};
@@ -397,8 +398,13 @@ impl VarDctEncoder {
                     | RAW_STRATEGY_DCT64X64
                     | RAW_STRATEGY_DCT64X32
                     | RAW_STRATEGY_DCT32X64
+                    | RAW_STRATEGY_DCT128X128
+                    | RAW_STRATEGY_DCT128X64
+                    | RAW_STRATEGY_DCT64X128
                     | RAW_STRATEGY_DCT32X16
                     | RAW_STRATEGY_DCT16X32
+                    | RAW_STRATEGY_DCT32X8
+                    | RAW_STRATEGY_DCT8X32
             );
             if is_large {
                 // Map strategy to table index
@@ -459,16 +465,8 @@ impl VarDctEncoder {
         }
     }
 
-    /// Quantize AC coefficients with thresholding and store in quant_ac slots.
-    /// When error_diffusion is true, processes coefficients in zigzag order
-    /// and propagates quantization error to subsequent coefficients.
-    ///
-    /// `quant_ac` is a flat per-channel slice of `[i32; 64]` blocks
-    /// indexed as `quant_ac[ly * width + lx]`. `width` is the per-group
-    /// row stride in blocks. (Was `&mut [Vec<[i32; 64]>]` before — the
-    /// flat shape eliminates the per-row Vec headers and one indirection.)
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn quantize_ac_block(
+    pub(crate) fn quantize_ac_block_with_rdoq(
         dct_coeffs: &[f32],
         weights: &[f32],
         qac: f32,
@@ -490,6 +488,10 @@ impl VarDctEncoder {
         error_scratch: Option<&mut Vec<f32>>,
         quant_flat_scratch: &mut [i32],
         libjxl_qm: bool,
+        channel: usize,
+        ac_rdoq: Option<super::tuning_policy::AcRdoqConfig>,
+        _adaptive_weights: Option<&[f32]>,
+        rdoq_nz_scratch: &mut alloc::vec::Vec<(u16, f32, i32)>,
     ) {
         // C++ QuantizeBlockAC uses post-swap (cx, cy) for the coefficient grid:
         // stride = cx * 8 (block_width), height = cy * 8 (block_height).
@@ -511,21 +513,34 @@ impl VarDctEncoder {
                 let coeffs: &[f32; 64] = as_array_ref(dct_coeffs, 0);
                 let w: &[f32; 64] = as_array_ref(weights, 0);
                 let qac_qm = qac * qm_multiplier;
-                if libjxl_qm {
-                    jxl_simd::quantize_block_dct8_libjxl(
+                let output = &mut quant_ac[by * width + bx];
+                match _adaptive_weights {
+                    #[cfg(feature = "std")]
+                    Some(inverse) => super::adaptive_rdo::ac_quant::quantize(
                         coeffs,
-                        w,
+                        inverse,
+                        (cx, cy),
                         qac_qm,
                         thresholds,
-                        &mut quant_ac[by * width + bx],
-                    );
-                } else {
-                    jxl_simd::quantize_block_dct8(
-                        coeffs,
-                        w,
+                        output,
+                    ),
+                    _ if libjxl_qm => {
+                        jxl_simd::quantize_block_dct8_libjxl(coeffs, w, qac_qm, thresholds, output);
+                    }
+                    _ => jxl_simd::quantize_block_dct8(coeffs, w, qac_qm, thresholds, output),
+                }
+                if !libjxl_qm && let Some(cfg) = ac_rdoq {
+                    super::tuning_policy::optimize_block_flat(
+                        dct_coeffs,
+                        weights,
                         qac_qm,
-                        thresholds,
-                        &mut quant_ac[by * width + bx],
+                        channel,
+                        _raw_strategy,
+                        _covered_blocks,
+                        size,
+                        output,
+                        cfg,
+                        rdoq_nz_scratch,
                     );
                 }
                 return;
@@ -535,29 +550,55 @@ impl VarDctEncoder {
             if grid_width >= 16 {
                 let qac_qm = qac * qm_multiplier;
                 let flat = &mut quant_flat_scratch[..size];
-                if libjxl_qm {
-                    jxl_simd::quantize_block_large_libjxl(
+                match _adaptive_weights {
+                    #[cfg(feature = "std")]
+                    Some(inverse) => super::adaptive_rdo::ac_quant::quantize(
                         &dct_coeffs[..size],
-                        &weights[..size],
+                        inverse,
+                        (cx, cy),
                         qac_qm,
                         thresholds,
-                        grid_width,
-                        grid_height,
-                        cx,
-                        cy,
                         flat,
-                    );
-                } else {
-                    jxl_simd::quantize_block_large(
-                        &dct_coeffs[..size],
-                        &weights[..size],
+                    ),
+                    _ if libjxl_qm => {
+                        jxl_simd::quantize_block_large_libjxl(
+                            &dct_coeffs[..size],
+                            &weights[..size],
+                            qac_qm,
+                            thresholds,
+                            grid_width,
+                            grid_height,
+                            cx,
+                            cy,
+                            flat,
+                        );
+                    }
+                    _ => {
+                        jxl_simd::quantize_block_large(
+                            &dct_coeffs[..size],
+                            &weights[..size],
+                            qac_qm,
+                            thresholds,
+                            grid_width,
+                            grid_height,
+                            cx,
+                            cy,
+                            flat,
+                        );
+                    }
+                }
+                if !libjxl_qm && let Some(cfg) = ac_rdoq {
+                    super::tuning_policy::optimize_block_flat(
+                        dct_coeffs,
+                        weights,
                         qac_qm,
-                        thresholds,
-                        grid_width,
-                        grid_height,
-                        cx,
-                        cy,
+                        channel,
+                        _raw_strategy,
+                        _covered_blocks,
+                        size,
                         flat,
+                        cfg,
+                        rdoq_nz_scratch,
                     );
                 }
 
@@ -819,4 +860,47 @@ pub fn adjust_quant_block_ac_free(
         quant,
         libjxl_qm,
     )
+}
+
+#[cfg(all(test, feature = "std"))]
+#[test]
+fn adaptive_rdo_leaf_base_precedes_coefficient_refinement() {
+    let mut coeffs = [0.0; DCT_BLOCK_SIZE];
+    coeffs[1] = 2.5;
+    coeffs[2] = -2.5;
+    let weights = [1.0; DCT_BLOCK_SIZE];
+    let quantize = |inverse, lambda| {
+        let mut slots = [[0; DCT_BLOCK_SIZE]];
+        VarDctEncoder::quantize_ac_block_with_rdoq(
+            &coeffs,
+            &weights,
+            1.0,
+            1.0,
+            &[0.58, 0.635, 0.66, 0.7],
+            8,
+            8,
+            1,
+            1,
+            1,
+            DCT_BLOCK_SIZE,
+            0,
+            0,
+            0,
+            &mut slots,
+            1,
+            false,
+            None,
+            None,
+            &mut [],
+            false,
+            1,
+            Some(super::tuning_policy::AcRdoqConfig { lambda }),
+            inverse,
+            &mut Vec::new(),
+        );
+        [slots[0][1], slots[0][2]]
+    };
+    assert_eq!(quantize(None, 0.0), [2, -2]);
+    assert_eq!(quantize(Some(&weights), 0.0), [3, -3]);
+    assert_ne!(quantize(Some(&weights), 1.0), [3, -3]);
 }

@@ -833,6 +833,73 @@ fn color_distance(c1: &[f32; 3], c2: &[f32; 3], cs: &PatchColorspaceInfo) -> f32
     dist
 }
 
+/// Gentle-gradient flatness threshold (weighted XYB) for AdaptiveRdo patch seeds.
+const GENTLE_FLAT_SPREAD: f32 = 0.015;
+const GENTLE_STEP_MAX: f32 = 0.006;
+const GENTLE_NEIGHBOR_MAX: f32 = 0.025;
+const GENTLE_BFS_STEP_MAX: f32 = 0.035;
+const GENTLE_BORDER_SPREAD: f32 = 0.06;
+
+/// Check if a pixel matches a given color within gentle gradient tolerance.
+#[inline]
+fn is_gentle_same_color(
+    planes: &[&[f32]; 3],
+    stride: usize,
+    x: usize,
+    y: usize,
+    color: &[f32; 3],
+    cs: &PatchColorspaceInfo,
+) -> bool {
+    weighted_distance_to_color_idx(planes, y * stride + x, color, cs) <= GENTLE_NEIGHBOR_MAX
+}
+
+/// Check if a 4x4 block is flat or a smooth paper/UI gradient with no sharp step.
+#[inline]
+fn is_gentle_flat_block(
+    xyb: &[&[f32]; 3],
+    stride: usize,
+    bx: usize,
+    by: usize,
+    cs: &PatchColorspaceInfo,
+) -> bool {
+    let x0 = bx * PATCH_SIDE;
+    let y0 = by * PATCH_SIDE;
+    let mut min_c = [f32::INFINITY; 3];
+    let mut max_c = [f32::NEG_INFINITY; 3];
+    for dy in 0..PATCH_SIDE {
+        let row = (y0 + dy) * stride + x0;
+        for dx in 0..PATCH_SIDE {
+            let idx = row + dx;
+            for c in 0..3 {
+                let v = xyb[c][idx];
+                min_c[c] = min_c[c].min(v);
+                max_c[c] = max_c[c].max(v);
+            }
+            if dx + 1 < PATCH_SIDE {
+                let step = (xyb[0][idx + 1] - xyb[0][idx]).abs() * cs.channel_weights[0]
+                    + (xyb[1][idx + 1] - xyb[1][idx]).abs() * cs.channel_weights[1]
+                    + (xyb[2][idx + 1] - xyb[2][idx]).abs() * cs.channel_weights[2];
+                if step > GENTLE_STEP_MAX {
+                    return false;
+                }
+            }
+            if dy + 1 < PATCH_SIDE {
+                let below = idx + stride;
+                let step = (xyb[0][below] - xyb[0][idx]).abs() * cs.channel_weights[0]
+                    + (xyb[1][below] - xyb[1][idx]).abs() * cs.channel_weights[1]
+                    + (xyb[2][below] - xyb[2][idx]).abs() * cs.channel_weights[2];
+                if step > GENTLE_STEP_MAX {
+                    return false;
+                }
+            }
+        }
+    }
+    let spread = (max_c[0] - min_c[0]) * cs.channel_weights[0]
+        + (max_c[1] - min_c[1]) * cs.channel_weights[1]
+        + (max_c[2] - min_c[2]) * cs.channel_weights[2];
+    spread <= GENTLE_FLAT_SPREAD
+}
+
 /// Check if a 4x4 block starting at (bx*4, by*4) is flat (all pixels same color).
 #[inline]
 fn is_flat_block(xyb: &[&[f32]; 3], stride: usize, bx: usize, by: usize) -> bool {
@@ -890,6 +957,7 @@ struct CcReplayCtx<'a> {
     stride: usize,
     cs: &'a PatchColorspaceInfo,
     min_peak: i32,
+    allow_gentle_gradient: bool,
 }
 
 /// Replay window half-reach: before a CC is rejected its bounding box is
@@ -958,6 +1026,13 @@ fn replay_cc(ctx: &CcReplayCtx<'_>, si: usize) -> CcOutcome {
     let mut found_border = false;
     let mut all_similar = true;
     let mut ref_bg: [f32; 3] = [0.0; 3];
+    let mut border_sum: [f64; 3] = [0.0; 3];
+    let mut border_count: u32 = 0;
+    let border_tol = if ctx.allow_gentle_gradient {
+        GENTLE_BORDER_SPREAD
+    } else {
+        VERY_SIMILAR_THRESHOLD
+    };
 
     while let Some((px32, py32)) = stack.pop() {
         let (px, py) = (px32 as usize, py32 as usize);
@@ -1013,9 +1088,15 @@ fn replay_cc(ctx: &CcReplayCtx<'_>, si: usize) -> CcOutcome {
                         ctx.background[1][ni],
                         ctx.background[2][ni],
                     ];
-                    if color_distance(&ref_bg, &bg_next, cs) > VERY_SIMILAR_THRESHOLD {
+                    if color_distance(&ref_bg, &bg_next, cs) > border_tol {
                         all_similar = false;
                     }
+                }
+                if ctx.allow_gentle_gradient {
+                    for c in 0..3 {
+                        border_sum[c] += f64::from(ctx.background[c][ni]);
+                    }
+                    border_count += 1;
                 }
             }
         }
@@ -1038,7 +1119,16 @@ fn replay_cc(ctx: &CcReplayCtx<'_>, si: usize) -> CcOutcome {
 
     let cc_w = max_x - min_x + 1;
     let cc_h = max_y - min_y + 1;
-    let ref_color = ref_bg;
+    let ref_color = if ctx.allow_gentle_gradient && border_count > 0 {
+        let inv = (border_count as f64).recip();
+        [
+            (border_sum[0] * inv) as f32,
+            (border_sum[1] * inv) as f32,
+            (border_sum[2] * inv) as f32,
+        ]
+    } else {
+        ref_bg
+    };
 
     // has_similar check — identical to the sequential body.
     let mut has_similar = false;
@@ -1320,6 +1410,20 @@ pub(crate) fn find_text_like_patches_with_min_peak(
     min_peak: i32,
     budget: Option<&alloc::sync::Arc<crate::budget::MemoryBudget>>,
 ) -> crate::error::Result<Vec<PatchInfo>> {
+    find_text_like_patches_impl(xyb, width, height, stride, is_xyb, min_peak, false, budget)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn find_text_like_patches_impl(
+    xyb: [&[f32]; 3],
+    width: usize,
+    height: usize,
+    stride: usize,
+    is_xyb: bool,
+    min_peak: i32,
+    allow_gentle_gradient: bool,
+    budget: Option<&alloc::sync::Arc<crate::budget::MemoryBudget>>,
+) -> crate::error::Result<Vec<PatchInfo>> {
     #[cfg(feature = "__env_var_diagnostics")]
     let _t_steps = crate::clock::Instant::now();
     let cs = if is_xyb {
@@ -1346,7 +1450,11 @@ pub(crate) fn find_text_like_patches_with_min_peak(
     let is_flat: Vec<bool> = crate::parallel::parallel_map(bh, |by| {
         let mut row = vec![false; bw];
         for (bx, cell) in row.iter_mut().enumerate() {
-            *cell = is_flat_block(&xyb_ref, stride, bx, by);
+            *cell = if allow_gentle_gradient {
+                is_gentle_flat_block(&xyb_ref, stride, bx, by, &cs)
+            } else {
+                is_flat_block(&xyb_ref, stride, bx, by)
+            };
         }
         row
     })
@@ -1383,7 +1491,11 @@ pub(crate) fn find_text_like_patches_with_min_peak(
                 for nbx in bx - 1..=bx + 1 {
                     let ny = nby * PATCH_SIDE;
                     let nx = nbx * PATCH_SIDE;
-                    if is_same_color(&xyb_ref, stride, nx, ny, &base_color) {
+                    if if allow_gentle_gradient {
+                        is_gentle_same_color(&xyb_ref, stride, nx, ny, &base_color, &cs)
+                    } else {
+                        is_same_color(&xyb_ref, stride, nx, ny, &base_color)
+                    } {
                         num_same += 1;
                     }
                 }
@@ -1586,7 +1698,12 @@ pub(crate) fn find_text_like_patches_with_min_peak(
                             let dist = (p0[ni] - src_color[0]).abs() * cw0
                                 + (p1[ni] - src_color[1]).abs() * cw1
                                 + (p2[ni] - src_color[2]).abs() * cw2;
-                            if dist <= SIMILAR_THRESHOLD {
+                            let step_ok = !allow_gentle_gradient
+                                || (p0[ni] - p0[ci_flat]).abs() * cw0
+                                    + (p1[ni] - p1[ci_flat]).abs() * cw1
+                                    + (p2[ni] - p2[ci_flat]).abs() * cw2
+                                    <= GENTLE_BFS_STEP_MAX;
+                            if dist <= SIMILAR_THRESHOLD && step_ok {
                                 mask |= 1 << k;
                             }
                         }
@@ -1606,8 +1723,9 @@ pub(crate) fn find_text_like_patches_with_min_peak(
                 let mask = mask_iter.next().unwrap_or(0);
                 let ci = cy as usize * stride + cx as usize;
                 let si = sy as usize * stride + sx as usize;
+                let src_idx = if allow_gentle_gradient { ci } else { si };
                 for c in 0..3 {
-                    background[c][ci] = xyb_ref[c][si];
+                    background[c][ci] = xyb_ref[c][src_idx];
                 }
                 if mask == 0 {
                     continue;
@@ -1702,6 +1820,7 @@ pub(crate) fn find_text_like_patches_with_min_peak(
             stride,
             cs: &cs,
             min_peak,
+            allow_gentle_gradient,
         };
         let outcomes: Vec<CcOutcome> =
             crate::parallel::parallel_map(starts.len(), |i| replay_cc(&ctx, starts[i] as usize));
@@ -1750,6 +1869,13 @@ pub(crate) fn find_text_like_patches_with_min_peak(
                 let mut all_similar = true;
                 // Cache reference background color to avoid re-reading 3 arrays per border check.
                 let mut ref_bg: [f32; 3] = [0.0; 3];
+                let mut border_sum: [f64; 3] = [0.0; 3];
+                let mut border_count: u32 = 0;
+                let border_tol = if allow_gentle_gradient {
+                    GENTLE_BORDER_SPREAD
+                } else {
+                    VERY_SIMILAR_THRESHOLD
+                };
 
                 while let Some(pi32) = stack.pop() {
                     let pi = pi32 as usize;
@@ -1816,12 +1942,18 @@ pub(crate) fn find_text_like_patches_with_min_peak(
                                 found_border = true;
                             } else {
                                 // is_similar_b: compare cached reference bg color
-                                // to this neighbor's bg color (VERY_SIMILAR_THRESHOLD)
+                                // to this neighbor's bg color
                                 let bg_next =
                                     [background[0][ni], background[1][ni], background[2][ni]];
-                                if color_distance(&ref_bg, &bg_next, &cs) > VERY_SIMILAR_THRESHOLD {
+                                if color_distance(&ref_bg, &bg_next, &cs) > border_tol {
                                     all_similar = false;
                                 }
+                            }
+                            if allow_gentle_gradient {
+                                for c in 0..3 {
+                                    border_sum[c] += f64::from(background[c][ni]);
+                                }
+                                border_count += 1;
                             }
                         }
                     }
@@ -1863,8 +1995,17 @@ pub(crate) fn find_text_like_patches_with_min_peak(
                 let cc_w = max_x - min_x + 1;
                 let cc_h = max_y - min_y + 1;
 
-                // Use cached border/reference color from DFS (ref_bg)
-                let ref_color = ref_bg;
+                // Use cached border/reference color from DFS (or local border mean on gentle gradients)
+                let ref_color = if allow_gentle_gradient && border_count > 0 {
+                    let inv = (border_count as f64).recip();
+                    [
+                        (border_sum[0] * inv) as f32,
+                        (border_sum[1] * inv) as f32,
+                        (border_sum[2] * inv) as f32,
+                    ]
+                } else {
+                    ref_bg
+                };
 
                 // has_similar check: expanded bounding box (±kHasSimilarRadius) must
                 // contain at least one pixel similar to ref color (in opsin image).
@@ -2506,6 +2647,26 @@ pub(crate) fn add_patches(
     patches: &PatchesData,
     distance: f32,
 ) {
+    let height = xyb[0].len().div_ceil(xyb_stride);
+    add_patches_in_rect(
+        xyb,
+        xyb_stride,
+        patches,
+        distance,
+        (0, 0, xyb_stride, height),
+    );
+}
+
+/// Apply only the patch samples inside a frame-space reconstruction crop.
+/// Keep the original patch order so overlapping additions round identically.
+#[cfg_attr(not(feature = "butteraugli-loop"), allow(dead_code))]
+pub(crate) fn add_patches_in_rect(
+    xyb: &mut [Vec<f32>; 3],
+    xyb_stride: usize,
+    patches: &PatchesData,
+    distance: f32,
+    (x0, y0, width, height): (usize, usize, usize, usize),
+) {
     let (inv, dequant) = compute_patches_dc_quant(distance).unwrap_or((
         [4096.0, 512.0, 256.0],
         [1.0 / 4096.0, 1.0 / 512.0, 1.0 / 256.0],
@@ -2519,10 +2680,10 @@ pub(crate) fn add_patches(
         let pos_x = pos.x as usize;
         let pos_y = pos.y as usize;
 
-        for dy in 0..ph {
-            for dx in 0..pw {
-                let img_i = (pos_y + dy) * xyb_stride + (pos_x + dx);
-                let ref_i = (ref_y0 + dy) * patches.ref_width + (ref_x0 + dx);
+        for y in pos_y.max(y0)..(pos_y + ph).min(y0 + height) {
+            for x in pos_x.max(x0)..(pos_x + pw).min(x0 + width) {
+                let img_i = (y - y0) * xyb_stride + x - x0;
+                let ref_i = (ref_y0 + y - pos_y) * patches.ref_width + ref_x0 + x - pos_x;
                 // Defensive bounds: same rationale as subtract_patches above.
                 if img_i >= xyb[0].len() || ref_i >= patches.ref_image[0].len() {
                     continue;
@@ -2759,8 +2920,51 @@ pub fn find_and_build_with_per_patch_gate(
     use_ans: bool,
     budget: Option<&alloc::sync::Arc<crate::budget::MemoryBudget>>,
 ) -> crate::error::Result<Option<PatchesData>> {
-    let infos =
-        find_text_like_patches_with_min_peak(xyb, width, height, stride, true, min_peak, budget)?;
+    find_and_build_with_per_patch_gate_inner(
+        xyb, width, height, stride, min_peak, distance, use_ans, false, budget,
+    )
+}
+
+/// Adaptive-RDO variant that also tolerates smooth paper/UI gradients behind
+/// repeating glyphs while preserving a strictly 3-channel RGB codestream.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn find_and_build_with_per_patch_gate_adaptive(
+    xyb: [&[f32]; 3],
+    width: usize,
+    height: usize,
+    stride: usize,
+    min_peak: i32,
+    distance: Option<f32>,
+    use_ans: bool,
+    budget: Option<&alloc::sync::Arc<crate::budget::MemoryBudget>>,
+) -> crate::error::Result<Option<PatchesData>> {
+    find_and_build_with_per_patch_gate_inner(
+        xyb, width, height, stride, min_peak, distance, use_ans, true, budget,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn find_and_build_with_per_patch_gate_inner(
+    xyb: [&[f32]; 3],
+    width: usize,
+    height: usize,
+    stride: usize,
+    min_peak: i32,
+    distance: Option<f32>,
+    use_ans: bool,
+    allow_gentle_gradient: bool,
+    budget: Option<&alloc::sync::Arc<crate::budget::MemoryBudget>>,
+) -> crate::error::Result<Option<PatchesData>> {
+    let infos = find_text_like_patches_impl(
+        xyb,
+        width,
+        height,
+        stride,
+        true,
+        min_peak,
+        allow_gentle_gradient,
+        budget,
+    )?;
     if infos.is_empty() {
         debug_rect!("patches/detect", 0, 0, width, height, "no patches detected");
         return Ok(None);
@@ -3776,7 +3980,10 @@ mod tests {
         ] {
             let mut planes = [vec![0.0; 21], vec![0.0; 21], vec![0.0; 21]];
             add_patches(&mut planes, 7, &patches, distance);
+            let mut crop = [vec![0.0; 6], vec![0.0; 6], vec![0.0; 6]];
+            add_patches_in_rect(&mut crop, 3, &patches, distance, (2, 0, 2, 2));
             for c in 0..3 {
+                assert_eq!(crop[c], [0.0, 0.0, 0.0, expected[c][1], 0.0, 0.0]);
                 for i in 0..21 {
                     let value = if (8..10).contains(&i) {
                         expected[c][i - 8]

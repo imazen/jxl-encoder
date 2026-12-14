@@ -75,6 +75,11 @@ pub static CUR_POW_X1000_LOW: AtomicI32 = AtomicI32::new(i32::MIN);
 /// [`DEFAULT_CUR_POW_HIGH`]".
 pub static CUR_POW_X1000_HIGH: AtomicI32 = AtomicI32::new(i32::MIN);
 
+/// Sweep override for `cur_pow` from iteration 2 on, at every distance.
+/// `i32::MIN` means "use 0.0" (libjxl: only blocks above target move).
+/// A non-zero value keeps coarsening good blocks in the later iterations.
+pub static LATE_CUR_POW_X1000: AtomicI32 = AtomicI32::new(i32::MIN);
+
 /// Sweep override for `max_increase` (per-iter bad-block bump cap) at
 /// low distances. Stored as `value × 1000`. `i32::MIN` means "use
 /// [`DEFAULT_MAX_INCREASE_LOW`]".
@@ -221,18 +226,37 @@ pub(crate) fn per_block_mask1x1_mean(
 /// Resolve `cur_pow` for the current iter + `target_distance`, honouring
 /// any sweep overrides set in `CUR_POW_X1000_{LOW,HIGH}`.
 ///
-/// Returns 0.0 for `iter >= 2` regardless of override (only iter < 2
-/// has a good-block reclamation regime; later iters only bump bad
-/// blocks — same as libjxl `enc_adaptive_quantization.cc:1106`).
+/// Returns 0.0 for `iter >= 2` unless `LATE_CUR_POW_X1000` is set (only
+/// iter < 2 has a good-block reclamation regime by default; later iters
+/// only bump bad blocks — same as libjxl `enc_adaptive_quantization.cc:1106`).
+#[cfg(test)]
 pub(crate) fn resolved_cur_pow(iter: usize, target_distance: f64) -> f64 {
+    resolved_cur_pow_with(iter, target_distance, None)
+}
+
+/// [`resolved_cur_pow`] with the strategy's iteration-0/1 exponent:
+/// `None` is libjxl's per-regime default, `Some(v)` replaces it at every
+/// distance (the `buttloop_good_block_pow` gate). Sweep overrides win
+/// over both.
+pub(crate) fn resolved_cur_pow_with(
+    iter: usize,
+    target_distance: f64,
+    good_block_pow: Option<f64>,
+) -> f64 {
     if iter >= 2 {
-        return 0.0;
+        return read_override_x1000(&LATE_CUR_POW_X1000, 0.0);
     }
     let split = read_override_x1000(&DISTANCE_SPLIT_X1000, DEFAULT_DISTANCE_SPLIT);
     if target_distance < split {
-        read_override_x1000(&CUR_POW_X1000_LOW, DEFAULT_CUR_POW_LOW)
+        read_override_x1000(
+            &CUR_POW_X1000_LOW,
+            good_block_pow.unwrap_or(DEFAULT_CUR_POW_LOW),
+        )
     } else {
-        read_override_x1000(&CUR_POW_X1000_HIGH, DEFAULT_CUR_POW_HIGH)
+        read_override_x1000(
+            &CUR_POW_X1000_HIGH,
+            good_block_pow.unwrap_or(DEFAULT_CUR_POW_HIGH),
+        )
     }
 }
 
@@ -719,6 +743,28 @@ struct SeedOutcome {
     k_init_mul: f64,
 }
 
+#[path = "native_goal_study.rs"]
+mod native_goal_study;
+#[cfg(all(feature = "__external_metric", feature = "std"))]
+#[path = "seed_choice_study.rs"]
+mod seed_choice_study;
+
+/// Successful round zero leaves the same field for every seed at the start
+/// of round one. The slice reuses the caller's original float snapshot.
+struct SharedFirstRound<'a> {
+    next_field: &'a mut [f32],
+    score: &'a mut Option<f64>,
+    second: Option<&'a mut Option<RoundOneObservation>>,
+}
+
+/// Captured Round-1 observation shared across subsequent seeds (`lossy_search_seeds >= 2`).
+#[derive(Clone, Copy)]
+struct RoundOneObservation {
+    score: f64,
+    inv_scale: f32,
+    scale: f32,
+}
+
 impl VarDctEncoder {
     /// Butteraugli quantization loop: iteratively refines per-block quant_field
     /// by measuring perceptual distance (butteraugli) between the original image
@@ -797,6 +843,62 @@ impl VarDctEncoder {
         // inside `butteraugli_refine_quant_field_inner_seed`.
         stop: Option<&dyn enough::Stop>,
     ) -> Result<DistanceParams> {
+        self.butteraugli_refine_quant_field_with_tune(
+            linear_rgb,
+            width,
+            height,
+            xyb_x,
+            xyb_y,
+            xyb_b,
+            padded_width,
+            padded_height,
+            xsize_blocks,
+            ysize_blocks,
+            initial_params,
+            quant_field,
+            quant_field_float,
+            initial_quant_field_float,
+            cfl_map,
+            ac_strategy,
+            patches_data,
+            splines_data,
+            is_screenshot,
+            mask1x1,
+            iters_override,
+            None,
+            stop,
+        )
+    }
+
+    #[cfg(feature = "butteraugli-loop")]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn butteraugli_refine_quant_field_with_tune(
+        &self,
+        linear_rgb: &[f32],
+        width: usize,
+        height: usize,
+        xyb_x: &[f32],
+        xyb_y: &[f32],
+        xyb_b: &[f32],
+        padded_width: usize,
+        padded_height: usize,
+        xsize_blocks: usize,
+        ysize_blocks: usize,
+        initial_params: &DistanceParams,
+        quant_field: &mut [u8],
+        quant_field_float: &mut [f32],
+        initial_quant_field_float: &[f32],
+        cfl_map: &CflMap,
+        ac_strategy: &AcStrategyMap,
+        patches_data: Option<&super::patches::PatchesData>,
+        splines_data: Option<&super::splines::SplinesData>,
+        is_screenshot: bool,
+        mask1x1: Option<&[f32]>,
+        iters_override: Option<u32>,
+        tuning: Option<super::tuning_policy::TuningPolicy>,
+        stop: Option<&dyn enough::Stop>,
+    ) -> Result<DistanceParams> {
+        let ac_rdoq = tuning.and_then(|c| c.ac_rdoq_in_loop());
         use crate::budget::MemoryBudget;
 
         // EX-J11 chunk 2: HDR-aware loss dispatch.
@@ -1456,7 +1558,14 @@ impl VarDctEncoder {
                     && p.edge_density < W44_142_EPF_SEED_SUPPRESS_EDGE_DENSITY_MAX
             });
 
-        let sharpness: Vec<u8> = if !w44_117_force_off
+        let use_chroma_prices = tuning.is_some_and(|cfg| cfg.use_chroma_price())
+            && !self.profile.use_libjxl_wp_dc_quant
+            && !self.uses_gradient_dc_quantization();
+        let tuning_uniform_sharpness = tuning
+            .and_then(|_| super::tuning_policy::use_uniform_epf(self.distance).then_some(7u8));
+        let sharpness: Vec<u8> = if let Some(val) = tuning_uniform_sharpness {
+            vec![val; num_blocks]
+        } else if !w44_117_force_off
             && !w44_142_suppress_fires
             && w44_120_distance_gate_passes
             && initial_params.epf_iters > 0
@@ -1482,7 +1591,7 @@ impl VarDctEncoder {
             // doesn't mutate the field for our shipped paths, but the
             // signature requires it.
             let mut qf_seed = qf_vec;
-            self.transform_and_quantize_into(
+            self.transform_and_quantize_into_rdoq(
                 xyb_x,
                 xyb_y,
                 xyb_b,
@@ -1494,8 +1603,21 @@ impl VarDctEncoder {
                 cfl_map,
                 ac_strategy,
                 &mut transform_out,
+                ac_rdoq,
                 None,
             );
+            if use_chroma_prices {
+                super::quantize_wp::price_chroma_dc_group(
+                    &mut transform_out.quant_dc,
+                    &transform_out.float_dc,
+                    xsize_blocks,
+                    ysize_blocks,
+                    initial_params.inv_dc_quant,
+                    initial_params.dc_cfl_factors(),
+                    initial_params.scale_dc,
+                    initial_params.extra_dc_precision,
+                );
+            }
 
             // Call `compute_epf_sharpness` with the same `original_xyb`
             // (xyb_x/y/b is post-patches-subtraction xyb), quant_dc /
@@ -1557,7 +1679,8 @@ impl VarDctEncoder {
         // weight = 0 → uniform-4 (= LegacyUniform4 effective in this
         // band). Linear interp between.
         let mut sharpness = sharpness;
-        if !w44_117_force_off
+        if tuning_uniform_sharpness.is_none()
+            && !w44_117_force_off
             && !w44_142_suppress_fires
             && w44_120_distance_gate_passes
             && initial_params.epf_iters > 0
@@ -1765,10 +1888,11 @@ impl VarDctEncoder {
                     // bypass the forward distance-table. NaN-guard:
                     // fall back to the per-display table on
                     // non-finite / non-positive values.
-                    if let Some(score) = caller_target_score {
-                        if score.is_finite() && score > 0.0 {
-                            break 'lookup score;
-                        }
+                    if let Some(score) = caller_target_score
+                        && score.is_finite()
+                        && score > 0.0
+                    {
+                        break 'lookup score;
                     }
                     // Phase 1 display-config backfill (2026-05-25): route
                     // through the per-display lookup. `self.target_display`
@@ -1807,6 +1931,132 @@ impl VarDctEncoder {
             target_distance
         };
 
+        let external_metric_none = {
+            #[cfg(feature = "__external_metric")]
+            {
+                self.external_metric.is_none()
+            }
+            #[cfg(not(feature = "__external_metric"))]
+            {
+                true
+            }
+        };
+        let share_second = tuning.is_some()
+            && self.profile.effort >= 8
+            && self.profile.decoding_speed_tier == 0
+            && !self.profile.dct_pass_order_libjxl
+            && !self.profile.quant_weights_libjxl
+            && seeds.len() >= 2
+            && iters >= 2
+            && stop.is_none()
+            && !use_vdp2
+            && !w44_118_per_iter_sharpness
+            && self.loop_trace.is_none()
+            && external_metric_none
+            && !self.is_grayscale
+            && !self.bit_depth_16
+            && self.bits_per_sample_override.is_none_or(|bits| bits == 8)
+            && self.source_bit_depth.is_none()
+            && self.source_gamma.is_none()
+            && self.icc_profile.is_none()
+            && self.color_encoding.as_ref().is_none_or(|ce| ce.is_srgb())
+            && budget.is_none_or(|b| {
+                b.cap() >= crate::api::Limits::DEFAULT_MAX_MEMORY_BYTES && !b.is_fallible()
+            })
+            && backend
+                .as_deref()
+                .is_some_and(|b| b.name() == "cpu" && b.supports_fixed_point_stop())
+            && !self.gpu_butteraugli
+            && !self.cvvdp_loop
+            && !self.zensim_loop
+            && !self.use_lf_frame
+            && self.perceptual_target_score.is_none()
+            && self.intensity_target.to_bits() == 255.0_f32.to_bits()
+            && [
+                &CUR_POW_X1000_LOW,
+                &CUR_POW_X1000_HIGH,
+                &MAX_INCREASE_X1000_LOW,
+                &MAX_INCREASE_X1000_HIGH,
+                &MAX_INCREASE_X1000_HIGH_SCREENSHOT,
+            ]
+            .iter()
+            .all(|knob| knob.load(Ordering::Relaxed) == i32::MIN)
+            && DISTANCE_SPLIT_X1000.load(Ordering::Relaxed) == 2000
+            && FIXPOINT_STOP.load(Ordering::Relaxed)
+            && !cfg!(any(
+                feature = "__internal_recon_hook",
+                feature = "__env_var_diagnostics",
+                feature = "debug-rect",
+                feature = "debug-tokens",
+                feature = "debug-dc",
+                feature = "debug-ac-strategy",
+                feature = "debug-w44-65",
+                feature = "profile-phases",
+                feature = "trace-bitstream",
+                feature = "investigate-adjust-quant-block-ac",
+                feature = "tuning-override"
+            ))
+            && num_blocks > 0
+            && num_blocks <= padded_pixels
+            && tile_dist.len() == num_blocks;
+        let mut initial_qf_float_snapshot = initial_qf_float_snapshot;
+        let mut first_round_score: Option<f64> = None;
+        let mut second_round: Option<RoundOneObservation> = None;
+        #[cfg(all(feature = "__external_metric", feature = "std"))]
+        let stock_share_first_round = tuning.is_none()
+            && self.profile.effort == 13
+            && self.profile.decoding_speed_tier == 0
+            && !self.profile.dct_pass_order_libjxl
+            && !self.profile.quant_weights_libjxl
+            && seeds.len() == 4
+            && iters == 32
+            && stop.is_none()
+            && !use_vdp2
+            && !w44_118_per_iter_sharpness
+            && self.loop_trace.is_none()
+            && self.external_metric.is_none()
+            && !self.is_grayscale
+            && !self.bit_depth_16
+            && self.bits_per_sample_override.is_none_or(|bits| bits == 8)
+            && self.source_bit_depth.is_none()
+            && self.source_gamma.is_none()
+            && self.icc_profile.is_none()
+            && self.color_encoding.as_ref().is_none_or(|ce| ce.is_srgb())
+            && budget.is_none_or(|b| {
+                b.cap() == crate::api::Limits::DEFAULT_MAX_MEMORY_BYTES && !b.is_fallible()
+            })
+            && backend
+                .as_deref()
+                .is_some_and(|b| b.name() == "cpu" && b.supports_fixed_point_stop())
+            && !cfg!(any(
+                feature = "__internal_recon_hook",
+                feature = "__env_var_diagnostics",
+                feature = "debug-rect",
+                feature = "debug-tokens",
+                feature = "debug-dc",
+                feature = "debug-ac-strategy",
+                feature = "debug-w44-65",
+                feature = "profile-phases",
+                feature = "trace-bitstream"
+            ))
+            && std::env::var("IMAZEN_JXLRDO_E13_PREFIX").as_deref() == Ok("shared-first-v1")
+            && !std::env::vars_os().any(|(key, _)| {
+                let key = key.as_encoded_bytes();
+                key.starts_with(b"JXL_")
+                    || key.starts_with(b"__JXL_")
+                    || key.starts_with(b"ZENJXL_")
+            });
+        #[cfg(not(all(feature = "__external_metric", feature = "std")))]
+        let stock_share_first_round = false;
+        let share_first_round = share_second || stock_share_first_round;
+
+        let goal_control = native_goal_study::GoalControl::selected(
+            self.profile.effort == 12
+                && self.profile.decoding_speed_tier == 0
+                && !self.profile.dct_pass_order_libjxl
+                && !self.profile.quant_weights_libjxl
+                && backend.as_deref().is_some_and(|b| b.name() == "external"),
+        );
         for &k_init_mul in seeds {
             // Restore starting state for this seed (skipped on seed 0 because
             // quant_field/quant_field_float already hold it, but cheap enough
@@ -1852,8 +2102,23 @@ impl VarDctEncoder {
                 // cvvdp-fork Phase 4: metric-direction target for the
                 // inner loop's bad-block + accept-bound + diff_raw math.
                 effective_metric_target_distance,
+                ac_rdoq,
+                use_chroma_prices,
+                goal_control,
                 seeds.len() > 1,
                 stop,
+                (share_first_round
+                    && (outcomes.is_empty()
+                        || if share_second {
+                            second_round.is_some()
+                        } else {
+                            first_round_score.is_some()
+                        }))
+                .then_some(SharedFirstRound {
+                    next_field: &mut initial_qf_float_snapshot,
+                    score: &mut first_round_score,
+                    second: share_second.then_some(&mut second_round),
+                }),
             )?;
             outcomes.push(outcome);
         }
@@ -1884,6 +2149,36 @@ impl VarDctEncoder {
                     .min_by(|&a, &b| outcomes[a].final_score.total_cmp(&outcomes[b].final_score))
                     .unwrap_or(0)
             }
+        };
+
+        #[cfg(all(feature = "__external_metric", feature = "std"))]
+        let winner_idx = if self.profile.effort == 13
+            && self.profile.decoding_speed_tier == 0
+            && !self.profile.dct_pass_order_libjxl
+            && !self.profile.quant_weights_libjxl
+            && outcomes.len() == 4
+            && backend.as_deref().is_some_and(|b| b.name() == "cpu")
+        {
+            std::env::var("IMAZEN_JXLRDO_E13_SEED").map_or(winner_idx, |arm| {
+                let terminal =
+                    core::array::from_fn(|i| (outcomes[i].final_score, outcomes[i].mean_qf));
+                seed_choice_study::select(&arm, &terminal, winner_idx, accept_bound)
+            })
+        } else {
+            winner_idx
+        };
+
+        let winner_idx = if goal_control.nearest_goal {
+            native_goal_study::choose(
+                winner_idx,
+                outcomes
+                    .iter()
+                    .enumerate()
+                    .map(|(i, outcome)| (i, outcome.final_score, outcome.mean_qf)),
+                f64::from(effective_metric_target_distance),
+            )
+        } else {
+            winner_idx
         };
 
         // Emit a one-line debug summary of all seeds so post-hoc analysis
@@ -2042,9 +2337,13 @@ impl VarDctEncoder {
         // file, not the metric target. See
         // `docs/archive/RFC_CVVDP_PHASE4_BRIEF.md` Step 4.
         effective_metric_target_distance: f32,
+        ac_rdoq: Option<super::tuning_policy::AcRdoqConfig>,
+        use_chroma_prices: bool,
+        goal_control: native_goal_study::GoalControl,
         multi_seed: bool,
         // Cooperative cancellation token, polled once per butteraugli iteration.
         stop: Option<&dyn enough::Stop>,
+        mut first_round: Option<SharedFirstRound<'_>>,
     ) -> Result<SeedOutcome> {
         use super::epf;
         use super::reconstruct::{reconstruct_xyb, xyb_to_linear_rgb_planar};
@@ -2092,6 +2391,114 @@ impl VarDctEncoder {
             && !recon_hook::all_iters_enabled();
         let mut encoded_qf: alloc::vec::Vec<f32> = alloc::vec::Vec::new();
 
+        // The iteration-0/1 good-block exponent: libjxl's per-regime
+        // default unless the `buttloop_good_block_pow` gate is on.
+        let good_block_pow = self
+            .resolved_improvements
+            .buttloop_good_block_pow
+            .then(|| zenjxl_good_block_pow(self.zenanalyze_proxies.as_ref()));
+
+        // Both physical and replayed observations use the current seed's update.
+        let update_field = |iter: usize,
+                            quant_field_float: &mut [f32],
+                            tile_dist: &[f32],
+                            inv_global_scale: f32,
+                            quantizer_scale: f32,
+                            loss: f64| {
+            let mean_before = if goal_control.signed_field {
+                mean_qf_float(quant_field_float)
+            } else {
+                0.0
+            };
+            const K_ORIGINAL_COMPARISON_ROUND: usize = 1;
+            if iter == K_ORIGINAL_COMPARISON_ROUND {
+                let k_one_minus_init_mul = 1.0 - k_init_mul;
+                for bi in 0..num_blocks {
+                    let init_qf = initial_quant_field_float[bi] as f64;
+                    let cur_qf = quant_field_float[bi] as f64;
+                    let clamp_val = k_one_minus_init_mul * cur_qf + k_init_mul * init_qf;
+                    if cur_qf < clamp_val {
+                        let mut v = clamp_val as f32;
+                        if v > qf_higher {
+                            v = qf_higher;
+                        }
+                        if v < qf_lower {
+                            v = qf_lower;
+                        }
+                        quant_field_float[bi] = v;
+                    }
+                }
+            }
+
+            let cur_pow: f64 = resolved_cur_pow_with(iter, target_distance as f64, good_block_pow);
+            let max_increase: f64 =
+                resolved_max_increase_with_class(target_distance as f64, is_screenshot);
+
+            if cur_pow == 0.0 {
+                adjust_late_quant_field(
+                    &mut quant_field_float[..num_blocks],
+                    tile_dist,
+                    effective_metric_target_distance,
+                    max_increase,
+                    inv_global_scale,
+                    quantizer_scale,
+                    qf_lower,
+                    qf_higher,
+                );
+            } else {
+                for bi in 0..num_blocks {
+                    assert!(
+                        tile_dist[bi].is_finite(),
+                        "butteraugli loop: non-finite tile_dist[{bi}] = {}",
+                        tile_dist[bi]
+                    );
+                    assert!(
+                        quant_field_float[bi].is_finite(),
+                        "butteraugli loop: non-finite quant_field_float[{bi}] = {}",
+                        quant_field_float[bi]
+                    );
+                    let diff_raw = tile_dist[bi] / effective_metric_target_distance;
+                    let diff = diff_raw.min(max_increase as f32);
+                    if diff <= 1.0 {
+                        assert!(
+                            diff.is_finite(),
+                            "perceptual loop: non-finite diff = {diff} (tile_dist={}, effective_metric_target={effective_metric_target_distance})",
+                            tile_dist[bi]
+                        );
+                        let safe_diff = diff.max(0.0) as f64;
+                        let factor = safe_diff.powf(cur_pow) as f32;
+                        assert!(
+                            factor.is_finite(),
+                            "butteraugli loop: non-finite powf factor diff={diff} pow={cur_pow}"
+                        );
+                        quant_field_float[bi] *= factor;
+                    } else {
+                        let old = quant_field_float[bi];
+                        quant_field_float[bi] = old * diff;
+                        let qf_old = (old * inv_global_scale + 0.5).floor() as i32;
+                        let qf_new =
+                            (quant_field_float[bi] * inv_global_scale + 0.5).floor() as i32;
+                        if qf_old == qf_new {
+                            quant_field_float[bi] = old + quantizer_scale;
+                        }
+                    }
+                    quant_field_float[bi] = quant_field_float[bi].clamp(qf_lower, qf_higher);
+                }
+            }
+            if goal_control.signed_field
+                && let Some(factor) = native_goal_study::correction(
+                    mean_before,
+                    mean_qf_float(quant_field_float),
+                    loss,
+                    f64::from(effective_metric_target_distance),
+                )
+            {
+                for qf in quant_field_float {
+                    *qf = (*qf * factor).clamp(qf_lower, qf_higher);
+                }
+            }
+        };
+
         // Loop runs iters+1 times (matching libjxl: last iteration is compare-only).
         // i=0..iters-1: SetQuantField + roundtrip + compare + adjust
         // i=iters: SetQuantField + roundtrip + compare + break
@@ -2102,6 +2509,31 @@ impl VarDctEncoder {
             // `Unstoppable` token / `None`.
             if let Some(s) = stop {
                 s.check().map_err(|_| crate::error::Error::Cancelled)?;
+            }
+            if iter == 0
+                && let Some(score) = first_round.as_ref().and_then(|state| *state.score)
+            {
+                last_score = score;
+                continue;
+            }
+            let saved_round_one = first_round
+                .as_ref()
+                .and_then(|state| state.second.as_deref())
+                .copied()
+                .flatten();
+            if iter == 1
+                && let Some(saved) = saved_round_one
+            {
+                last_score = saved.score;
+                update_field(
+                    iter,
+                    quant_field_float,
+                    tile_dist,
+                    saved.inv_scale,
+                    saved.scale,
+                    saved.score,
+                );
+                continue;
             }
             // Step 1: SetQuantField — recompute global_scale from float field,
             // then convert float → u8.
@@ -2118,7 +2550,7 @@ impl VarDctEncoder {
             // Step 2: Transform and quantize with current params.
             // `transform_out` is `&mut TransformOutput` from our caller;
             // the helper wants `&mut TransformOutput` too, so reborrow.
-            self.transform_and_quantize_into(
+            self.transform_and_quantize_into_rdoq(
                 xyb_x,
                 xyb_y,
                 xyb_b,
@@ -2130,6 +2562,7 @@ impl VarDctEncoder {
                 cfl_map,
                 ac_strategy,
                 &mut *transform_out,
+                ac_rdoq,
                 None,
             );
 
@@ -2165,6 +2598,18 @@ impl VarDctEncoder {
                     current_params.extra_dc_precision,
                     self.uses_gradient_dc_quantization(),
                     self.reference_dc_y_factor(&current_params),
+                );
+            }
+            if use_chroma_prices {
+                super::quantize_wp::price_chroma_dc_group(
+                    &mut transform_out.quant_dc,
+                    &transform_out.float_dc,
+                    xsize_blocks,
+                    ysize_blocks,
+                    current_params.inv_dc_quant,
+                    current_params.dc_cfl_factors(),
+                    current_params.scale_dc,
+                    current_params.extra_dc_precision,
                 );
             }
 
@@ -2271,7 +2716,7 @@ impl VarDctEncoder {
             }
 
             if current_params.epf_iters > 0 {
-                epf::apply_epf(
+                epf::apply_epf_with_sigma(
                     &mut planes,
                     quant_field,
                     sharpness,
@@ -2284,6 +2729,7 @@ impl VarDctEncoder {
                     ac_strategy,
                     (width, height),
                     self.budget.as_ref(),
+                    current_params.epf_sigma,
                 )?;
             }
             #[cfg(feature = "__internal_recon_hook")]
@@ -2482,6 +2928,11 @@ impl VarDctEncoder {
             // loop and reused across iters via `&mut diffmap_vec`. The CPU
             // backend's `compare_linear_planar_into` writes into it
             // directly; the GPU backend resizes and overwrites.
+            let tile_dist = if saved_round_one.is_some() {
+                &mut planes[0][..num_blocks]
+            } else {
+                &mut *tile_dist
+            };
             let need_owned_diffmap = self.loop_trace.is_some() || {
                 #[cfg(feature = "__internal_recon_hook")]
                 {
@@ -2492,19 +2943,23 @@ impl VarDctEncoder {
                     false
                 }
             };
-            let need_iter_score = cfg!(feature = "debug-rect") || {
-                #[cfg(feature = "__internal_recon_hook")]
-                {
-                    recon_hook::all_iters_enabled()
-                }
-                #[cfg(not(feature = "__internal_recon_hook"))]
-                {
-                    false
-                }
-            };
+            let need_iter_score = goal_control.signed_field
+                || first_round.is_some()
+                || cfg!(feature = "debug-rect")
+                || {
+                    #[cfg(feature = "__internal_recon_hook")]
+                    {
+                        recon_hook::all_iters_enabled()
+                    }
+                    #[cfg(not(feature = "__internal_recon_hook"))]
+                    {
+                        false
+                    }
+                };
             let map_only_iter = iter < iters && !need_owned_diffmap && !need_iter_score;
-            let mut tiles_already_filled = false;
+            let mut tiles_computed_by_backend = false;
             let mut iter_was_map_only = false;
+
             let iter_score: f64 = if use_vdp2 {
                 match super::hdr_vdp2_lite::compare_vdp2_interleaved(
                     ref_interleaved,
@@ -2559,7 +3014,7 @@ impl VarDctEncoder {
                         stop_ref,
                         map_only_iter,
                     ) {
-                        tiles_already_filled = true;
+                        tiles_computed_by_backend = true;
                         iter_was_map_only = map_only_iter;
                         res
                     } else {
@@ -2626,19 +3081,8 @@ impl VarDctEncoder {
             }
 
             // Step 6: Compute per-block tile distance (16th-power norm,
-            // matching libjxl TileDistMap).
-            //
-            // cvvdp-fork Phase 8g (2026-05-25, RFC §3.2 Intervention B):
-            // `k_tile_norm` is now backend-switched via
-            // [`block_reducer_constants_for_metric`]. For butteraugli
-            // (production default), the value is 1.2 — byte-identical to
-            // the pre-Phase-8g hardcoded literal. For cvvdp, the value
-            // is fitted to cvvdp's post-renormalization per-block
-            // distribution (see CVVDP_BLOCK_CONSTANTS). zensim-fork
-            // Phase 4 (2026-05-25): zensim branch added with butter-
-            // parity initial value (see ZENSIM_BLOCK_CONSTANTS — refit
-            // queued as Phase 8-zensim follow-on if the Phase 6 Pareto
-            // sweep shows the butter-default plateau below 85%).
+            // matching libjxl TileDistMap). Skipped when the backend already
+            // reduced its native spatial map directly into `tile_dist`.
             let active_metric = {
                 #[cfg(any(feature = "zensim-loop", feature = "zensim-loop-gpu"))]
                 {
@@ -2659,7 +3103,7 @@ impl VarDctEncoder {
                     }
                 }
             };
-            if !tiles_already_filled {
+            if !tiles_computed_by_backend {
                 let block_constants = block_reducer_constants_for_metric(active_metric);
                 let k_tile_norm = block_constants.k_tile_norm;
                 let diffmap_buf: &[f32] = &diffmap_vec;
@@ -2986,143 +3430,35 @@ impl VarDctEncoder {
                 encoded_qf.extend_from_slice(quant_field_float);
             }
 
-            // Step 7: kOriginalComparisonRound = 1: constrain toward initial BEFORE adjustment.
-            // Prevents oscillation by keeping qf from diverging too far from initial.
-            // (libjxl enc_adaptive_quantization.cc:1039-1057)
-            //
-            // `k_init_mul` is the seed parameter — libjxl hardcodes 0.6 here;
-            // RFC#45 chunk 3 sweeps multiple values at e10/e11 and picks the
-            // best per-image outcome. See `init_mul_seeds()` and the
-            // `lossy_search_seeds` field on [`EffortProfile`].
-            const K_ORIGINAL_COMPARISON_ROUND: usize = 1;
-            if iter == K_ORIGINAL_COMPARISON_ROUND {
-                let k_one_minus_init_mul = 1.0 - k_init_mul;
-                for bi in 0..num_blocks {
-                    let init_qf = initial_quant_field_float[bi] as f64;
-                    let cur_qf = quant_field_float[bi] as f64;
-                    let clamp_val = k_one_minus_init_mul * cur_qf + k_init_mul * init_qf;
-                    if cur_qf < clamp_val {
-                        let mut v = clamp_val as f32;
-                        if v > qf_higher {
-                            v = qf_higher;
-                        }
-                        if v < qf_lower {
-                            v = qf_lower;
-                        }
-                        quant_field_float[bi] = v;
-                    }
-                }
+            if iter == 1
+                && iter_score.is_finite()
+                && let Some(state) = first_round.as_mut()
+                && state.score.is_some()
+                && let Some(slot) = state.second.as_deref_mut()
+            {
+                state.next_field.copy_from_slice(quant_field_float);
+                *slot = Some(RoundOneObservation {
+                    score: iter_score,
+                    inv_scale: current_params.inv_scale,
+                    scale: current_params.scale,
+                });
             }
-
-            // Step 8: Adjust float quant_field based on tile distances.
-            // (libjxl enc_adaptive_quantization.cc:1059-1110)
-            //
-            // Distance-aware tuning scaffolding (W38-2 #3.1; ported
-            // from GPU `d75bf7c` as infrastructure-only).
-            //
-            // **Production defaults match libjxl at both regimes**
-            // (`cur_pow=0.2`, `max_increase=100.0` ≈ "no cap"). The
-            // literal GPU LOW-regime tuning (cur_pow=0.5,
-            // max_increase=1.3) regressed bfly +4-13 % on CPU and was
-            // not adopted as default — see
-            // `benchmarks/buttloop_distance_split_port_2026-05-18.tsv`.
-            //
-            // The atomic overrides
-            // (`CUR_POW_X1000_{LOW,HIGH}` / `MAX_INCREASE_X1000_{LOW,HIGH}`
-            // / `DISTANCE_SPLIT_X1000`) let sweep harnesses search for
-            // a CPU-specific LOW value that survives RD-pareto without
-            // rebuilds; production code never sets them.
-            //
-            // `cur_pow` is 0.0 for `iter >= 2` regardless of regime
-            // (only iter < 2 reduces quality of good blocks; later
-            // iters only bump bad blocks — same as libjxl
-            // `enc_adaptive_quantization.cc:1106`).
-            let cur_pow: f64 = resolved_cur_pow(iter, target_distance as f64);
-            // W39-2 (WF3 fix): HIGH-regime + screenshot-class content
-            // can cap `max_increase` at a lower value than the libjxl
-            // default. `is_screenshot` was classified once at the
-            // call site (`encoder::encode` → `median(mask1x1) >
-            // SCREENSHOT_MEDIAN_THRESHOLD`); the resolver gates the
-            // cap on the HIGH branch only — LOW + photo HIGH continue
-            // to read the legacy slots and stay byte-identical.
-            let max_increase: f64 =
-                resolved_max_increase_with_class(target_distance as f64, is_screenshot);
-
-            // InvGlobalScale and Scale from current iteration's params
-            // (these change per iteration as global_scale is recomputed)
-            let inv_global_scale = current_params.inv_scale; // = 65536 / global_scale
-            let quantizer_scale = current_params.scale; // = global_scale / 65536
-
-            if cur_pow == 0.0 {
-                adjust_late_quant_field(
-                    &mut quant_field_float[..num_blocks],
-                    tile_dist,
-                    effective_metric_target_distance,
-                    max_increase,
-                    inv_global_scale,
-                    quantizer_scale,
-                    qf_lower,
-                    qf_higher,
-                );
-            } else {
-                // Adjust both directions (libjxl enc_adaptive_quantization.cc:1087-1110)
-                for bi in 0..num_blocks {
-                    assert!(
-                        tile_dist[bi].is_finite(),
-                        "butteraugli loop: non-finite tile_dist[{bi}] = {}",
-                        tile_dist[bi]
-                    );
-                    assert!(
-                        quant_field_float[bi].is_finite(),
-                        "butteraugli loop: non-finite quant_field_float[{bi}] = {}",
-                        quant_field_float[bi]
-                    );
-                    // cvvdp-fork Phase 4: diff_raw is the per-block bump
-                    // ratio in metric-direction units. Bitstream
-                    // `target_distance` is NOT used here — we want the
-                    // metric the buttloop is actually converging against.
-                    let diff_raw = tile_dist[bi] / effective_metric_target_distance;
-                    // W38-2 #3.1: cap the per-iter bump for bad blocks
-                    // (no-op in HIGH regime where max_increase = 100.0,
-                    // no-op for good blocks where diff <= 1.0 anyway).
-                    let diff = diff_raw.min(max_increase as f32);
-                    if diff <= 1.0 {
-                        // Good quality: reduce precision to save bits.
-                        // `diff` must be finite — NaN here indicates a real bug
-                        // (target_distance == 0, or polluted reconstruction from
-                        // a previous butteraugli iteration). Surface loudly rather
-                        // than silently coercing to 0 via .max() (IEEE-754 ordered
-                        // max returns the non-NaN operand, and 0.0.powf(x) = 0.0
-                        // is finite, so the downstream assert can't catch it).
-                        assert!(
-                            diff.is_finite(),
-                            "perceptual loop: non-finite diff = {diff} \
-                             (tile_dist={}, effective_metric_target={effective_metric_target_distance})",
-                            tile_dist[bi]
-                        );
-                        // Negative diff would produce NaN through powf for
-                        // non-integer cur_pow — guard via max(0).
-                        let safe_diff = diff.max(0.0) as f64;
-                        let factor = safe_diff.powf(cur_pow) as f32;
-                        assert!(
-                            factor.is_finite(),
-                            "butteraugli loop: non-finite powf factor diff={diff} pow={cur_pow}"
-                        );
-                        quant_field_float[bi] *= factor;
-                    } else {
-                        // Bad quality: increase precision
-                        let old = quant_field_float[bi];
-                        quant_field_float[bi] = old * diff;
-                        // Minimum step check
-                        let qf_old = (old * inv_global_scale + 0.5).floor() as i32;
-                        let qf_new =
-                            (quant_field_float[bi] * inv_global_scale + 0.5).floor() as i32;
-                        if qf_old == qf_new {
-                            quant_field_float[bi] = old + quantizer_scale;
-                        }
-                    }
-                    quant_field_float[bi] = quant_field_float[bi].clamp(qf_lower, qf_higher);
+            update_field(
+                iter,
+                quant_field_float,
+                tile_dist,
+                current_params.inv_scale,
+                current_params.scale,
+                iter_score,
+            );
+            if iter == 0
+                && iter_score.is_finite()
+                && let Some(state) = first_round.as_mut()
+            {
+                if state.second.is_none() {
+                    state.next_field.copy_from_slice(quant_field_float);
                 }
+                *state.score = Some(iter_score);
             }
             if let Some(trace) = &self.loop_trace {
                 trace.set_next_quant_field(quant_field_float);
@@ -3332,7 +3668,7 @@ impl VarDctEncoder {
                         quant_field.copy_from_slice(&qf_vec);
 
                         // Transform + quantize with PINNED params.
-                        self.transform_and_quantize_into(
+                        self.transform_and_quantize_into_rdoq(
                             xyb_x,
                             xyb_y,
                             xyb_b,
@@ -3344,8 +3680,21 @@ impl VarDctEncoder {
                             cfl_map,
                             ac_strategy,
                             &mut *transform_out,
+                            ac_rdoq,
                             None,
                         );
+                        if use_chroma_prices {
+                            super::quantize_wp::price_chroma_dc_group(
+                                &mut transform_out.quant_dc,
+                                &transform_out.float_dc,
+                                xsize_blocks,
+                                ysize_blocks,
+                                final_params.inv_dc_quant,
+                                final_params.dc_cfl_factors(),
+                                final_params.scale_dc,
+                                final_params.extra_dc_precision,
+                            );
+                        }
 
                         // Reconstruct XYB with PINNED params.
                         let mut planes = reconstruct_xyb(
@@ -3372,7 +3721,7 @@ impl VarDctEncoder {
                             );
                         }
                         if final_params.epf_iters > 0 {
-                            epf::apply_epf(
+                            epf::apply_epf_with_sigma(
                                 &mut planes,
                                 quant_field,
                                 sharpness,
@@ -3385,6 +3734,7 @@ impl VarDctEncoder {
                                 ac_strategy,
                                 (width, height),
                                 self.budget.as_ref(),
+                                final_params.epf_sigma,
                             )?;
                         }
                         if let Some(pd) = patches_data {
@@ -3946,6 +4296,7 @@ mod tuning_tests {
     fn reset_overrides() {
         CUR_POW_X1000_LOW.store(i32::MIN, Ordering::Relaxed);
         CUR_POW_X1000_HIGH.store(i32::MIN, Ordering::Relaxed);
+        LATE_CUR_POW_X1000.store(i32::MIN, Ordering::Relaxed);
         MAX_INCREASE_X1000_LOW.store(i32::MIN, Ordering::Relaxed);
         MAX_INCREASE_X1000_HIGH.store(i32::MIN, Ordering::Relaxed);
         MAX_INCREASE_X1000_HIGH_SCREENSHOT.store(i32::MIN, Ordering::Relaxed);
@@ -3987,6 +4338,42 @@ mod tuning_tests {
         assert_eq!(resolved_cur_pow(2, 1.0), 0.0);
         assert_eq!(resolved_cur_pow(3, 3.0), 0.0);
         assert_eq!(resolved_cur_pow(99, 5.0), 0.0);
+    }
+
+    #[test]
+    fn resolved_cur_pow_with_strategy_exponent() {
+        reset_overrides();
+        // The gate's exponent replaces libjxl's at iterations 0 and 1 only.
+        // d < split: the HIGH-regime override slot is not read.
+        assert!((resolved_cur_pow_with(0, 1.0, Some(ZENJXL_CUR_POW)) - 0.5).abs() < 1e-9);
+        assert!((resolved_cur_pow_with(1, 1.0, Some(ZENJXL_CUR_POW)) - 0.5).abs() < 1e-9);
+        assert_eq!(resolved_cur_pow_with(2, 1.0, Some(ZENJXL_CUR_POW)), 0.0);
+        assert!((resolved_cur_pow_with(0, 1.0, None) - DEFAULT_CUR_POW_LOW).abs() < 1e-9);
+    }
+
+    #[test]
+    fn zenjxl_good_block_pow_keeps_libjxl_on_flat_colour() {
+        use crate::vardct::encoder::ZenanalyzeProxies;
+        let with_fcbr = |fcbr| ZenanalyzeProxies {
+            m3_colourfulness: 20.0,
+            flat_color_block_ratio: fcbr,
+            edge_density: 0.1,
+            luma_var: 2000.0,
+        };
+        assert_eq!(zenjxl_good_block_pow(None), ZENJXL_CUR_POW);
+        assert_eq!(zenjxl_good_block_pow(Some(&with_fcbr(0.0))), ZENJXL_CUR_POW);
+        assert_eq!(
+            zenjxl_good_block_pow(Some(&with_fcbr(0.49))),
+            ZENJXL_CUR_POW
+        );
+        assert_eq!(
+            zenjxl_good_block_pow(Some(&with_fcbr(0.5))),
+            DEFAULT_CUR_POW_LOW
+        );
+        assert_eq!(
+            zenjxl_good_block_pow(Some(&with_fcbr(0.98))),
+            DEFAULT_CUR_POW_LOW
+        );
     }
 
     #[test]

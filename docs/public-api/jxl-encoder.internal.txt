@@ -9,40 +9,58 @@
 
 ## summary
 #
-#   pub modules                                24
-#   pub types (struct/enum/trait/alias)        63
-#   pub consts/statics                         62
+#   pub modules                                26
+#   pub types (struct/enum/trait/alias)       110
+#   pub consts/statics                         84
 #   pub macros                                 13
-#   free functions                            198
-#   inherent methods                          298
-#   struct fields                             629
-#   enum variants                              28
-#   trait roster entries (type × trait)       160
-#   auto-trait-complete types                  46
-#   auto-trait exceptions                       5
+#   free functions                            233
+#   inherent methods                          487
+#   struct fields                            1065
+#   enum variants                              98
+#   trait roster entries (type × trait)       324
+#   auto-trait-complete types                  62
+#   auto-trait exceptions                       8
 #
 # per-module pub lines:
-#   (root)                          213
-#   __bench_internals                47
+#   (root)                          513
+#   __bench_internals                46
 #   __gpu                           102
-#   __internals                      76
-#   __pre_quantized                 264
-#   __test_exports                  407
-#   api                              34
+#   __internals                      78
+#   __pre_quantized                 265
+#   __test_exports                  437
+#   api                             220
 #   loop_metric                      19
 #   profile_phases                    6
+#   rdo_oracle                      125
 #   sweep                            22
 #   test_helpers                     13
-#   vardct                          112
+#   vardct                          270
 
-## items (1288 lines)
+## items (2070 lines)
 
 #[non_exhaustive] pub struct EffortProfile [also: __pre_quantized]
 #[non_exhaustive] pub struct EncodeEstimate
+#[non_exhaustive] pub struct EntropyMulTable
 #[non_exhaustive] pub struct LosslessInternalParams
 #[non_exhaustive] pub struct LossyInternalParams
 #[non_exhaustive] pub struct ThreadingInfo
 pub const fn __bench_internals::inline_add_sample::FusedHashKeyBuilder::new() -> Self
+pub const fn rdo_oracle::BudgetTracker::budget(&self) -> rdo_oracle::EncodeBudget
+pub const fn rdo_oracle::BudgetTracker::crop_evals(&self) -> usize
+pub const fn rdo_oracle::BudgetTracker::full_evals(&self) -> usize
+pub const fn rdo_oracle::BudgetTracker::units_spent(&self) -> u64
+pub const fn rdo_oracle::DecodeConstraints::balanced_decode() -> Self
+pub const fn rdo_oracle::DecodeConstraints::fast_decode() -> Self
+pub const fn rdo_oracle::DecodeConstraints::max_density() -> Self
+pub const fn vardct::rdo_oracle::BudgetTracker::budget(&self) -> vardct::rdo_oracle::EncodeBudget
+pub const fn vardct::rdo_oracle::BudgetTracker::crop_evals(&self) -> usize
+pub const fn vardct::rdo_oracle::BudgetTracker::full_evals(&self) -> usize
+pub const fn vardct::rdo_oracle::BudgetTracker::units_spent(&self) -> u64
+pub const fn vardct::rdo_oracle::DecodeConstraints::balanced_decode() -> Self
+pub const fn vardct::rdo_oracle::DecodeConstraints::fast_decode() -> Self
+pub const fn vardct::rdo_oracle::DecodeConstraints::max_density() -> Self
+pub const fn vardct::rdo_oracle::IqaObjective::decode_budget(&self) -> rdo_oracle::DecodeBudget
+pub const fn vardct::rdo_oracle::IqaObjective::decode_budget(&self) -> vardct::rdo_oracle::DecodeBudget
 pub const __bench_internals::inline_dedup_table::KEY_BYTES: usize
 pub const __gpu::DCT_RESAMPLE_SCALE_16_TO_2: [f32; 2] [also: __test_exports::dct]
 pub const __internals::INV_DC_QUANT: [f32; 3] [also: __pre_quantized]
@@ -66,16 +84,19 @@ pub const __test_exports::coupling::P1_RIDGE_MAX: f32
 pub const __test_exports::coupling::P2_RIDGE_MAX: f32
 pub const __test_exports::coupling::P3_P6_SATURATION_STRENGTH: f32
 pub const __test_exports::coupling::P5_P6_SATURATION_STRENGTH: f32
+pub const __test_exports::dct::DCT_RESAMPLE_SCALE_128_TO_16: [f32; 16]
 pub const __test_exports::dct::DCT_RESAMPLE_SCALE_2_TO_16: [f32; 2]
 pub const __test_exports::dct::DCT_RESAMPLE_SCALE_32_TO_4: [f32; 4]
 pub const __test_exports::dct::DCT_RESAMPLE_SCALE_64_TO_8: [f32; 8]
 pub const __test_exports::dct::INV_SQRT2: f32
+pub const __test_exports::dct::INV_WC_MULTIPLIERS_128: [f32; 64]
 pub const __test_exports::dct::INV_WC_MULTIPLIERS_16: [f32; 8]
 pub const __test_exports::dct::INV_WC_MULTIPLIERS_32: [f32; 16]
 pub const __test_exports::dct::INV_WC_MULTIPLIERS_4: [f32; 2]
 pub const __test_exports::dct::INV_WC_MULTIPLIERS_64: [f32; 32]
 pub const __test_exports::dct::INV_WC_MULTIPLIERS_8: [f32; 4]
 pub const __test_exports::dct::SQRT2: f32
+pub const __test_exports::dct::WC_MULTIPLIERS_128: [f32; 64]
 pub const __test_exports::dct::WC_MULTIPLIERS_16: [f32; 8]
 pub const __test_exports::dct::WC_MULTIPLIERS_32: [f32; 16]
 pub const __test_exports::dct::WC_MULTIPLIERS_4: [f32; 2]
@@ -95,13 +116,29 @@ pub const vardct::__buttloop_overrides::DEFAULT_MAX_INCREASE_HIGH: f64
 pub const vardct::__buttloop_overrides::DEFAULT_MAX_INCREASE_HIGH_SCREENSHOT: f64
 pub const vardct::__buttloop_overrides::DEFAULT_MAX_INCREASE_LOW: f64
 pub const vardct::__buttloop_overrides::SCREENSHOT_MEDIAN_THRESHOLD: f32
+pub const vardct::__buttloop_overrides::ZENJXL_CUR_POW: f64
+pub const vardct::__buttloop_overrides::ZENJXL_CUR_POW_FLAT_FCBR: f32
+pub enum EpfDispatch [also: api]
+pub enum PatchesDispatch [also: api]
+pub enum PixelLossDispatch [also: api]
+pub enum SinglePassEntropyDispatch [also: api]
 pub enum __bench_internals::tree_learn_split::PartitionKey
 pub enum __internals::Downsample2xKernel
 pub enum __internals::PrototypeIterMode
 pub enum __test_exports::ans::ANSHistogramStrategy
 pub enum __test_exports::coupling::ContentStratum
 pub enum __test_exports::coupling::CouplingClass
-pub fn ColorEncoding::write(&self, &mut __test_exports::bit_writer::BitWriter) -> core::result::Result<(), error::Error>
+pub enum api::AdaptiveQuantQfSeedPolicy
+pub enum api::ButtloopQfSeedPolicy
+pub enum api::Dct32SearchPolicy
+pub enum api::Dct64SearchPolicy
+pub enum api::EffortGate
+pub enum api::EpfSharpnessSeed
+pub enum api::HighDPhotoEntropyMulPolicy
+pub enum api::ScreenshotEntropyMulPolicy
+pub enum api::SmoothPhotoDct64Policy
+pub enum rdo_oracle::EncodeBudget [also: vardct::rdo_oracle]
+pub enum rdo_oracle::EvalTier [also: vardct::rdo_oracle]
 pub fn EffortProfile::adapt_small_image_fallback(&mut self, u64)
 pub fn EffortProfile::adapt_to_image(&mut self, u64)
 pub fn EffortProfile::adapt_to_image_content(&mut self, u64, f32, ImageContentClass)
@@ -117,6 +154,18 @@ pub fn EffortProfile::lossless(u8, api::EncoderMode) -> Self
 pub fn EffortProfile::lossy(u8, api::EncoderMode) -> Self
 pub fn EncodeEstimate::clone(&self) -> Self
 pub fn EncodeEstimate::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn EntropyMulTable::clone(&self) -> Self
+pub fn EntropyMulTable::experimental() -> Self
+pub fn EntropyMulTable::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn EntropyMulTable::high_d_photo_smooth_suppressed() -> Self
+pub fn EntropyMulTable::high_d_photo_smooth_suppressed_z() -> Self
+pub fn EntropyMulTable::high_d_photo_smooth_suppressed_z_d_high() -> Self
+pub fn EntropyMulTable::high_d_photo_smooth_suppressed_z_high_colour() -> Self
+pub fn EntropyMulTable::high_d_photo_smooth_suppressed_z_high_colour_d_high() -> Self
+pub fn EntropyMulTable::high_d_photo_smooth_suppressed_z_low_colour() -> Self
+pub fn EntropyMulTable::high_d_photo_smooth_suppressed_z_low_colour_d_high() -> Self
+pub fn EntropyMulTable::reference() -> Self
+pub fn EntropyMulTable::screenshot_suppressed() -> Self
 pub fn ExternalLoopMetric::compare(&mut self, &[f32], &[f32], &[f32], usize, usize, usize, &mut alloc::vec::Vec<f32>) -> core::result::Result<f64, alloc::string::String>
 pub fn ExternalLoopMetric::compare_tiles_map_only(&mut self, &[f32], &[f32], &[f32], usize, usize, usize, &__pre_quantized::AcStrategyMap, &mut [f32], &dyn enough::Stop) -> core::option::Option<core::result::Result<(), alloc::string::String>>
 pub fn ExternalLoopMetric::compare_tiles_map_only(&mut self, &[f32], &[f32], &[f32], usize, usize, usize, &vardct::ac_strategy::AcStrategyMap, &mut [f32], &dyn enough::Stop) -> core::option::Option<core::result::Result<(), alloc::string::String>>
@@ -139,6 +188,9 @@ pub fn LossyInternalParams::clone(&self) -> Self
 pub fn LossyInternalParams::default() -> Self
 pub fn LossyInternalParams::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn LossyInternalParams::validate(&self) -> core::result::Result<(), validation::ValidationError>
+pub fn Ssim2TuneKnobs::clone(&self) -> Self
+pub fn Ssim2TuneKnobs::default() -> Self
+pub fn Ssim2TuneKnobs::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn ThreadingInfo::clone(&self) -> Self
 pub fn ThreadingInfo::effective_threads(&self, usize) -> u64
 pub fn ThreadingInfo::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -194,6 +246,7 @@ pub fn __internals::PrototypeIterMode::fmt(&self, &mut core::fmt::Formatter<'_>)
 pub fn __internals::ZenanalyzeProxies::clone(&self) -> Self
 pub fn __internals::ZenanalyzeProxies::compute_srgb_u8(&[u8], usize, usize, usize, usize, usize, usize) -> Self
 pub fn __internals::ZenanalyzeProxies::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn __internals::adaptive_seed_distance_words(f32) -> core::result::Result<[u32; 14], error::Error>
 pub fn __internals::adjust_quant_block_ac_free(&[f32], &[f32], f32, f32, usize, u8, usize, usize, usize, usize, &mut [f32; 4], &mut i32, bool) -> (u8, f32, f32, i32)
 pub fn __internals::compare_vdp2_interleaved(&[f32], &[f32], &[f32], &[f32], usize, usize, usize, f32) -> core::result::Result<__internals::VdpResult, &'static str>
 pub fn __internals::compare_vdp2_planar(&[f32], &[f32], &[f32], &[f32], &[f32], &[f32], usize, usize, usize, f32) -> core::result::Result<__internals::VdpResult, &'static str>
@@ -207,6 +260,7 @@ pub fn __internals::is_cost_effective_lossless(&__pre_quantized::PatchesData, u3
 pub fn __internals::patches_data_stats(&__pre_quantized::PatchesData) -> (usize, usize, usize, usize)
 pub fn __internals::patches_trial_overhead(&__pre_quantized::PatchesData, f32, bool) -> (usize, usize)
 pub fn __internals::patches_trial_overhead_lossless(&__pre_quantized::PatchesData, u32, bool) -> (usize, usize)
+pub fn __internals::probe_butteraugli_lp_ref_rgb8(&[u8], usize, usize) -> (f64, f64, f64, f64, f64)
 pub fn __internals::resample_roundtrip_2x_rgb(&[f32], usize, usize, __internals::Downsample2xKernel) -> alloc::vec::Vec<f32>
 pub fn __internals::resolve_prototype_strategy_named_for_test(&str) -> (bool, bool, __internals::PrototypeIterMode)
 pub fn __internals::resolve_prototype_strategy_named_for_test_impl(&str) -> (bool, bool, __internals::PrototypeIterMode)
@@ -222,6 +276,7 @@ pub fn __pre_quantized::AcStrategyMap::is_first(&self, usize, usize) -> bool
 pub fn __pre_quantized::AcStrategyMap::new_dct8(usize, usize) -> Self
 pub fn __pre_quantized::AcStrategyMap::raw_strategy(&self, usize, usize) -> u8
 pub fn __pre_quantized::AcStrategyMap::set(&mut self, usize, usize, u8)
+pub fn __pre_quantized::AcStrategyMap::split_one_level(&mut self, usize, usize) -> bool
 pub fn __pre_quantized::AcStrategyMap::strategy_code(&self, usize, usize) -> u8
 pub fn __pre_quantized::AcStrategyMap::strategy_histogram(&self) -> [u32; 19]
 pub fn __pre_quantized::CflMap::clone(&self) -> Self
@@ -366,16 +421,26 @@ pub fn __test_exports::coupling::p3_p6_screenshot_qac_lift(f32) -> (f32, f32)
 pub fn __test_exports::coupling::p4_p5_buttloop_vs_adaptive_quant_dispatch(f32, f32) -> (f32, f32)
 pub fn __test_exports::coupling::p4_p6_e7_buttloop_synergy(f32, f32) -> (f32, f32)
 pub fn __test_exports::coupling::p5_p6_effort_conditional_lift(f32) -> (f32, f32)
+pub fn __test_exports::dct::dc_from_dct_128x128(&[f32]) -> [f32; 256]
+pub fn __test_exports::dct::dc_from_dct_128x64(&[f32]) -> [f32; 128]
 pub fn __test_exports::dct::dc_from_dct_32x32_lj(&[f32; 1024]) -> [f32; 16]
+pub fn __test_exports::dct::dc_from_dct_32x8(&[f32; 256]) -> [f32; 4]
 pub fn __test_exports::dct::dc_from_dct_4x4_full(&[f32; 64]) -> f32
 pub fn __test_exports::dct::dc_from_dct_4x8_full(&[f32; 64]) -> f32
+pub fn __test_exports::dct::dc_from_dct_64x128(&[f32]) -> [f32; 128]
+pub fn __test_exports::dct::dc_from_dct_8x32(&[f32; 256]) -> [f32; 4]
 pub fn __test_exports::dct::dc_from_dct_8x4_full(&[f32; 64]) -> f32
+pub fn __test_exports::dct::dct1d_128(&mut [f32])
 pub fn __test_exports::dct::dct1d_16(&mut [f32])
 pub fn __test_exports::dct::dct1d_2(&mut [f32])
 pub fn __test_exports::dct::dct1d_32(&mut [f32])
 pub fn __test_exports::dct::dct1d_4(&mut [f32])
 pub fn __test_exports::dct::dct1d_64(&mut [f32])
 pub fn __test_exports::dct::dct1d_8(&mut [f32])
+pub fn __test_exports::dct::dct_128x128(&[f32], &mut [f32])
+pub fn __test_exports::dct::dct_128x128_lj(&[f32], &mut [f32])
+pub fn __test_exports::dct::dct_128x64(&[f32], &mut [f32])
+pub fn __test_exports::dct::dct_128x64_lj(&[f32], &mut [f32])
 pub fn __test_exports::dct::dct_16x16(&[f32; 256], &mut [f32; 256])
 pub fn __test_exports::dct::dct_16x16_lj(&[f32; 256], &mut [f32; 256])
 pub fn __test_exports::dct::dct_16x32(&[f32; 512], &mut [f32; 512])
@@ -388,25 +453,36 @@ pub fn __test_exports::dct::dct_32x32(&[f32; 1024], &mut [f32; 1024])
 pub fn __test_exports::dct::dct_32x32_lj(&[f32; 1024], &mut [f32; 1024])
 pub fn __test_exports::dct::dct_32x64(&[f32], &mut [f32])
 pub fn __test_exports::dct::dct_32x64_lj(&[f32], &mut [f32])
+pub fn __test_exports::dct::dct_32x8(&[f32; 256], &mut [f32; 256])
+pub fn __test_exports::dct::dct_32x8_lj(&[f32; 256], &mut [f32; 256])
 pub fn __test_exports::dct::dct_4x4(&[f32; 16], &mut [f32; 16])
 pub fn __test_exports::dct::dct_4x4_full(&[f32; 64], &mut [f32; 64])
 pub fn __test_exports::dct::dct_4x4_full_lj(&[f32; 64], &mut [f32; 64])
 pub fn __test_exports::dct::dct_4x8_full(&[f32; 64], &mut [f32; 64])
 pub fn __test_exports::dct::dct_4x8_full_lj(&[f32; 64], &mut [f32; 64])
+pub fn __test_exports::dct::dct_64x128(&[f32], &mut [f32])
+pub fn __test_exports::dct::dct_64x128_lj(&[f32], &mut [f32])
 pub fn __test_exports::dct::dct_64x32(&[f32], &mut [f32])
 pub fn __test_exports::dct::dct_64x32_lj(&[f32], &mut [f32])
 pub fn __test_exports::dct::dct_64x64(&[f32], &mut [f32])
 pub fn __test_exports::dct::dct_64x64_lj(&[f32], &mut [f32])
 pub fn __test_exports::dct::dct_8x16(&[f32; 128], &mut [f32; 128])
 pub fn __test_exports::dct::dct_8x16_lj(&[f32; 128], &mut [f32; 128])
+pub fn __test_exports::dct::dct_8x32(&[f32; 256], &mut [f32; 256])
+pub fn __test_exports::dct::dct_8x32_lj(&[f32; 256], &mut [f32; 256])
 pub fn __test_exports::dct::dct_8x4(&[f32; 32], &mut [f32; 32])
 pub fn __test_exports::dct::dct_8x4_full(&[f32; 64], &mut [f32; 64])
 pub fn __test_exports::dct::dct_8x4_full_lj(&[f32; 64], &mut [f32; 64])
 pub fn __test_exports::dct::dct_8x8(&[f32; 64], &mut [f32; 64])
+pub fn __test_exports::dct::idct1d_128(&mut [f32])
 pub fn __test_exports::dct::idct1d_16(&mut [f32])
 pub fn __test_exports::dct::idct1d_2(&mut [f32])
 pub fn __test_exports::dct::idct1d_4(&mut [f32])
 pub fn __test_exports::dct::idct1d_8(&mut [f32])
+pub fn __test_exports::dct::idct_128x128(&[f32], &mut [f32])
+pub fn __test_exports::dct::idct_128x128_lj(&[f32], &mut [f32])
+pub fn __test_exports::dct::idct_128x64(&[f32], &mut [f32])
+pub fn __test_exports::dct::idct_128x64_lj(&[f32], &mut [f32])
 pub fn __test_exports::dct::idct_16x16(&[f32; 256], &mut [f32; 256])
 pub fn __test_exports::dct::idct_16x16_lj(&[f32; 256], &mut [f32; 256])
 pub fn __test_exports::dct::idct_16x32(&[f32; 512], &mut [f32; 512])
@@ -418,17 +494,23 @@ pub fn __test_exports::dct::idct_32x32(&[f32; 1024], &mut [f32; 1024])
 pub fn __test_exports::dct::idct_32x32_lj(&[f32; 1024], &mut [f32; 1024])
 pub fn __test_exports::dct::idct_32x64(&[f32], &mut [f32])
 pub fn __test_exports::dct::idct_32x64_lj(&[f32], &mut [f32])
+pub fn __test_exports::dct::idct_32x8(&[f32; 256], &mut [f32; 256])
+pub fn __test_exports::dct::idct_32x8_lj(&[f32; 256], &mut [f32; 256])
 pub fn __test_exports::dct::idct_4x4(&[f32; 16], &mut [f32; 16])
 pub fn __test_exports::dct::idct_4x4_full(&[f32; 64], &mut [f32; 64])
 pub fn __test_exports::dct::idct_4x4_full_lj(&[f32; 64], &mut [f32; 64])
 pub fn __test_exports::dct::idct_4x8(&[f32; 32], &mut [f32; 32])
 pub fn __test_exports::dct::idct_4x8_full(&[f32; 64], &mut [f32; 64])
 pub fn __test_exports::dct::idct_4x8_full_lj(&[f32; 64], &mut [f32; 64])
+pub fn __test_exports::dct::idct_64x128(&[f32], &mut [f32])
+pub fn __test_exports::dct::idct_64x128_lj(&[f32], &mut [f32])
 pub fn __test_exports::dct::idct_64x32(&[f32], &mut [f32])
 pub fn __test_exports::dct::idct_64x32_lj(&[f32], &mut [f32])
 pub fn __test_exports::dct::idct_64x64(&[f32], &mut [f32])
 pub fn __test_exports::dct::idct_64x64_lj(&[f32], &mut [f32])
 pub fn __test_exports::dct::idct_8x16(&[f32; 128], &mut [f32; 128])
+pub fn __test_exports::dct::idct_8x32(&[f32; 256], &mut [f32; 256])
+pub fn __test_exports::dct::idct_8x32_lj(&[f32; 256], &mut [f32; 256])
 pub fn __test_exports::dct::idct_8x4(&[f32; 32], &mut [f32; 32])
 pub fn __test_exports::dct::idct_8x4_full(&[f32; 64], &mut [f32; 64])
 pub fn __test_exports::dct::idct_8x4_full_lj(&[f32; 64], &mut [f32; 64])
@@ -469,8 +551,44 @@ pub fn __test_exports::xyb::srgb_to_linear(&mut [f32])
 pub fn __test_exports::xyb::srgb_to_linear_value(f32) -> f32
 pub fn __test_exports::xyb::srgb_to_xyb(f32, f32, f32) -> (f32, f32, f32)
 pub fn __test_exports::zq_seed::predict_q0_from_features(&[f32; 8], f64, u64) -> core::option::Option<f32>
+pub fn api::AdaptiveQuantQfSeedPolicy::clone(&self) -> Self
+pub fn api::AdaptiveQuantQfSeedPolicy::default() -> Self
+pub fn api::AdaptiveQuantQfSeedPolicy::eq(&self, &Self) -> bool
+pub fn api::AdaptiveQuantQfSeedPolicy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn api::ButtloopQfSeedPolicy::clone(&self) -> Self
+pub fn api::ButtloopQfSeedPolicy::default() -> Self
+pub fn api::ButtloopQfSeedPolicy::eq(&self, &Self) -> bool
+pub fn api::ButtloopQfSeedPolicy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn api::Dct32SearchPolicy::clone(&self) -> Self
+pub fn api::Dct32SearchPolicy::default() -> Self
+pub fn api::Dct32SearchPolicy::eq(&self, &Self) -> bool
+pub fn api::Dct32SearchPolicy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn api::Dct64SearchPolicy::clone(&self) -> Self
+pub fn api::Dct64SearchPolicy::default() -> Self
+pub fn api::Dct64SearchPolicy::eq(&self, &Self) -> bool
+pub fn api::Dct64SearchPolicy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn api::EffortGate::assert_fields_are_eq(&self)
+pub fn api::EffortGate::clone(&self) -> Self
+pub fn api::EffortGate::default() -> Self
+pub fn api::EffortGate::eq(&self, &Self) -> bool
+pub fn api::EffortGate::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn api::EncodeRequest<'a>::with_external_metric(self, &loop_metric::ExternalMetric) -> Self
+pub fn api::EncoderImprovementsCustom::clone(&self) -> Self
+pub fn api::EncoderImprovementsCustom::default() -> Self
+pub fn api::EncoderImprovementsCustom::eq(&self, &Self) -> bool
+pub fn api::EncoderImprovementsCustom::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn api::EpfDispatch::clone(&self) -> Self
+pub fn api::EpfDispatch::default() -> Self
+pub fn api::EpfDispatch::eq(&self, &Self) -> bool
+pub fn api::EpfDispatch::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn api::EpfSharpnessSeed::clone(&self) -> Self
+pub fn api::EpfSharpnessSeed::default() -> Self
+pub fn api::EpfSharpnessSeed::eq(&self, &Self) -> bool
+pub fn api::EpfSharpnessSeed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn api::HighDPhotoEntropyMulPolicy::clone(&self) -> Self
+pub fn api::HighDPhotoEntropyMulPolicy::default() -> Self
+pub fn api::HighDPhotoEntropyMulPolicy::eq(&self, &Self) -> bool
+pub fn api::HighDPhotoEntropyMulPolicy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn api::LosslessConfig::estimate_encode(&self, u32, u32, api::PixelLayout) -> core::option::Option<EncodeEstimate>
 pub fn api::LosslessConfig::resolved_profile(&self) -> EffortProfile
 pub fn api::LosslessConfig::with_ans(self, bool) -> Self
@@ -483,6 +601,7 @@ pub fn api::LosslessConfig::with_smart_fanout(self, bool) -> Self
 pub fn api::LosslessConfig::with_tree_learning(self, bool) -> Self
 pub fn api::LossyConfig::estimate_encode(&self, u32, u32, api::PixelLayout) -> core::option::Option<EncodeEstimate>
 pub fn api::LossyConfig::resolved_profile(&self) -> EffortProfile
+pub fn api::LossyConfig::strategy_overrides(&self) -> &api::StrategyOverrides
 pub fn api::LossyConfig::with_adaptive_gaborish(self, bool) -> Self
 pub fn api::LossyConfig::with_ans(self, bool) -> Self
 pub fn api::LossyConfig::with_auto_splines(self, bool) -> Self
@@ -502,7 +621,32 @@ pub fn api::LossyConfig::with_perceptual_target_score(self, core::option::Option
 pub fn api::LossyConfig::with_pixel_domain_loss(self, bool) -> Self
 pub fn api::LossyConfig::with_quant_ac_rescale(self, core::option::Option<f32>) -> Self
 pub fn api::LossyConfig::with_strategy_overrides(self, api::StrategyOverrides) -> Self
+pub fn api::PatchesDispatch::clone(&self) -> Self
+pub fn api::PatchesDispatch::default() -> Self
+pub fn api::PatchesDispatch::eq(&self, &Self) -> bool
+pub fn api::PatchesDispatch::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn api::PixelLossDispatch::clone(&self) -> Self
+pub fn api::PixelLossDispatch::default() -> Self
+pub fn api::PixelLossDispatch::eq(&self, &Self) -> bool
+pub fn api::PixelLossDispatch::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn api::ScreenshotEntropyMulPolicy::clone(&self) -> Self
+pub fn api::ScreenshotEntropyMulPolicy::default() -> Self
+pub fn api::ScreenshotEntropyMulPolicy::eq(&self, &Self) -> bool
+pub fn api::ScreenshotEntropyMulPolicy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn api::SinglePassEntropyDispatch::clone(&self) -> Self
+pub fn api::SinglePassEntropyDispatch::default() -> Self
+pub fn api::SinglePassEntropyDispatch::eq(&self, &Self) -> bool
+pub fn api::SinglePassEntropyDispatch::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn api::SmoothPhotoDct64Policy::clone(&self) -> Self
+pub fn api::SmoothPhotoDct64Policy::default() -> Self
+pub fn api::SmoothPhotoDct64Policy::eq(&self, &Self) -> bool
+pub fn api::SmoothPhotoDct64Policy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn api::StrategyOverrides::clone(&self) -> Self
+pub fn api::StrategyOverrides::default() -> Self
+pub fn api::StrategyOverrides::eq(&self, &Self) -> bool
+pub fn api::StrategyOverrides::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn append_gain_map_box(&[u8], &[u8]) -> core::result::Result<alloc::vec::Vec<u8>, api::EncodeError>
+pub fn downsample_channel_u8(&[u8], usize, usize, u32) -> alloc::vec::Vec<u8> [also: api]
 pub fn encode_threading_info(bool, u8) -> ThreadingInfo
 pub fn estimate_encode(u32, u32, u8, bool, bool, u8) -> core::option::Option<EncodeEstimate>
 pub fn estimate_encode_threaded(u32, u32, u8, bool, bool, u8, usize) -> core::option::Option<EncodeEstimate>
@@ -530,6 +674,53 @@ pub fn profile_phases::PhaseGuard::new(&'static str) -> Self
 pub fn profile_phases::record(&'static str, u128) [also: __test_exports::profile_phases]
 pub fn profile_phases::reset() [also: __test_exports::profile_phases]
 pub fn profile_phases::take_snapshot() -> alloc::vec::Vec<(&'static str, u128)> [also: __test_exports::profile_phases]
+pub fn rdo_oracle::BudgetTracker::can_afford_full_evals(&self, usize) -> bool
+pub fn rdo_oracle::BudgetTracker::clone(&self) -> Self
+pub fn rdo_oracle::BudgetTracker::elapsed_ms(&self) -> f64
+pub fn rdo_oracle::BudgetTracker::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn rdo_oracle::BudgetTracker::is_exhausted(&self) -> bool
+pub fn rdo_oracle::BudgetTracker::new(rdo_oracle::EncodeBudget, usize, usize) -> Self
+pub fn rdo_oracle::BudgetTracker::record_crop_eval(&mut self, usize, core::option::Option<f64>)
+pub fn rdo_oracle::BudgetTracker::record_full_eval(&mut self, usize, core::option::Option<f64>)
+pub fn rdo_oracle::BudgetTracker::remaining_fraction(&self) -> f64
+pub fn rdo_oracle::BudgetTracker::scale_iter_budget(&self, usize, usize) -> usize
+pub fn rdo_oracle::BudgetTracker::should_stop_early(&self, f64, f64) -> bool
+pub fn rdo_oracle::CropOracle::name(&self) -> &str
+pub fn rdo_oracle::CropOracle::score_crop(&mut self, [&[f32]; 3], usize, usize, usize) -> f64
+pub fn rdo_oracle::DecodeBudget::clone(&self) -> Self
+pub fn rdo_oracle::DecodeBudget::decode_penalty_pct(&self, f64, f64) -> f64
+pub fn rdo_oracle::DecodeBudget::default() -> Self
+pub fn rdo_oracle::DecodeBudget::eq(&self, &Self) -> bool
+pub fn rdo_oracle::DecodeBudget::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn rdo_oracle::DecodeConstraints::assert_fields_are_eq(&self)
+pub fn rdo_oracle::DecodeConstraints::clone(&self) -> Self
+pub fn rdo_oracle::DecodeConstraints::default() -> Self
+pub fn rdo_oracle::DecodeConstraints::eq(&self, &Self) -> bool
+pub fn rdo_oracle::DecodeConstraints::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn rdo_oracle::DecodeCostModel::clone(&self) -> Self
+pub fn rdo_oracle::DecodeCostModel::default() -> Self
+pub fn rdo_oracle::DecodeCostModel::estimate_relative_cost(u32, bool, bool, bool, f64, f64) -> f64
+pub fn rdo_oracle::DecodeCostModel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn rdo_oracle::EncodeBudget::clone(&self) -> Self
+pub fn rdo_oracle::EncodeBudget::default() -> Self
+pub fn rdo_oracle::EncodeBudget::eq(&self, &Self) -> bool
+pub fn rdo_oracle::EncodeBudget::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn rdo_oracle::MemoryBudget::assert_fields_are_eq(&self)
+pub fn rdo_oracle::MemoryBudget::clone(&self) -> Self
+pub fn rdo_oracle::MemoryBudget::default() -> Self
+pub fn rdo_oracle::MemoryBudget::effective_crop_parallelism(&self, u64, usize) -> usize
+pub fn rdo_oracle::MemoryBudget::eq(&self, &Self) -> bool
+pub fn rdo_oracle::MemoryBudget::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn rdo_oracle::RdoOracle::name(&self) -> &str
+pub fn rdo_oracle::RdoOracle::prepare_crop(&self, [&[f32]; 3], usize, usize) -> core::option::Option<alloc::boxed::Box<dyn vardct::rdo_oracle::CropOracle>>
+pub fn rdo_oracle::RdoOracle::prepare_reference(&mut self, [&[f32]; 3], usize, usize)
+pub fn rdo_oracle::RdoOracle::reference_memory_bytes(&self, usize, usize) -> core::option::Option<u64>
+pub fn rdo_oracle::RdoOracle::release_reference(&mut self)
+pub fn rdo_oracle::RdoOracle::score(&mut self, [&[f32]; 3], usize, usize, usize) -> f64
+pub fn rdo_oracle::RdoOracle::score_and_block_map(&mut self, [&[f32]; 3], usize, usize, usize, usize, usize, &mut [f32]) -> f64
+pub fn rdo_oracle::set_rdo_objective(core::option::Option<alloc::rcs::arc::Arc<std::sync::poison::mutex::Mutex<vardct::rdo_oracle::IqaObjective>>>) -> vardct::rdo_oracle::RdoObjectiveGuard [also: vardct::rdo_oracle]
+pub fn set_ssim2_tune_knobs(Ssim2TuneKnobs)
+pub fn ssim2_breakdown_rgb8(&[u8], &[u8], usize, usize) -> (f64, f64, [[f64; 6]; 18])
 pub fn sweep::LosslessSweep::axis(self, alloc::vec::Vec<alloc::boxed::Box<dyn core::ops::function::Fn(&mut LosslessInternalParams)>>) -> Self
 pub fn sweep::LosslessSweep::new(u8, api::EncoderMode) -> Self
 pub fn sweep::LosslessSweep::total_combinations(&self) -> usize
@@ -578,6 +769,75 @@ pub fn vardct::__recon_hook::take_last() -> core::option::Option<vardct::__recon
 pub fn vardct::__recon_hook::take_last_production_qf() -> core::option::Option<vardct::__recon_hook::ProductionQf>
 pub fn vardct::__recon_hook::take_last_steps() -> core::option::Option<vardct::__recon_hook::StepXyb>
 pub fn vardct::dct8_branch_counters() -> (u64, u64)
+pub fn vardct::rdo_oracle::BudgetTracker::can_afford_full_evals(&self, usize) -> bool
+pub fn vardct::rdo_oracle::BudgetTracker::clone(&self) -> Self
+pub fn vardct::rdo_oracle::BudgetTracker::elapsed_ms(&self) -> f64
+pub fn vardct::rdo_oracle::BudgetTracker::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn vardct::rdo_oracle::BudgetTracker::is_exhausted(&self) -> bool
+pub fn vardct::rdo_oracle::BudgetTracker::new(vardct::rdo_oracle::EncodeBudget, usize, usize) -> Self
+pub fn vardct::rdo_oracle::BudgetTracker::record_crop_eval(&mut self, usize, core::option::Option<f64>)
+pub fn vardct::rdo_oracle::BudgetTracker::record_full_eval(&mut self, usize, core::option::Option<f64>)
+pub fn vardct::rdo_oracle::BudgetTracker::remaining_fraction(&self) -> f64
+pub fn vardct::rdo_oracle::BudgetTracker::scale_iter_budget(&self, usize, usize) -> usize
+pub fn vardct::rdo_oracle::BudgetTracker::should_stop_early(&self, f64, f64) -> bool
+pub fn vardct::rdo_oracle::CropObjective::eval_crop_move(&self, &[f64], &[f64], f64) -> (bool, f64)
+pub fn vardct::rdo_oracle::CropObjective::score_and_eval_crop(&mut self, &[f64], f64, [&[f32]; 3], usize, usize, usize, f64) -> (bool, f64, core::option::Option<alloc::vec::Vec<f64>>)
+pub fn vardct::rdo_oracle::CropObjective::score_crop(&mut self, f64, [&[f32]; 3], usize, usize, usize) -> alloc::vec::Vec<f64>
+pub fn vardct::rdo_oracle::CropOracle::name(&self) -> &str
+pub fn vardct::rdo_oracle::CropOracle::score_crop(&mut self, [&[f32]; 3], usize, usize, usize) -> f64
+pub fn vardct::rdo_oracle::DecodeBudget::clone(&self) -> Self
+pub fn vardct::rdo_oracle::DecodeBudget::decode_penalty_pct(&self, f64, f64) -> f64
+pub fn vardct::rdo_oracle::DecodeBudget::default() -> Self
+pub fn vardct::rdo_oracle::DecodeBudget::eq(&self, &Self) -> bool
+pub fn vardct::rdo_oracle::DecodeBudget::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn vardct::rdo_oracle::DecodeConstraints::clone(&self) -> Self
+pub fn vardct::rdo_oracle::DecodeConstraints::default() -> Self
+pub fn vardct::rdo_oracle::DecodeConstraints::eq(&self, &Self) -> bool
+pub fn vardct::rdo_oracle::DecodeConstraints::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn vardct::rdo_oracle::DecodeCostModel::clone(&self) -> Self
+pub fn vardct::rdo_oracle::DecodeCostModel::default() -> Self
+pub fn vardct::rdo_oracle::DecodeCostModel::estimate_relative_cost(u32, bool, bool, bool, f64, f64) -> f64
+pub fn vardct::rdo_oracle::DecodeCostModel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn vardct::rdo_oracle::EncodeBudget::clone(&self) -> Self
+pub fn vardct::rdo_oracle::EncodeBudget::default() -> Self
+pub fn vardct::rdo_oracle::EncodeBudget::eq(&self, &Self) -> bool
+pub fn vardct::rdo_oracle::EncodeBudget::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn vardct::rdo_oracle::EvalTier::clone(&self) -> Self
+pub fn vardct::rdo_oracle::EvalTier::default() -> Self
+pub fn vardct::rdo_oracle::EvalTier::eq(&self, &Self) -> bool
+pub fn vardct::rdo_oracle::EvalTier::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn vardct::rdo_oracle::IqaObjective::calibrate_slopes(&mut self, &[f64], &[f64], &[f64], f64, f64, f64)
+pub fn vardct::rdo_oracle::IqaObjective::default() -> Self
+pub fn vardct::rdo_oracle::IqaObjective::estimated_reference_bytes(&self, usize, usize) -> u64
+pub fn vardct::rdo_oracle::IqaObjective::eval_move(&self, &[f64], &[f64], f64) -> (bool, f64)
+pub fn vardct::rdo_oracle::IqaObjective::eval_move_with_decode(&self, &[f64], &[f64], f64, f64, f64) -> (bool, f64)
+pub fn vardct::rdo_oracle::IqaObjective::has_valid_slope(&self) -> bool
+pub fn vardct::rdo_oracle::IqaObjective::num_slots(&self) -> usize
+pub fn vardct::rdo_oracle::IqaObjective::prepare_crop_evaluator(&self, [&[f32]; 3], usize, usize, f64) -> vardct::rdo_oracle::CropObjective
+pub fn vardct::rdo_oracle::IqaObjective::prepare_reference(&mut self, [&[f32]; 3], usize, usize)
+pub fn vardct::rdo_oracle::IqaObjective::prepare_reference_if_needed(&mut self, [&[f32]; 3], usize, usize)
+pub fn vardct::rdo_oracle::IqaObjective::release_references(&mut self)
+pub fn vardct::rdo_oracle::IqaObjective::score_all(&mut self, f64, [&[f32]; 3], usize, usize, usize) -> alloc::vec::Vec<f64>
+pub fn vardct::rdo_oracle::IqaObjective::score_all_and_map(&mut self, f64, &[f32], [&[f32]; 3], usize, usize, usize, usize, usize, &mut [f32]) -> alloc::vec::Vec<f64>
+pub fn vardct::rdo_oracle::IqaObjective::score_term_block_map(&mut self, usize, [&[f32]; 3], usize, usize, usize, usize, usize, &mut [f32]) -> f64
+pub fn vardct::rdo_oracle::IqaObjective::worst_full_term(&self, &[f64], &[f64], f64) -> core::option::Option<(usize, f64, bool)>
+pub fn vardct::rdo_oracle::MemoryBudget::clone(&self) -> Self
+pub fn vardct::rdo_oracle::MemoryBudget::default() -> Self
+pub fn vardct::rdo_oracle::MemoryBudget::effective_crop_parallelism(&self, u64, usize) -> usize
+pub fn vardct::rdo_oracle::MemoryBudget::eq(&self, &Self) -> bool
+pub fn vardct::rdo_oracle::MemoryBudget::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn vardct::rdo_oracle::OracleTerm::new(alloc::boxed::Box<dyn vardct::rdo_oracle::RdoOracle>, f64, f32) -> Self
+pub fn vardct::rdo_oracle::OracleTerm::with_crop_area_exp(self, f64) -> Self
+pub fn vardct::rdo_oracle::OracleTerm::with_tier(self, vardct::rdo_oracle::EvalTier) -> Self
+pub fn vardct::rdo_oracle::OracleTerm::with_veto(self, bool, f64) -> Self
+pub fn vardct::rdo_oracle::RdoObjectiveGuard::drop(&mut self)
+pub fn vardct::rdo_oracle::RdoOracle::name(&self) -> &str
+pub fn vardct::rdo_oracle::RdoOracle::prepare_crop(&self, [&[f32]; 3], usize, usize) -> core::option::Option<alloc::boxed::Box<dyn vardct::rdo_oracle::CropOracle>>
+pub fn vardct::rdo_oracle::RdoOracle::prepare_reference(&mut self, [&[f32]; 3], usize, usize)
+pub fn vardct::rdo_oracle::RdoOracle::reference_memory_bytes(&self, usize, usize) -> core::option::Option<u64>
+pub fn vardct::rdo_oracle::RdoOracle::release_reference(&mut self)
+pub fn vardct::rdo_oracle::RdoOracle::score(&mut self, [&[f32]; 3], usize, usize, usize) -> f64
+pub fn vardct::rdo_oracle::RdoOracle::score_and_block_map(&mut self, [&[f32]; 3], usize, usize, usize, usize, usize, &mut [f32]) -> f64
 pub fn vardct::reset_dct8_branch_counters()
 pub fn vardct::set_force_unfused_dct8_entropy(bool)
 pub fn wrap_in_container(&[u8], core::option::Option<&[u8]>, core::option::Option<&[u8]>) -> alloc::vec::Vec<u8>
@@ -676,6 +936,22 @@ pub EncodeEstimate::peak_memory_bytes: u64
 pub EncodeEstimate::peak_memory_bytes_max: u64
 pub EncodeEstimate::peak_memory_bytes_min: u64
 pub EncodeEstimate::time_ms: f32
+pub EntropyMulTable::afv: f32
+pub EntropyMulTable::channel_loss_mul: [f64; 3]
+pub EntropyMulTable::dct16x16: f32
+pub EntropyMulTable::dct16x32: f32
+pub EntropyMulTable::dct16x8: f32
+pub EntropyMulTable::dct2x2: f32
+pub EntropyMulTable::dct32x32: f32
+pub EntropyMulTable::dct4x4: f32
+pub EntropyMulTable::dct4x8: f32
+pub EntropyMulTable::dct64x32: f32
+pub EntropyMulTable::dct64x64: f32
+pub EntropyMulTable::dct8: f32
+pub EntropyMulTable::identity: f32
+pub EpfDispatch::AlwaysDefault
+pub EpfDispatch::AlwaysSelect
+pub EpfDispatch::Auto
 pub LosslessInternalParams::forced_rct: core::option::Option<RctType>
 pub LosslessInternalParams::forced_wp_mode: core::option::Option<u8>
 pub LosslessInternalParams::gather_dedup: core::option::Option<bool>
@@ -701,6 +977,7 @@ pub LossyInternalParams::cfl_two_pass: core::option::Option<bool>
 pub LossyInternalParams::chromacity_adjustment: core::option::Option<bool>
 pub LossyInternalParams::enhanced_clustering_vardct: core::option::Option<bool>
 pub LossyInternalParams::entropy_mul_table: core::option::Option<EntropyMulTable>
+pub LossyInternalParams::entropy_mul_table: core::option::Option<EntropyMulTable>
 pub LossyInternalParams::fine_grained_step: core::option::Option<u8>
 pub LossyInternalParams::k_ac_quant: core::option::Option<f32>
 pub LossyInternalParams::k_info_loss_mul_base: core::option::Option<f32>
@@ -711,6 +988,249 @@ pub LossyInternalParams::try_dct16: core::option::Option<bool>
 pub LossyInternalParams::try_dct32: core::option::Option<bool>
 pub LossyInternalParams::try_dct4x8_afv: core::option::Option<bool>
 pub LossyInternalParams::try_dct64: core::option::Option<bool>
+pub PatchesDispatch::AlwaysScan
+pub PatchesDispatch::Auto
+pub PatchesDispatch::NeverScan
+pub PixelLossDispatch::AlwaysOff
+pub PixelLossDispatch::AlwaysOn
+pub PixelLossDispatch::Auto
+pub SinglePassEntropyDispatch::AlwaysSinglePass
+pub SinglePassEntropyDispatch::AlwaysTwoPass
+pub SinglePassEntropyDispatch::Auto
+pub Ssim2TuneKnobs::ac_b_loss_scale: f32
+pub Ssim2TuneKnobs::ac_dist_scale: f32
+pub Ssim2TuneKnobs::ac_loss_norm_pow: u8
+pub Ssim2TuneKnobs::ac_loss_scale: f32
+pub Ssim2TuneKnobs::ac_mask_pow: f32
+pub Ssim2TuneKnobs::ac_no_avoid_small: bool
+pub Ssim2TuneKnobs::ac_rdoq_lambda: f32
+pub Ssim2TuneKnobs::ac_x_loss_scale: f32
+pub Ssim2TuneKnobs::adj_cfl: bool
+pub Ssim2TuneKnobs::adj_color_mode: u8
+pub Ssim2TuneKnobs::adj_dc: bool
+pub Ssim2TuneKnobs::adj_dc_chroma_rate_mul: f32
+pub Ssim2TuneKnobs::adj_dc_emp_bits: bool
+pub Ssim2TuneKnobs::adj_dc_rate_w: f32
+pub Ssim2TuneKnobs::adj_dc_step: i32
+pub Ssim2TuneKnobs::adj_dc_stiff: f32
+pub Ssim2TuneKnobs::adj_epf_backprop: bool
+pub Ssim2TuneKnobs::adj_h_scale: f32
+pub Ssim2TuneKnobs::adj_iters: usize
+pub Ssim2TuneKnobs::adj_kappa: f32
+pub Ssim2TuneKnobs::adj_lam_d_slope: f32
+pub Ssim2TuneKnobs::adj_lambda_mul: f32
+pub Ssim2TuneKnobs::adj_max_step: i32
+pub Ssim2TuneKnobs::adj_post_epf: bool
+pub Ssim2TuneKnobs::adj_post_qf_snap: bool
+pub Ssim2TuneKnobs::adj_revive_lf: u8
+pub Ssim2TuneKnobs::adj_revive_zero: bool
+pub Ssim2TuneKnobs::adj_trace: bool
+pub Ssim2TuneKnobs::adj_use_exact_lam: bool
+pub Ssim2TuneKnobs::b_qm_scale: core::option::Option<u32>
+pub Ssim2TuneKnobs::bcm_15_ctx: bool
+pub Ssim2TuneKnobs::bcm_max_qf_segs: u8
+pub Ssim2TuneKnobs::bcm_no_dist_scale: bool
+pub Ssim2TuneKnobs::bcm_rich_max_d: f32
+pub Ssim2TuneKnobs::bcm_rich_min: u8
+pub Ssim2TuneKnobs::cfl_dist_max_d: f32
+pub Ssim2TuneKnobs::cfl_dist_opt: bool
+pub Ssim2TuneKnobs::cfl_exact_rdo: bool
+pub Ssim2TuneKnobs::cfl_hdr_mul: f32
+pub Ssim2TuneKnobs::cfl_post_y: bool
+pub Ssim2TuneKnobs::cfl_rd_lambda: f32
+pub Ssim2TuneKnobs::cfl_spatial_smooth: bool
+pub Ssim2TuneKnobs::cfl_ytob_lf: bool
+pub Ssim2TuneKnobs::cfl_ytob_lf_min_d: f32
+pub Ssim2TuneKnobs::cfl_ytox_only: bool
+pub Ssim2TuneKnobs::chroma_trim_min_d: f32
+pub Ssim2TuneKnobs::dc_chroma_price_lambda: f32
+pub Ssim2TuneKnobs::dc_dist_exp: f32
+pub Ssim2TuneKnobs::dc_lf_cfl_opt: bool
+pub Ssim2TuneKnobs::dc_nl_wp: bool
+pub Ssim2TuneKnobs::dc_nl_wp_dz: f32
+pub Ssim2TuneKnobs::dc_nl_wp_snap: i32
+pub Ssim2TuneKnobs::dc_qf_adapt: f32
+pub Ssim2TuneKnobs::dc_rd_opt_lambda: f32
+pub Ssim2TuneKnobs::dc_smooth_all_d: bool
+pub Ssim2TuneKnobs::dc_smooth_min_d: f32
+pub Ssim2TuneKnobs::dc_step_mul: [f32; 3]
+pub Ssim2TuneKnobs::dc_y_price_lambda: f32
+pub Ssim2TuneKnobs::disable_aqba: bool
+pub Ssim2TuneKnobs::disable_dc_smooth: bool
+pub Ssim2TuneKnobs::disable_dct32: bool
+pub Ssim2TuneKnobs::disable_dct64: bool
+pub Ssim2TuneKnobs::enable_dct32x8: bool
+pub Ssim2TuneKnobs::enable_gaborish: bool
+pub Ssim2TuneKnobs::ent_mul_16x16: f32
+pub Ssim2TuneKnobs::ent_mul_16x8: f32
+pub Ssim2TuneKnobs::ent_mul_32x16: f32
+pub Ssim2TuneKnobs::ent_mul_32x32: f32
+pub Ssim2TuneKnobs::ent_mul_32x8: f32
+pub Ssim2TuneKnobs::ent_mul_64: f32
+pub Ssim2TuneKnobs::epf_disable_below: f32
+pub Ssim2TuneKnobs::epf_pass0_mid: f32
+pub Ssim2TuneKnobs::epf_quant_mul_mid: f32
+pub Ssim2TuneKnobs::frame_opt_dc: bool
+pub Ssim2TuneKnobs::frame_opt_dc_min_d: f32
+pub Ssim2TuneKnobs::frame_opt_dc_rate_scale: f32
+pub Ssim2TuneKnobs::frame_opt_dc_smooth: bool
+pub Ssim2TuneKnobs::frame_opt_dc_wide: bool
+pub Ssim2TuneKnobs::frame_opt_lam_mul: f32
+pub Ssim2TuneKnobs::frame_opt_max_d: f32
+pub Ssim2TuneKnobs::frame_opt_min_d: f32
+pub Ssim2TuneKnobs::frame_opt_mode6: u8
+pub Ssim2TuneKnobs::frame_opt_pass1_epf: bool
+pub Ssim2TuneKnobs::frame_opt_polish_iters: usize
+pub Ssim2TuneKnobs::frame_opt_qm: bool
+pub Ssim2TuneKnobs::frame_opt_qm_min_d: f32
+pub Ssim2TuneKnobs::frame_opt_with_trellis: bool
+pub Ssim2TuneKnobs::hf_accurate_ans: bool
+pub Ssim2TuneKnobs::hf_multi_trial: bool
+pub Ssim2TuneKnobs::hf_order_factor_override: core::option::Option<f64>
+pub Ssim2TuneKnobs::hf_trial_bcm: bool
+pub Ssim2TuneKnobs::hf_trial_bcm_fine: bool
+pub Ssim2TuneKnobs::hf_uncap_ans: bool
+pub Ssim2TuneKnobs::knot_b: [f32; 3]
+pub Ssim2TuneKnobs::knot_b_16: [f32; 3]
+pub Ssim2TuneKnobs::knot_b_32: [f32; 3]
+pub Ssim2TuneKnobs::knot_dist_slope: [f32; 3]
+pub Ssim2TuneKnobs::knot_slot_scale: [f32; 6]
+pub Ssim2TuneKnobs::knot_x: [f32; 3]
+pub Ssim2TuneKnobs::knot_y: [f32; 5]
+pub Ssim2TuneKnobs::knot_y_16: [f32; 5]
+pub Ssim2TuneKnobs::knot_y_32: [f32; 5]
+pub Ssim2TuneKnobs::lf_dc_tree_rich: bool
+pub Ssim2TuneKnobs::lf_dc_tree_ultra: bool
+pub Ssim2TuneKnobs::lf_dc_wp_opt: bool
+pub Ssim2TuneKnobs::lf_leaf_offsets: bool
+pub Ssim2TuneKnobs::lf_learn_ac_meta: bool
+pub Ssim2TuneKnobs::mat_32x8_scale: f32
+pub Ssim2TuneKnobs::mat_dist_adapt: f32
+pub Ssim2TuneKnobs::mat_flatten_pow: [f32; 3]
+pub Ssim2TuneKnobs::mat_hf_knee_drop: [f32; 3]
+pub Ssim2TuneKnobs::mat_large_scale: [f32; 3]
+pub Ssim2TuneKnobs::mat_large_tilt: [f32; 3]
+pub Ssim2TuneKnobs::mat_lf_boost: [f32; 3]
+pub Ssim2TuneKnobs::mat_mid_bump: [f32; 3]
+pub Ssim2TuneKnobs::mat_scale: [f32; 3]
+pub Ssim2TuneKnobs::mat_skip_dct64: bool
+pub Ssim2TuneKnobs::mat_tilt: [f32; 3]
+pub Ssim2TuneKnobs::mode6_keep_bands: bool
+pub Ssim2TuneKnobs::pre_ac_qf_pow: f32
+pub Ssim2TuneKnobs::psy_b_haar_w: f32
+pub Ssim2TuneKnobs::psy_chroma_dc_w: f32
+pub Ssim2TuneKnobs::psy_frame_w: f32
+pub Ssim2TuneKnobs::psy_gms_w: f32
+pub Ssim2TuneKnobs::psy_haar_xb_w: f32
+pub Ssim2TuneKnobs::psy_haar_y_w: f32
+pub Ssim2TuneKnobs::psy_hf_gain_w: f32
+pub Ssim2TuneKnobs::psy_l8_w: f32
+pub Ssim2TuneKnobs::psy_ssim2_scale: f32
+pub Ssim2TuneKnobs::psy_var_max_boost: f32
+pub Ssim2TuneKnobs::psy_var_max_cb: usize
+pub Ssim2TuneKnobs::psy_var_mode: u8
+pub Ssim2TuneKnobs::psy_var_s2_w: f32
+pub Ssim2TuneKnobs::psy_var_skip_lf: bool
+pub Ssim2TuneKnobs::psy_var_strength: f32
+pub Ssim2TuneKnobs::psy_vis_weber_floor: f32
+pub Ssim2TuneKnobs::psy_xb_ll_w: f32
+pub Ssim2TuneKnobs::psy_y_art_w: f32
+pub Ssim2TuneKnobs::psy_y_s01_w: f32
+pub Ssim2TuneKnobs::qf_target_min_d: f32
+pub Ssim2TuneKnobs::qf_target_scale: f32
+pub Ssim2TuneKnobs::rd_acs_adj_kappa: f32
+pub Ssim2TuneKnobs::rd_acs_adj_min_d: f32
+pub Ssim2TuneKnobs::rd_acs_adjoint: bool
+pub Ssim2TuneKnobs::rd_acs_allow_128: bool
+pub Ssim2TuneKnobs::rd_acs_allow_64: bool
+pub Ssim2TuneKnobs::rd_acs_allow_small: bool
+pub Ssim2TuneKnobs::rd_acs_d_slope: f32
+pub Ssim2TuneKnobs::rd_acs_dc_rate_mul: f32
+pub Ssim2TuneKnobs::rd_acs_enable: bool
+pub Ssim2TuneKnobs::rd_acs_epf_s0_damp: f32
+pub Ssim2TuneKnobs::rd_acs_exact_lambda: bool
+pub Ssim2TuneKnobs::rd_acs_lambda_mul: f32
+pub Ssim2TuneKnobs::rd_acs_large_meta_bits: f32
+pub Ssim2TuneKnobs::rd_acs_large_meta_extra: f32
+pub Ssim2TuneKnobs::rd_acs_large_min_d: f32
+pub Ssim2TuneKnobs::rd_acs_large_qf_ratio: f32
+pub Ssim2TuneKnobs::rd_acs_local_epf: bool
+pub Ssim2TuneKnobs::rd_acs_max_d: f32
+pub Ssim2TuneKnobs::rd_acs_meta_bits: f32
+pub Ssim2TuneKnobs::rd_acs_price_dc: bool
+pub Ssim2TuneKnobs::rd_acs_refine_iters: usize
+pub Ssim2TuneKnobs::rd_acs_s3_scale: f32
+pub Ssim2TuneKnobs::rd_acs_shifted: bool
+pub Ssim2TuneKnobs::rd_acs_small_max_d: f32
+pub Ssim2TuneKnobs::rd_acs_strip_bonus: f32
+pub Ssim2TuneKnobs::rd_acs_upgrade_large: bool
+pub Ssim2TuneKnobs::rd_acs_use_s4: bool
+pub Ssim2TuneKnobs::rdo_ac_ctrl_dc_w: f32
+pub Ssim2TuneKnobs::rdo_adjoint_qf: bool
+pub Ssim2TuneKnobs::rdo_adjoint_qf_blend: f32
+pub Ssim2TuneKnobs::rdo_alpha_edge: f64
+pub Ssim2TuneKnobs::rdo_alpha_ssim: f64
+pub Ssim2TuneKnobs::rdo_ba_blend: f32
+pub Ssim2TuneKnobs::rdo_c_base: f64
+pub Ssim2TuneKnobs::rdo_c_base_flat: bool
+pub Ssim2TuneKnobs::rdo_damping: f64
+pub Ssim2TuneKnobs::rdo_dead_flat_all_qf: bool
+pub Ssim2TuneKnobs::rdo_dead_flat_damp: f32
+pub Ssim2TuneKnobs::rdo_epf_plus: bool
+pub Ssim2TuneKnobs::rdo_epf_sharp_rate_mul: f32
+pub Ssim2TuneKnobs::rdo_epf_sparse: bool
+pub Ssim2TuneKnobs::rdo_exact_rate_anchor: bool
+pub Ssim2TuneKnobs::rdo_horiz_smooth_w: f32
+pub Ssim2TuneKnobs::rdo_inloop_trellis: bool
+pub Ssim2TuneKnobs::rdo_iters_override: usize
+pub Ssim2TuneKnobs::rdo_local_vis_blend: f32
+pub Ssim2TuneKnobs::rdo_pass1_iters: usize
+pub Ssim2TuneKnobs::rdo_per_block_epf: bool
+pub Ssim2TuneKnobs::rdo_pick_epf: bool
+pub Ssim2TuneKnobs::rdo_pick_epf_wide: bool
+pub Ssim2TuneKnobs::rdo_post_trellis_epf: bool
+pub Ssim2TuneKnobs::rdo_psy_vis_blend: f32
+pub Ssim2TuneKnobs::rdo_qf_1d_snap_tol: f32
+pub Ssim2TuneKnobs::rdo_qf_bound: f32
+pub Ssim2TuneKnobs::rdo_qf_init_pow: f32
+pub Ssim2TuneKnobs::rdo_qf_up_bound: f32
+pub Ssim2TuneKnobs::rdo_rate_pow: f64
+pub Ssim2TuneKnobs::rdo_s3_w8: f64
+pub Ssim2TuneKnobs::rdo_s4_w8: f64
+pub Ssim2TuneKnobs::rdo_skip_loop: bool
+pub Ssim2TuneKnobs::rdo_smooth_w: f32
+pub Ssim2TuneKnobs::rdo_soft_floor: f64
+pub Ssim2TuneKnobs::rdo_split_thresh: f64
+pub Ssim2TuneKnobs::rdo_trace_stderr: bool
+pub Ssim2TuneKnobs::rdo_two_pass_ac: bool
+pub Ssim2TuneKnobs::rdo_zero_qf_snap: u8
+pub Ssim2TuneKnobs::ssim2_ac_no_x_pen: bool
+pub Ssim2TuneKnobs::trellis_ans_passes: usize
+pub Ssim2TuneKnobs::trellis_b_hf_w: f32
+pub Ssim2TuneKnobs::trellis_b_lf_w: f32
+pub Ssim2TuneKnobs::trellis_contrast_boost: f32
+pub Ssim2TuneKnobs::trellis_d_prime_pow: f32
+pub Ssim2TuneKnobs::trellis_init_dz_y: f32
+pub Ssim2TuneKnobs::trellis_lambda: f32
+pub Ssim2TuneKnobs::trellis_parseval_det_w: f32
+pub Ssim2TuneKnobs::trellis_parseval_ssim: bool
+pub Ssim2TuneKnobs::trellis_qf_comp_pow: f32
+pub Ssim2TuneKnobs::trellis_ssim2_art_w: f32
+pub Ssim2TuneKnobs::trellis_ssim2_det_w: f32
+pub Ssim2TuneKnobs::trellis_ssim2_exact: bool
+pub Ssim2TuneKnobs::trellis_ssim2_l4_floor: f32
+pub Ssim2TuneKnobs::trellis_ssim2_lambda_mul: f32
+pub Ssim2TuneKnobs::trellis_viterbi: bool
+pub Ssim2TuneKnobs::trellis_x_hf_w: f32
+pub Ssim2TuneKnobs::trellis_x_w: f32
+pub Ssim2TuneKnobs::trellis_y_hf_w: f32
+pub Ssim2TuneKnobs::trellis_y_nyq_w: f32
+pub Ssim2TuneKnobs::trellis_y_shrink_pen: f32
+pub Ssim2TuneKnobs::uniform_epf_all_d: bool
+pub Ssim2TuneKnobs::use_custom_dequant: bool
+pub Ssim2TuneKnobs::use_knot_dequant: bool
+pub Ssim2TuneKnobs::use_persize_knots: bool
+pub Ssim2TuneKnobs::x_qm_scale: core::option::Option<u32>
 pub ThreadingInfo::max_useful_threads: u32
 pub ThreadingInfo::mem_bytes_per_thread: u64
 pub ThreadingInfo::parallel: bool
@@ -727,7 +1247,6 @@ pub __bench_internals::tree_learn_split::PartitionKey::Property::prop_idx: usize
 pub __bench_internals::tree_learn_split::PartitionKey::Property::val: i32
 pub __bench_internals::tree_learn_split::SplittableSamples::bucket_indices: &'a mut [alloc::vec::Vec<u8>]
 pub __bench_internals::tree_learn_split::SplittableSamples::len: usize
-pub __bench_internals::tree_learn_split::SplittableSamples::props: &'a mut [super::tree_learn::PropColumn]
 pub __bench_internals::tree_learn_split::SplittableSamples::residual_tokens: &'a mut [alloc::vec::Vec<u8>]
 pub __bench_internals::tree_learn_split::SplittableSamples::sample_counts: &'a mut alloc::vec::Vec<u32>
 pub __bench_internals::tree_learn_split::SplittableSamples::skip_props_swap: bool
@@ -1167,7 +1686,183 @@ pub __test_exports::coupling::CouplingSummary::gating_ratio: f32
 pub __test_exports::coupling::CouplingSummary::n_samples: u32
 pub __test_exports::histogram::Histogram::counts: alloc::vec::Vec<i32>
 pub __test_exports::histogram::Histogram::total_count: usize
+pub api::AdaptiveQuantQfSeedPolicy::AutoScaleCustom
+pub api::AdaptiveQuantQfSeedPolicy::AutoScaleCustom::e5_e6: f32
+pub api::AdaptiveQuantQfSeedPolicy::AutoScaleCustom::e7: f32
+pub api::AdaptiveQuantQfSeedPolicy::AutoScalePerEffort
+pub api::AdaptiveQuantQfSeedPolicy::Off
+pub api::ButtloopQfSeedPolicy::AutoScale(f32)
+pub api::ButtloopQfSeedPolicy::AutoScale4
+pub api::ButtloopQfSeedPolicy::ForceScale(f32)
+pub api::ButtloopQfSeedPolicy::Off
+pub api::Dct32SearchPolicy::FollowDct64Suppression
+pub api::Dct32SearchPolicy::KeepWhenDct64Suppressed
+pub api::Dct64SearchPolicy::Auto
+pub api::Dct64SearchPolicy::ForceAllow
+pub api::Dct64SearchPolicy::ForceSuppress
+pub api::EffortGate::AtLeast(u8)
+pub api::EffortGate::Libjxl
+pub api::EffortGate::Off
+pub api::EffortGate::Ours
+pub api::EncoderImprovementsCustom::ac_channel_loss_mul_libjxl: bool
+pub api::EncoderImprovementsCustom::ac_meta_libjxl_tree: bool
+pub api::EncoderImprovementsCustom::adaptive_buttloop_iters: bool
+pub api::EncoderImprovementsCustom::adaptive_buttloop_iters_narrow: bool
+pub api::EncoderImprovementsCustom::adaptive_quant_qf_seed: api::AdaptiveQuantQfSeedPolicy
+pub api::EncoderImprovementsCustom::aqba_max_quant_libjxl: bool
+pub api::EncoderImprovementsCustom::auto_resample_libjxl_rule: bool
+pub api::EncoderImprovementsCustom::block_ctx_map_15_cluster: bool
+pub api::EncoderImprovementsCustom::block_ctx_map_qf_zero_based_libjxl: bool
+pub api::EncoderImprovementsCustom::buttloop_epf_sharpness_seed: api::EpfSharpnessSeed
+pub api::EncoderImprovementsCustom::buttloop_good_block_pow: bool
+pub api::EncoderImprovementsCustom::buttloop_qf_seed: api::ButtloopQfSeedPolicy
+pub api::EncoderImprovementsCustom::cfl_keep_best: core::option::Option<bool>
+pub api::EncoderImprovementsCustom::cfl_newton_libjxl_math_with_ls_warm_start: bool
+pub api::EncoderImprovementsCustom::cfl_newton_libjxl_parity: bool
+pub api::EncoderImprovementsCustom::cfl_pass1_min_effort: api::EffortGate
+pub api::EncoderImprovementsCustom::cfl_pass1_screenshot_x0_start: bool
+pub api::EncoderImprovementsCustom::cfl_pass2_ls_at_low_effort: bool
+pub api::EncoderImprovementsCustom::cfl_two_pass_min_effort: api::EffortGate
+pub api::EncoderImprovementsCustom::cfl_zero_for_search: bool
+pub api::EncoderImprovementsCustom::coeff_orders_disable_large_buckets: bool
+pub api::EncoderImprovementsCustom::coeff_orders_disable_medium_buckets: bool
+pub api::EncoderImprovementsCustom::coeff_orders_libjxl_parity: bool
+pub api::EncoderImprovementsCustom::content_class_auto_classify: bool
+pub api::EncoderImprovementsCustom::dc_adaptive_smoothing: bool
+pub api::EncoderImprovementsCustom::dc_encode_libjxl_parity: bool
+pub api::EncoderImprovementsCustom::dct32_search_policy: api::Dct32SearchPolicy
+pub api::EncoderImprovementsCustom::dct64_search_policy: api::Dct64SearchPolicy
+pub api::EncoderImprovementsCustom::dct_pass_order_libjxl: bool
+pub api::EncoderImprovementsCustom::entropy_codes_libjxl_parity: bool
+pub api::EncoderImprovementsCustom::epf_dispatch: api::EpfDispatch
+pub api::EncoderImprovementsCustom::epf_dynamic_sharpness_min_effort: api::EffortGate
+pub api::EncoderImprovementsCustom::epf_sharpness_pre_gab_libjxl: bool
+pub api::EncoderImprovementsCustom::extras_global_stream_libjxl: bool
+pub api::EncoderImprovementsCustom::find_best_32_per_m3_lift: bool
+pub api::EncoderImprovementsCustom::gaborish_libjxl_parity: bool
+pub api::EncoderImprovementsCustom::header_all_default_fast_paths: bool
+pub api::EncoderImprovementsCustom::high_colour_class_exclude: bool
+pub api::EncoderImprovementsCustom::high_d_photo_entropy_mul: api::HighDPhotoEntropyMulPolicy
+pub api::EncoderImprovementsCustom::learned_subband_exclude: bool
+pub api::EncoderImprovementsCustom::lossless_large_tree_bucket_reduction: bool
+pub api::EncoderImprovementsCustom::lossless_lz77_keep_best: bool
+pub api::EncoderImprovementsCustom::lossless_tree_self_repair: bool
+pub api::EncoderImprovementsCustom::ma_tree_root_splitval_libjxl: bool
+pub api::EncoderImprovementsCustom::patches_dispatch: api::PatchesDispatch
+pub api::EncoderImprovementsCustom::photo_epf_seed_admit: bool
+pub api::EncoderImprovementsCustom::photo_variant_z_admit: bool
+pub api::EncoderImprovementsCustom::pixel_loss_dispatch: api::PixelLossDispatch
+pub api::EncoderImprovementsCustom::quant_weights_libjxl: bool
+pub api::EncoderImprovementsCustom::rendering_intent_libjxl_parity: bool
+pub api::EncoderImprovementsCustom::screenshot_entropy_mul: api::ScreenshotEntropyMulPolicy
+pub api::EncoderImprovementsCustom::single_pass_entropy_dispatch: api::SinglePassEntropyDispatch
+pub api::EncoderImprovementsCustom::smooth_photo_dct64_admission: api::SmoothPhotoDct64Policy
+pub api::EncoderImprovementsCustom::srgb_eotf_libjxl_parity: bool
+pub api::EncoderImprovementsCustom::terminal_class_exclude: bool
+pub api::EncoderImprovementsCustom::textured_low_colour_exclude: bool
+pub api::EncoderImprovementsCustom::try_dct64_min_effort: api::EffortGate
+pub api::EncoderImprovementsCustom::x_qm_scale_from_original_distance: bool
+pub api::EncoderImprovementsCustom::xyb_cbrt_libjxl_parity: bool
+pub api::EncoderStrategy::Custom(alloc::boxed::Box<api::EncoderImprovementsCustom>)
+pub api::EpfDispatch::AlwaysDefault
+pub api::EpfDispatch::AlwaysSelect
+pub api::EpfDispatch::Auto
+pub api::EpfSharpnessSeed::AutoW44_117
+pub api::EpfSharpnessSeed::AutoW44_117::min_distance: f32
+pub api::EpfSharpnessSeed::LegacyUniform4
 pub api::EpfSharpnessSeed::PerIterRecompute
+pub api::HighDPhotoEntropyMulPolicy::Auto
+pub api::HighDPhotoEntropyMulPolicy::Disabled
+pub api::HighDPhotoEntropyMulPolicy::ForceOff
+pub api::HighDPhotoEntropyMulPolicy::ForceOn
+pub api::PatchesDispatch::AlwaysScan
+pub api::PatchesDispatch::Auto
+pub api::PatchesDispatch::NeverScan
+pub api::PixelLossDispatch::AlwaysOff
+pub api::PixelLossDispatch::AlwaysOn
+pub api::PixelLossDispatch::Auto
+pub api::ScreenshotEntropyMulPolicy::Auto
+pub api::ScreenshotEntropyMulPolicy::Disabled
+pub api::ScreenshotEntropyMulPolicy::ForceOff
+pub api::ScreenshotEntropyMulPolicy::ForceOn
+pub api::SinglePassEntropyDispatch::AlwaysSinglePass
+pub api::SinglePassEntropyDispatch::AlwaysTwoPass
+pub api::SinglePassEntropyDispatch::Auto
+pub api::SmoothPhotoDct64Policy::Auto
+pub api::SmoothPhotoDct64Policy::ForceAdmit
+pub api::SmoothPhotoDct64Policy::ForceSkip
+pub api::StrategyOverrides::dct32_keep_hint: core::option::Option<bool>
+pub api::StrategyOverrides::dct_suppress_hint: core::option::Option<bool>
+pub api::StrategyOverrides::high_d_photo_hint: core::option::Option<bool>
+pub api::StrategyOverrides::screenshot_lift_hint: core::option::Option<bool>
+pub api::StrategyOverrides::smooth_photo_dct64_hint: core::option::Option<bool>
+pub rdo_oracle::CropObjective::fast_screen: bool
+pub rdo_oracle::CropObjective::ssim2_slope: f64
+pub rdo_oracle::CropObjective::ssim2_veto: bool
+pub rdo_oracle::CropObjective::ssim2_veto_tol: f64
+pub rdo_oracle::CropObjective::ssim2_weight: f64
+pub rdo_oracle::CropObjective::terms: alloc::vec::Vec<(alloc::boxed::Box<dyn vardct::rdo_oracle::CropOracle>, f64, bool, f64, f64)>
+pub rdo_oracle::DecodeBudget::constraints: rdo_oracle::DecodeConstraints
+pub rdo_oracle::DecodeBudget::lambda_decode: f64
+pub rdo_oracle::DecodeConstraints::allow_dct128: bool
+pub rdo_oracle::DecodeConstraints::allow_dct32x8: bool
+pub rdo_oracle::DecodeConstraints::allow_dct64: bool
+pub rdo_oracle::DecodeConstraints::allow_epf_sharpness_map: bool
+pub rdo_oracle::DecodeConstraints::allow_gaborish: bool
+pub rdo_oracle::DecodeConstraints::allow_patches: bool
+pub rdo_oracle::DecodeConstraints::allow_sub8x8: bool
+pub rdo_oracle::DecodeConstraints::max_block_ctxs: core::option::Option<u8>
+pub rdo_oracle::DecodeConstraints::max_epf_iters: u32
+pub rdo_oracle::EncodeBudget::Effort(f32)
+pub rdo_oracle::EncodeBudget::MsPerMegapixel(f32)
+pub rdo_oracle::EncodeBudget::WallTime(core::time::Duration)
+pub rdo_oracle::EncodeBudget::WorkUnits(u64)
+pub rdo_oracle::EncodeBudget::WorkUnitsPerMegapixel(f32)
+pub rdo_oracle::EvalTier::Both
+pub rdo_oracle::EvalTier::CropScreenOnly
+pub rdo_oracle::EvalTier::FullFrameOnly
+pub rdo_oracle::IqaObjective::constraints: rdo_oracle::DecodeConstraints
+pub rdo_oracle::IqaObjective::encode_budget: rdo_oracle::EncodeBudget
+pub rdo_oracle::IqaObjective::label: alloc::string::String
+pub rdo_oracle::IqaObjective::lambda_decode: f64
+pub rdo_oracle::IqaObjective::map_power: f32
+pub rdo_oracle::IqaObjective::memory_budget: rdo_oracle::MemoryBudget
+pub rdo_oracle::IqaObjective::mode1_adjoint_chroma_boost: f32
+pub rdo_oracle::IqaObjective::mode1_adjoint_map_strength: f32
+pub rdo_oracle::IqaObjective::mode1_adjoint_scalar_blend: f32
+pub rdo_oracle::IqaObjective::mode1_adjoint_use_objective: bool
+pub rdo_oracle::IqaObjective::mode1_qf_map_blend: f32
+pub rdo_oracle::IqaObjective::mode2_chroma_qm_race: bool
+pub rdo_oracle::IqaObjective::mode2_coef_polish: bool
+pub rdo_oracle::IqaObjective::mode2_dc_rdo_race: bool
+pub rdo_oracle::IqaObjective::mode2_dct128_loop: bool
+pub rdo_oracle::IqaObjective::mode2_enable: bool
+pub rdo_oracle::IqaObjective::mode2_epf_map_race: bool
+pub rdo_oracle::IqaObjective::mode2_epf_race: bool
+pub rdo_oracle::IqaObjective::mode2_fast_screen: bool
+pub rdo_oracle::IqaObjective::mode2_layout_loop: bool
+pub rdo_oracle::IqaObjective::mode2_polish_budget: usize
+pub rdo_oracle::IqaObjective::mode2_qf_iters: usize
+pub rdo_oracle::IqaObjective::mode2_qf_snap_race: bool
+pub rdo_oracle::IqaObjective::mode2_slope_scale: f64
+pub rdo_oracle::IqaObjective::prepared_dims: (usize, usize)
+pub rdo_oracle::IqaObjective::ssim2_map_weight: f32
+pub rdo_oracle::IqaObjective::ssim2_slope: f64
+pub rdo_oracle::IqaObjective::ssim2_veto: bool
+pub rdo_oracle::IqaObjective::ssim2_veto_tol: f64
+pub rdo_oracle::IqaObjective::ssim2_weight: f64
+pub rdo_oracle::IqaObjective::terms: alloc::vec::Vec<vardct::rdo_oracle::OracleTerm>
+pub rdo_oracle::IqaObjective::trace_stderr: bool
+pub rdo_oracle::MemoryBudget::max_parallel_crops: core::option::Option<usize>
+pub rdo_oracle::MemoryBudget::max_working_bytes: core::option::Option<u64>
+pub rdo_oracle::OracleTerm::crop_area_exp: f64
+pub rdo_oracle::OracleTerm::map_weight: f32
+pub rdo_oracle::OracleTerm::oracle: alloc::boxed::Box<dyn vardct::rdo_oracle::RdoOracle>
+pub rdo_oracle::OracleTerm::slope: f64
+pub rdo_oracle::OracleTerm::tier: vardct::rdo_oracle::EvalTier
+pub rdo_oracle::OracleTerm::veto_guard: bool
+pub rdo_oracle::OracleTerm::veto_tol: f64
+pub rdo_oracle::OracleTerm::weight: f64
 pub sweep::UniqueLosslessConfig::fingerprint: u64
 pub sweep::UniqueLosslessConfig::params: LosslessInternalParams
 pub sweep::UniqueLosslessConfig::profile: EffortProfile
@@ -1238,6 +1933,77 @@ pub vardct::__recon_hook::Xyb::b: alloc::vec::Vec<f32>
 pub vardct::__recon_hook::Xyb::x: alloc::vec::Vec<f32>
 pub vardct::__recon_hook::Xyb::y: alloc::vec::Vec<f32>
 pub vardct::hdr_metrics::HdrMetricError::Reserved
+pub vardct::rdo_oracle::CropObjective::fast_screen: bool
+pub vardct::rdo_oracle::CropObjective::ssim2_slope: f64
+pub vardct::rdo_oracle::CropObjective::ssim2_veto: bool
+pub vardct::rdo_oracle::CropObjective::ssim2_veto_tol: f64
+pub vardct::rdo_oracle::CropObjective::ssim2_weight: f64
+pub vardct::rdo_oracle::CropObjective::terms: alloc::vec::Vec<(alloc::boxed::Box<dyn vardct::rdo_oracle::CropOracle>, f64, bool, f64, f64)>
+pub vardct::rdo_oracle::DecodeBudget::constraints: rdo_oracle::DecodeConstraints
+pub vardct::rdo_oracle::DecodeBudget::constraints: vardct::rdo_oracle::DecodeConstraints
+pub vardct::rdo_oracle::DecodeBudget::lambda_decode: f64
+pub vardct::rdo_oracle::DecodeConstraints::allow_dct128: bool
+pub vardct::rdo_oracle::DecodeConstraints::allow_dct32x8: bool
+pub vardct::rdo_oracle::DecodeConstraints::allow_dct64: bool
+pub vardct::rdo_oracle::DecodeConstraints::allow_epf_sharpness_map: bool
+pub vardct::rdo_oracle::DecodeConstraints::allow_gaborish: bool
+pub vardct::rdo_oracle::DecodeConstraints::allow_patches: bool
+pub vardct::rdo_oracle::DecodeConstraints::allow_sub8x8: bool
+pub vardct::rdo_oracle::DecodeConstraints::max_block_ctxs: core::option::Option<u8>
+pub vardct::rdo_oracle::DecodeConstraints::max_epf_iters: u32
+pub vardct::rdo_oracle::EncodeBudget::Effort(f32)
+pub vardct::rdo_oracle::EncodeBudget::MsPerMegapixel(f32)
+pub vardct::rdo_oracle::EncodeBudget::WallTime(core::time::Duration)
+pub vardct::rdo_oracle::EncodeBudget::WorkUnits(u64)
+pub vardct::rdo_oracle::EncodeBudget::WorkUnitsPerMegapixel(f32)
+pub vardct::rdo_oracle::EvalTier::Both
+pub vardct::rdo_oracle::EvalTier::CropScreenOnly
+pub vardct::rdo_oracle::EvalTier::FullFrameOnly
+pub vardct::rdo_oracle::IqaObjective::constraints: rdo_oracle::DecodeConstraints
+pub vardct::rdo_oracle::IqaObjective::constraints: vardct::rdo_oracle::DecodeConstraints
+pub vardct::rdo_oracle::IqaObjective::encode_budget: rdo_oracle::EncodeBudget
+pub vardct::rdo_oracle::IqaObjective::encode_budget: vardct::rdo_oracle::EncodeBudget
+pub vardct::rdo_oracle::IqaObjective::label: alloc::string::String
+pub vardct::rdo_oracle::IqaObjective::lambda_decode: f64
+pub vardct::rdo_oracle::IqaObjective::map_power: f32
+pub vardct::rdo_oracle::IqaObjective::memory_budget: rdo_oracle::MemoryBudget
+pub vardct::rdo_oracle::IqaObjective::memory_budget: vardct::rdo_oracle::MemoryBudget
+pub vardct::rdo_oracle::IqaObjective::mode1_adjoint_chroma_boost: f32
+pub vardct::rdo_oracle::IqaObjective::mode1_adjoint_map_strength: f32
+pub vardct::rdo_oracle::IqaObjective::mode1_adjoint_scalar_blend: f32
+pub vardct::rdo_oracle::IqaObjective::mode1_adjoint_use_objective: bool
+pub vardct::rdo_oracle::IqaObjective::mode1_qf_map_blend: f32
+pub vardct::rdo_oracle::IqaObjective::mode2_chroma_qm_race: bool
+pub vardct::rdo_oracle::IqaObjective::mode2_coef_polish: bool
+pub vardct::rdo_oracle::IqaObjective::mode2_dc_rdo_race: bool
+pub vardct::rdo_oracle::IqaObjective::mode2_dct128_loop: bool
+pub vardct::rdo_oracle::IqaObjective::mode2_enable: bool
+pub vardct::rdo_oracle::IqaObjective::mode2_epf_map_race: bool
+pub vardct::rdo_oracle::IqaObjective::mode2_epf_race: bool
+pub vardct::rdo_oracle::IqaObjective::mode2_fast_screen: bool
+pub vardct::rdo_oracle::IqaObjective::mode2_layout_loop: bool
+pub vardct::rdo_oracle::IqaObjective::mode2_polish_budget: usize
+pub vardct::rdo_oracle::IqaObjective::mode2_qf_iters: usize
+pub vardct::rdo_oracle::IqaObjective::mode2_qf_snap_race: bool
+pub vardct::rdo_oracle::IqaObjective::mode2_slope_scale: f64
+pub vardct::rdo_oracle::IqaObjective::prepared_dims: (usize, usize)
+pub vardct::rdo_oracle::IqaObjective::ssim2_map_weight: f32
+pub vardct::rdo_oracle::IqaObjective::ssim2_slope: f64
+pub vardct::rdo_oracle::IqaObjective::ssim2_veto: bool
+pub vardct::rdo_oracle::IqaObjective::ssim2_veto_tol: f64
+pub vardct::rdo_oracle::IqaObjective::ssim2_weight: f64
+pub vardct::rdo_oracle::IqaObjective::terms: alloc::vec::Vec<vardct::rdo_oracle::OracleTerm>
+pub vardct::rdo_oracle::IqaObjective::trace_stderr: bool
+pub vardct::rdo_oracle::MemoryBudget::max_parallel_crops: core::option::Option<usize>
+pub vardct::rdo_oracle::MemoryBudget::max_working_bytes: core::option::Option<u64>
+pub vardct::rdo_oracle::OracleTerm::crop_area_exp: f64
+pub vardct::rdo_oracle::OracleTerm::map_weight: f32
+pub vardct::rdo_oracle::OracleTerm::oracle: alloc::boxed::Box<dyn vardct::rdo_oracle::RdoOracle>
+pub vardct::rdo_oracle::OracleTerm::slope: f64
+pub vardct::rdo_oracle::OracleTerm::tier: vardct::rdo_oracle::EvalTier
+pub vardct::rdo_oracle::OracleTerm::veto_guard: bool
+pub vardct::rdo_oracle::OracleTerm::veto_tol: f64
+pub vardct::rdo_oracle::OracleTerm::weight: f64
 pub macro debug_eprintln!
 pub macro debug_log!
 pub macro debug_log_flush!
@@ -1270,19 +2036,23 @@ pub mod __test_exports::xyb
 pub mod __test_exports::zq_seed
 pub mod loop_metric
 pub mod profile_phases
+pub mod rdo_oracle
 pub mod sweep
 pub mod test_helpers
 pub mod vardct::__afv
 pub mod vardct::__buttloop_overrides
 pub mod vardct::__recon_hook
+pub mod vardct::rdo_oracle
 pub static vardct::__buttloop_overrides::CUR_POW_X1000_HIGH: core::sync::atomic::AtomicI32
 pub static vardct::__buttloop_overrides::CUR_POW_X1000_LOW: core::sync::atomic::AtomicI32
 pub static vardct::__buttloop_overrides::DISTANCE_SPLIT_X1000: core::sync::atomic::AtomicI32
 pub static vardct::__buttloop_overrides::FIXPOINT_STOP: core::sync::atomic::AtomicBool
+pub static vardct::__buttloop_overrides::LATE_CUR_POW_X1000: core::sync::atomic::AtomicI32
 pub static vardct::__buttloop_overrides::MAX_INCREASE_X1000_HIGH: core::sync::atomic::AtomicI32
 pub static vardct::__buttloop_overrides::MAX_INCREASE_X1000_HIGH_SCREENSHOT: core::sync::atomic::AtomicI32
 pub static vardct::__buttloop_overrides::MAX_INCREASE_X1000_LOW: core::sync::atomic::AtomicI32
 pub struct ExternalMetric [also: loop_metric]
+pub struct Ssim2TuneKnobs
 pub struct __bench_internals::inline_add_sample::BuilderOverflow
 pub struct __bench_internals::inline_add_sample::FinalizedKey
 pub struct __bench_internals::inline_add_sample::FusedHashKeyBuilder
@@ -1314,7 +2084,18 @@ pub struct __test_exports::bit_writer::BitWriter
 pub struct __test_exports::coupling::CouplingSummary
 pub struct __test_exports::histogram::DistanceScratch
 pub struct __test_exports::histogram::Histogram
+pub struct api::EncoderImprovementsCustom
+pub struct api::StrategyOverrides
 pub struct profile_phases::PhaseGuard [also: __test_exports::profile_phases]
+pub struct rdo_oracle::BudgetTracker [also: vardct::rdo_oracle]
+pub struct rdo_oracle::CropObjective [also: vardct::rdo_oracle]
+pub struct rdo_oracle::DecodeBudget [also: vardct::rdo_oracle]
+pub struct rdo_oracle::DecodeConstraints [also: vardct::rdo_oracle]
+pub struct rdo_oracle::DecodeCostModel [also: vardct::rdo_oracle]
+pub struct rdo_oracle::IqaObjective [also: vardct::rdo_oracle]
+pub struct rdo_oracle::MemoryBudget [also: vardct::rdo_oracle]
+pub struct rdo_oracle::OracleTerm [also: vardct::rdo_oracle]
+pub struct rdo_oracle::RdoObjectiveGuard [also: vardct::rdo_oracle]
 pub struct sweep::LosslessSweep
 pub struct sweep::LossySweep
 pub struct sweep::UniqueLosslessConfig
@@ -1325,8 +2106,10 @@ pub struct vardct::__recon_hook::ProductionQf
 pub struct vardct::__recon_hook::StepXyb
 pub struct vardct::__recon_hook::Xyb
 pub trait ExternalLoopMetric: core::marker::Send [also: loop_metric]
+pub trait rdo_oracle::CropOracle: core::marker::Send [also: vardct::rdo_oracle]
+pub trait rdo_oracle::RdoOracle: core::marker::Send + core::marker::Sync [also: vardct::rdo_oracle]
 
-## trait impls (80 types)
+## trait impls (103 types)
 
 BlendMode: TrivialClone
 CIExy: TrivialClone
@@ -1334,6 +2117,7 @@ ColorSpace: TrivialClone
 CustomPrimaries: TrivialClone
 EffortProfile: Clone, Debug
 EncodeEstimate: Clone, Copy, Debug, TrivialClone
+EntropyMulTable: Clone, Debug
 ImageContentClass: TrivialClone
 LosslessInternalParams: Clone, Debug, Default
 LossyInternalParams: Clone, Debug, Default
@@ -1342,6 +2126,7 @@ Primaries: TrivialClone
 RctType: TrivialClone
 RenderingIntent: TrivialClone
 SplinePoint: TrivialClone
+Ssim2TuneKnobs: Clone, Copy, Debug, Default, TrivialClone
 ThreadingInfo: Clone, Copy, Debug, TrivialClone
 TransferFunction: TrivialClone
 WhitePoint: TrivialClone
@@ -1373,47 +2158,71 @@ __test_exports::coupling::CouplingClass: Clone, Copy, Debug, Eq, PartialEq, Triv
 __test_exports::coupling::CouplingSummary: Clone, Copy, Debug, TrivialClone
 __test_exports::histogram::DistanceScratch: Default
 __test_exports::histogram::Histogram: Clone, Debug, Default
-api::AdaptiveQuantQfSeedPolicy: TrivialClone
+api::AdaptiveQuantQfSeedPolicy: Clone, Copy, Debug, Default, PartialEq, TrivialClone
 api::Buffering: TrivialClone
-api::ButtloopQfSeedPolicy: TrivialClone
+api::ButtloopQfSeedPolicy: Clone, Copy, Debug, Default, PartialEq, TrivialClone
 api::ChromaSubsampling: TrivialClone
 api::ContainerMode: TrivialClone
-api::Dct32SearchPolicy: TrivialClone
-api::Dct64SearchPolicy: TrivialClone
+api::Dct32SearchPolicy: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
+api::Dct64SearchPolicy: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
 api::DisplayConfig: TrivialClone
-api::EffortGate: TrivialClone
+api::EffortGate: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
 api::EncodeMode: TrivialClone
+api::EncoderImprovementsCustom: Clone, Debug, Default, PartialEq
 api::EncoderMode: TrivialClone
-api::EpfDispatch: TrivialClone
-api::EpfSharpnessSeed: TrivialClone
+api::EpfDispatch: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
+api::EpfSharpnessSeed: Clone, Copy, Debug, Default, PartialEq, TrivialClone
 api::ExtraChannelBuf<'a>: TrivialClone
-api::HighDPhotoEntropyMulPolicy: TrivialClone
+api::HighDPhotoEntropyMulPolicy: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
+api::LossyTuning: TrivialClone
 api::NonFiniteAction: TrivialClone
-api::PatchesDispatch: TrivialClone
+api::PatchesDispatch: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
 api::PerceptualDevice: TrivialClone
 api::PerceptualMetric: TrivialClone
 api::PixelLayout: TrivialClone
-api::PixelLossDispatch: TrivialClone
+api::PixelLossDispatch: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
 api::PremultipliedAlphaMode: TrivialClone
 api::ProgressiveMode: TrivialClone
 api::Quality: TrivialClone
-api::ScreenshotEntropyMulPolicy: TrivialClone
+api::SalienceFaceRect: TrivialClone
+api::SalienceFocusConfig: TrivialClone
+api::SalienceProgressiveConfig: TrivialClone
+api::ScreenshotEntropyMulPolicy: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
 api::SectionedTrees: TrivialClone
-api::SinglePassEntropyDispatch: TrivialClone
-api::SmoothPhotoDct64Policy: TrivialClone
+api::SinglePassEntropyDispatch: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
+api::SmoothPhotoDct64Policy: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
+api::StrategyOverrides: Clone, Debug, Default, PartialEq
 loop_metric::ExternalMetric: Clone, Debug
 profile_phases::PhaseGuard: Drop
+rdo_oracle::BudgetTracker: Clone, Debug
+rdo_oracle::DecodeBudget: Clone, Copy, Debug, Default, PartialEq, TrivialClone
+rdo_oracle::DecodeConstraints: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
+rdo_oracle::DecodeCostModel: Clone, Copy, Debug, Default, TrivialClone
+rdo_oracle::EncodeBudget: Clone, Copy, Debug, Default, PartialEq, TrivialClone
+rdo_oracle::MemoryBudget: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
 vardct::__recon_hook::InternalRecon: Clone
 vardct::__recon_hook::ProductionQf: Clone
 vardct::__recon_hook::StepXyb: Clone
 vardct::__recon_hook::Xyb: Clone, Default
 vardct::hdr_metrics::HdrLoss: TrivialClone
+vardct::rdo_oracle::BudgetTracker: Clone, Debug
+vardct::rdo_oracle::DecodeBudget: Clone, Copy, Debug, Default, PartialEq
+vardct::rdo_oracle::DecodeConstraints: Clone, Copy, Debug, Default, Eq, PartialEq
+vardct::rdo_oracle::DecodeCostModel: Clone, Copy, Debug, Default
+vardct::rdo_oracle::EncodeBudget: Clone, Copy, Debug, Default, PartialEq
+vardct::rdo_oracle::EvalTier: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
+vardct::rdo_oracle::IqaObjective: Default
+vardct::rdo_oracle::MemoryBudget: Clone, Copy, Debug, Default, Eq, PartialEq
+vardct::rdo_oracle::RdoObjectiveGuard: Drop
 
 ## auto traits
 
-46 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+62 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 __bench_internals::tree_learn_split::SplittableSamples<'a>: !UnwindSafe
 __test_exports::VarDctEncoder: !Freeze
 __test_exports::histogram::Histogram: !Freeze !RefUnwindSafe !Sync
 sweep::LosslessSweep: !RefUnwindSafe !Send !Sync !UnwindSafe
 sweep::LossySweep: !RefUnwindSafe !Send !Sync !UnwindSafe
+vardct::rdo_oracle::CropObjective: !RefUnwindSafe !Sync !UnwindSafe
+vardct::rdo_oracle::IqaObjective: !RefUnwindSafe !UnwindSafe
+vardct::rdo_oracle::OracleTerm: !RefUnwindSafe !UnwindSafe

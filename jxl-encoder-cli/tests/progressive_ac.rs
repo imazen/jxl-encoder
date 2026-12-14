@@ -184,3 +184,130 @@ fn cli_progressive_rate_control_preserves_final_pixels() {
         }
     }
 }
+
+#[test]
+fn cli_rejects_new_progressive_flags_on_lossless_and_zero_distance() {
+    let root = fresh_directory();
+    let fixture =
+        image::load_from_memory(include_bytes!("../../jxl-encoder/tests/images/frymire.png"))
+            .unwrap()
+            .to_rgb8();
+    let input = root.join("input-64x64.png");
+    image::imageops::crop_imm(&fixture, 0, 0, 64, 64)
+        .to_image()
+        .save(&input)
+        .unwrap();
+
+    let invalid_cases: &[(&str, &[&str])] = &[
+        (
+            "spectral-lossless",
+            &["--spectral-progressive", "--lossless"],
+        ),
+        ("spectral-d0", &["--spectral-progressive", "-d", "0"]),
+        ("salience-d0", &["--salience-progressive", "-d", "0"]),
+        ("salience-toc-d0", &["--salience-group-order", "-d", "0"]),
+        (
+            "salience-frac-d0",
+            &["--salience-progressive-fraction", "0.3", "-d", "0"],
+        ),
+    ];
+    for (name, flags) in invalid_cases {
+        let out = root.join(format!("{name}.jxl"));
+        let res = Command::new(env!("CARGO_BIN_EXE_cjxl-rs"))
+            .arg(&input)
+            .arg(&out)
+            .arg("--quiet")
+            .args(*flags)
+            .output()
+            .unwrap();
+        assert!(
+            !res.status.success(),
+            "expected CLI rejection for {name} ({flags:?}), succeeded unexpectedly"
+        );
+        assert!(
+            !out.exists(),
+            "rejected CLI invocation {name} must not create output file"
+        );
+    }
+
+    #[cfg(feature = "jpeg-reencoding")]
+    {
+        let jpg_in = root.join("input-64x64.jpg");
+        // Minimal JPEG SOI+EOI payload triggers the implicit lossless JPEG transcode route.
+        std::fs::write(&jpg_in, [0xFFu8, 0xD8, 0xFF, 0xD9]).unwrap();
+        for (name, flags) in [
+            ("jpeg-spectral", &["--spectral-progressive"][..]),
+            ("jpeg-salience", &["--salience-progressive"][..]),
+            ("jpeg-salience-toc", &["--salience-group-order"][..]),
+        ] {
+            let out = root.join(format!("{name}.jxl"));
+            let res = Command::new(env!("CARGO_BIN_EXE_cjxl-rs"))
+                .arg(&jpg_in)
+                .arg(&out)
+                .arg("--quiet")
+                .args(flags)
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&res.stderr);
+            assert!(
+                !res.status.success(),
+                "expected CLI rejection for JPEG transcode {name} ({flags:?})"
+            );
+            assert!(
+                stderr.contains("lossless JPEG transcoding is unsupported"),
+                "expected explicit JPEG-transcode rejection for {name}, got: {stderr}"
+            );
+            assert!(
+                !out.exists(),
+                "rejected JPEG transcode {name} created output"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "adaptive-rdo")]
+#[test]
+fn cli_adaptive_rdo_bands_learned_polish_is_schedule_invariant() {
+    let root = fresh_directory();
+    let fixture =
+        image::load_from_memory(include_bytes!("../../jxl-encoder/tests/images/frymire.png"))
+            .unwrap()
+            .to_rgb8();
+    let (w, h) = (160u32, 128u32);
+    let input = root.join("input-160x128.png");
+    image::imageops::crop_imm(&fixture, 0, 0, w, h)
+        .to_image()
+        .save(&input)
+        .unwrap();
+
+    let mut baseline = None;
+    for (name, extra) in [
+        ("single", &[][..]),
+        ("spectral", &["--spectral-progressive"][..]),
+        ("salience-toc", &["--salience-group-order"][..]),
+    ] {
+        let output = root.join(format!("polish-{name}.jxl"));
+        let res = Command::new(env!("CARGO_BIN_EXE_cjxl-rs"))
+            .arg(&input)
+            .arg(&output)
+            .args(["--quiet", "-e", "12", "-d", "3.0", "--adaptive-rdo"])
+            .args(extra)
+            .env("IMAZEN_JXLRDO_ADAPTIVE_DC", "bands-learned-polish-v1")
+            .output()
+            .unwrap();
+        assert!(
+            res.status.success(),
+            "bands-learned-polish-v1 {name} failed: {}",
+            String::from_utf8_lossy(&res.stderr)
+        );
+        let actual = render(&output, w as usize, h as usize);
+        if let Some(expected) = &baseline {
+            assert_eq!(
+                &actual, expected,
+                "bands-learned-polish-v1 {name} diverged from single-pass final pixels"
+            );
+        } else {
+            baseline = Some(actual);
+        }
+    }
+}

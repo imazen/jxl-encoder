@@ -14,6 +14,8 @@ pub(crate) mod context_map;
 pub(crate) mod encode;
 pub(crate) mod encode_ans;
 mod encode_huffman;
+#[cfg(feature = "adaptive-rdo")]
+pub(crate) mod extraslow_prices;
 pub(crate) mod histogram;
 pub(crate) mod huffman_tree;
 pub(crate) mod hybrid_uint;

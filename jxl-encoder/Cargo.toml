@@ -15,7 +15,7 @@ categories = ["multimedia::images", "multimedia::encoding"]
 # `readme` (../README.crates.md, the generated crates.io README) is always
 # packaged by cargo even though it lives at the workspace root, outside this
 # include whitelist. The GitHub README.md stays at the repo root only.
-include = ["/src/**", "/LICENSE*"]
+include = ["/src/**", "/LICENSE*", "/README.md"]
 # Disable example auto-discovery so internal-only tools (e.g. picker oracle
 # calibration harnesses with sibling-repo path deps) don't break out-of-tree
 # CI builds. Examples must be listed explicitly via [[example]] below.
@@ -59,7 +59,10 @@ brotli = { version = "9.0.0", default-features = false, features = ["std"], opti
 # so callers that don't ship YCbCr paths don't pull the extra binary.
 zenyuv = { version = "0.1.3", default-features = false, optional = true }
 # Optional zenpsy-api perceptual metric contract (feature `psy-loop`).
-zenpsy-api = { version = "0.1.1", default-features = false, optional = true }
+zenpsy-api = { version = "0.1.0", default-features = false, optional = true }
+# Pure-Rust SIMD saliency, person-matte, and face-landmark detector (feature `saliency`).
+zensally = { version = "0.2.0", default-features = false, optional = true }
+zensally-micro = { version = "0.2.0", default-features = false, features = ["std", "analyzer_v2"], optional = true }
 # Optional dependencies for butteraugli-loop and rate-control features.
 # Rate control uses the pinned current decoder through the existing alias.
 # F32 chooses storage; the controller explicitly requests linear transfer and
@@ -69,10 +72,10 @@ zensim-decoder = { package = "zenjxl-decoder", version = "0.4.0", optional = tru
 # 0.9.4 minimum is REAL: `ButteraugliReference::estimated_reference_bytes`
 # (the #93 buttloop budget guard, vardct/perceptual_loop.rs) ships in 0.9.4;
 # 0.9.3 fails to compile (verified 2026-08-29, #76 step 7 probe).
-butteraugli = { version = "0.10.0", optional = true }
+butteraugli = { version = "0.9.4", optional = true }
 imgref = { version = "1.12.3", optional = true }
 rgb = { version = "0.8.53", optional = true }
-fast-ssim2 = { version = "0.10.1", features = ["imgref"], optional = true }
+fast-ssim2 = { version = "0.10.0", features = ["imgref"], optional = true }
 # diffmap-RD worktree (2026-07-18): custom-profiles enables mounting arbitrary
 # bakes (ZensimProfile::Custom) + DiffmapWeighting::ModelSensitivity for the
 # model-map RD experiment. Worktree-only — do not land on main without review.
@@ -130,12 +133,12 @@ cvvdp-gpu = { version = "0.0.1", default-features = false, features = ["cuda", "
 # quantization loop. Opt-in via the `cvvdp-loop-cpu` cargo feature.
 # Pure-Rust CPU port with safe runtime-dispatched SIMD; no CUDA. 2026-05-27:
 # zenmetrics renamed the crate `cvvdp-cpu` → package `cvvdp` (dir + package);
-# keep the jxl-encoder dep NAME `cvvdp-cpu` (so `dep:cvvdp-cpu` +
+# keep the jxl-encoder dep NAME `cvvdp-cpu` (so `dep:cvvdp` +
 # `cvvdp_cpu::` source are unchanged) via `package = "cvvdp"`. Default
 # features include `std` + `parallel` for the rayon-backed per-band fan-out
 # (matches the buttloop's rayon usage). Published cvvdp 0.1.0 replaces the
 # former immutable git source pin.
-cvvdp-cpu = { package = "cvvdp", version = "0.1.0", default-features = false, features = ["std", "parallel"], optional = true }
+cvvdp = { version = "0.1.0", default-features = false, features = ["std", "parallel"], optional = true }
 
 [features]
 # W44-231 learned qf-seed sub-band admission (see vardct/learned_admission.rs)
@@ -211,7 +214,7 @@ cvvdp-loop = ["butteraugli-loop", "dep:cvvdp-gpu", "dep:cubecl"]
 # Hash-locks stay byte-identical when this feature is OFF AND when ON-but-
 # no-caller-opts-in. The CPU backend is reachable only via the explicit
 # `with_cvvdp_loop(Some(true))` opt-in, same as the GPU backend.
-cvvdp-loop-cpu = ["cvvdp-loop", "dep:cvvdp-cpu"]
+cvvdp-loop-cpu = ["cvvdp-loop", "dep:cvvdp"]
 # cvvdp-fork Phase 8d (2026-05-25): post-convergence bytes-tighten exit
 # pass on the cvvdp loop. After the inner seed loop converges qac to hit
 # the cvvdp metric target, run a batched multiplicative bump pass that
@@ -228,6 +231,14 @@ cvvdp-loop-tighten = ["cvvdp-loop"]
 # iterations scored with fast-ssim2, driven via
 # `LossyConfig::with_ssim2_iters` / `--ssim2-iters`. Inert unless iters > 0.
 ssim2-loop = ["butteraugli-loop", "dep:fast-ssim2", "dep:imgref"]
+# Adaptive closed-loop VarDCT RDO. The base feature replays the adaptive
+# seed policies and performs regional coefficient refinement with the
+# published fast-ssim2 incremental implementation. The polish layer
+# adds source-order spatial trials, the published CVVDP veto, and final
+# header races. Output is byte-identical when the tuning is not selected.
+adaptive-rdo = ["std", "ssim2-loop", "__internal_recon_hook"]
+adaptive-rdo-cvvdp = ["adaptive-rdo", "dep:cvvdp"]
+adaptive-rdo-polish = ["adaptive-rdo-cvvdp"]
 zensim-loop = ["butteraugli-loop", "dep:zensim", "dep:zenpredict", "dep:serde", "dep:serde_json", "dep:sha2"]
 # zensim-fork Phase 3 (2026-05-25): GPU zensim backend for the perceptual
 # quantization loop. Implies `butteraugli-loop` (the `PerceptualBackend`
@@ -346,6 +357,8 @@ __external_metric = ["butteraugli-loop", "std"]
 psy-loop = ["__external_metric", "dep:zenpsy-api"]
 # Short alias used by downstream loop-integration harnesses.
 psy = ["psy-loop"]
+# Pure-Rust SIMD salience, person-matte, and face focus via zensally-micro.
+saliency = ["std", "dep:zensally", "dep:zensally-micro"]
 # Debug hook for capturing the butteraugli loop's INTERNAL reconstruction
 # (the planar linear RGB the loop measures butteraugli against, after the
 # final SetQuantField → transform → quantize → reconstruct → gab → EPF
@@ -444,13 +457,13 @@ jxl_transforms = "0.4.0"
 jxl-oxide = "0.12.6"
 jxl-jbr = "0.2.1"
 # SSIMULACRA2 for perceptual quality metrics, plus its published zenpsy-api adapter.
-fast-ssim2 = { version = "0.10.1", features = ["imgref", "zenpsy"] }
+fast-ssim2 = { version = "0.10.0", features = ["imgref", "zenpsy"] }
 # Published zenpsy-api adapters exercised by the generic psy-loop integration tests.
 cvvdp = { version = "0.1.0", features = ["zenpsy"] }
 margarine = { version = "0.1.0", features = ["zenpsy"] }
 yuvxyb = "0.5.0"
 # Butteraugli perceptual quality metric
-butteraugli = { version = "0.10.0", features = ["zenpsy"] }
+butteraugli = "0.9.4"
 imgref = "1.12.3"
 rgb = "0.8.53"
 walkdir = "2.5.0"
@@ -3513,3 +3526,15 @@ path = "tests/w44_228b_per_stratum_knobs.rs"
 [[test]]
 name = "alpha_contracts"
 path = "tests/alpha_contracts/main.rs"
+
+[[test]]
+name = "adaptive_rdo_goldens"
+path = "tests/adaptive_rdo_goldens.rs"
+
+[[test]]
+name = "salience_focus"
+path = "tests/salience_focus.rs"
+
+[[test]]
+name = "progressive_saliency"
+path = "tests/progressive_saliency.rs"

@@ -65,6 +65,20 @@ pub fn srgb_to_linear_value(srgb: f32) -> f32 {
     }
 }
 
+/// Encode a linear sample (clamped to 0-1) with the standard sRGB transfer
+/// function, the exact inverse of the curve above (`powf`, not `fast_powf`).
+#[cfg(feature = "std")]
+#[inline]
+pub(crate) fn linear_to_srgb_value(linear: f32) -> f32 {
+    const KNEE: f32 = 0.0031308;
+    let v = linear.clamp(0.0, 1.0);
+    if v > KNEE {
+        1.055 * v.powf(1.0 / 2.4) - 0.055
+    } else {
+        12.92 * v
+    }
+}
+
 /// Convert sRGB u8 values to linear f32 in-place.
 ///
 /// Input: sRGB values in 0-255 range

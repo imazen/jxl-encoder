@@ -30,6 +30,7 @@
 /// [`Always`]: ContainerMode::Always
 /// [`Never`]: ContainerMode::Never
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ContainerMode {
     /// **Default.** Wrap in a container box only when required
     /// (metadata present, or `codestream_level != 5`). Matches libjxl's
@@ -136,6 +137,7 @@ impl<T: std::io::Write + std::io::Seek> WritableSeek for T {}
 /// [libjxl-encode-h]: https://github.com/libjxl/libjxl/blob/main/lib/include/jxl/encode.h
 /// [plan]: https://github.com/imazen/jxl-encoder/issues/11
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Buffering {
     /// **Default.** Encoder picks per-image based on dimensions and
     /// `num_dc_groups`. Mirrors libjxl `--buffering -1`.
@@ -339,6 +341,7 @@ impl Buffering {
 /// [`Off`]: PremultipliedAlphaMode::Off
 /// [`On`]: PremultipliedAlphaMode::On
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PremultipliedAlphaMode {
     /// **Default.** Straight (unassociated) alpha. Equivalent to
     /// libjxl `--premultiply 0`.

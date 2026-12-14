@@ -877,6 +877,52 @@ fn test_dct_16x32_dc_extraction_constant() {
 }
 
 #[test]
+fn test_dct_32x8_and_8x32_roundtrip_and_dc() {
+    let input: [f32; 256] =
+        core::array::from_fn(|i| ((i as f32 * 0.37).sin() + (i as f32 * 0.11).cos()) * 50.0);
+    let mut c32x8 = [0.0f32; 256];
+    let mut o32x8 = [0.0f32; 256];
+    dct_32x8(&input, &mut c32x8);
+    idct_32x8(&c32x8, &mut o32x8);
+    let max_e1 = input
+        .iter()
+        .zip(&o32x8)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    assert!(max_e1 < 1e-4, "dct_32x8/idct_32x8 roundtrip err={max_e1}");
+
+    let mut c8x32 = [0.0f32; 256];
+    let mut o8x32 = [0.0f32; 256];
+    dct_8x32(&input, &mut c8x32);
+    idct_8x32(&c8x32, &mut o8x32);
+    let max_e2 = input
+        .iter()
+        .zip(&o8x32)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    assert!(max_e2 < 1e-4, "dct_8x32/idct_8x32 roundtrip err={max_e2}");
+
+    let val = 42.0f32;
+    let c_in = [val; 256];
+    dct_32x8(&c_in, &mut c32x8);
+    let dcs1 = dc_from_dct_32x8(&c32x8);
+    for (i, &dc) in dcs1.iter().enumerate() {
+        assert!(
+            (dc - val).abs() < 1e-3,
+            "DC32x8[{i}] = {dc}, expected {val}"
+        );
+    }
+    dct_8x32(&c_in, &mut c8x32);
+    let dcs2 = dc_from_dct_8x32(&c8x32);
+    for (i, &dc) in dcs2.iter().enumerate() {
+        assert!(
+            (dc - val).abs() < 1e-3,
+            "DC8x32[{i}] = {dc}, expected {val}"
+        );
+    }
+}
+
+#[test]
 fn test_idct_8x4_roundtrip() {
     let input: [f32; 32] = core::array::from_fn(|i| ((i as f32 * 1.7).sin()) * 100.0);
     let mut coeffs = [0.0f32; 32];
@@ -1281,4 +1327,249 @@ fn test_dct_4x4_full_lj_roundtrip() {
         max_err < 1e-3,
         "dct_4x4_full_lj roundtrip max error {max_err}"
     );
+}
+
+// ─── DCT128 tests ──────────────────────────────────────────────────
+
+#[test]
+fn test_dct1d_128_roundtrip() {
+    let orig: [f32; 128] = core::array::from_fn(|i| ((i as f32 * 0.37 + 0.5).sin()) * 25.0);
+    let mut data = orig;
+    dct1d_128(&mut data);
+    for v in &mut data {
+        *v *= 1.0 / 128.0;
+    }
+    idct1d_128(&mut data);
+    let max_err = orig
+        .iter()
+        .zip(data.iter())
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    assert!(max_err < 1e-3, "dct1d_128 roundtrip max error {max_err}");
+}
+
+#[test]
+fn test_dct_128x128_roundtrip_and_lj() {
+    let input: Vec<f32> = (0..16384)
+        .map(|i| ((i as f32 * 0.13 + 0.7).sin()) * 12.0 + ((i as f32 * 0.03).cos()) * 4.0)
+        .collect();
+    let mut coeffs = vec![0.0f32; 16384];
+    dct_128x128(&input, &mut coeffs);
+    let mut output = vec![0.0f32; 16384];
+    idct_128x128(&coeffs, &mut output);
+    let max_err = input
+        .iter()
+        .zip(output.iter())
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    assert!(max_err < 5e-2, "dct_128x128 roundtrip max error {max_err}");
+
+    let mut coeffs_lj = vec![0.0f32; 16384];
+    dct_128x128_lj(&input, &mut coeffs_lj);
+    let mut output_lj = vec![0.0f32; 16384];
+    idct_128x128_lj(&coeffs_lj, &mut output_lj);
+    let max_err_lj = input
+        .iter()
+        .zip(output_lj.iter())
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    assert!(
+        max_err_lj < 5e-2,
+        "dct_128x128_lj roundtrip max error {max_err_lj}"
+    );
+}
+
+#[test]
+fn test_dct_128x64_and_64x128_roundtrip_and_lj() {
+    let input_tall: Vec<f32> = (0..8192)
+        .map(|i| ((i as f32 * 0.19 + 0.4).sin()) * 10.0)
+        .collect();
+    let mut coeffs_tall = vec![0.0f32; 8192];
+    dct_128x64(&input_tall, &mut coeffs_tall);
+    let mut out_tall = vec![0.0f32; 8192];
+    idct_128x64(&coeffs_tall, &mut out_tall);
+    let err_tall = input_tall
+        .iter()
+        .zip(out_tall.iter())
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    assert!(err_tall < 5e-2, "dct_128x64 roundtrip max error {err_tall}");
+
+    let mut coeffs_tall_lj = vec![0.0f32; 8192];
+    dct_128x64_lj(&input_tall, &mut coeffs_tall_lj);
+    let mut out_tall_lj = vec![0.0f32; 8192];
+    idct_128x64_lj(&coeffs_tall_lj, &mut out_tall_lj);
+    let err_tall_lj = input_tall
+        .iter()
+        .zip(out_tall_lj.iter())
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    assert!(
+        err_tall_lj < 5e-2,
+        "dct_128x64_lj roundtrip max error {err_tall_lj}"
+    );
+
+    let input_wide: Vec<f32> = (0..8192)
+        .map(|i| ((i as f32 * 0.23 + 0.9).cos()) * 10.0)
+        .collect();
+    let mut coeffs_wide = vec![0.0f32; 8192];
+    dct_64x128(&input_wide, &mut coeffs_wide);
+    let mut out_wide = vec![0.0f32; 8192];
+    idct_64x128(&coeffs_wide, &mut out_wide);
+    let err_wide = input_wide
+        .iter()
+        .zip(out_wide.iter())
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    assert!(err_wide < 5e-2, "dct_64x128 roundtrip max error {err_wide}");
+
+    let mut coeffs_wide_lj = vec![0.0f32; 8192];
+    dct_64x128_lj(&input_wide, &mut coeffs_wide_lj);
+    let mut out_wide_lj = vec![0.0f32; 8192];
+    idct_64x128_lj(&coeffs_wide_lj, &mut out_wide_lj);
+    let err_wide_lj = input_wide
+        .iter()
+        .zip(out_wide_lj.iter())
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    assert!(
+        err_wide_lj < 5e-2,
+        "dct_64x128_lj roundtrip max error {err_wide_lj}"
+    );
+}
+
+#[test]
+fn test_dc_from_dct_128_llf_roundtrip() {
+    use crate::vardct::ac_strategy::{
+        RAW_STRATEGY_DCT64X128, RAW_STRATEGY_DCT128X64, RAW_STRATEGY_DCT128X128,
+    };
+    use crate::vardct::frame::DistanceParams;
+    use crate::vardct::reconstruct::restore_llf_from_dc;
+
+    let params = DistanceParams::compute(1.0);
+    // 1. DCT128X128 (16x16 DC blocks)
+    {
+        let input: Vec<f32> = (0..16384)
+            .map(|i| {
+                let x = (i % 128) as f32 / 128.0;
+                let y = (i / 128) as f32 / 128.0;
+                0.5 + 0.3 * (x * 7.0).sin() + 0.2 * (y * 5.0).cos()
+            })
+            .collect();
+        let mut coeffs = vec![0.0f32; 16384];
+        dct_128x128(&input, &mut coeffs);
+        let dc = dc_from_dct_128x128(&coeffs);
+        let qdc = vec![vec![0i32; 16]; 16];
+        let dc_grid = [dc.to_vec(), dc.to_vec(), dc.to_vec()];
+        let mut restored = vec![0.0f32; 16384];
+        restore_llf_from_dc(
+            &mut restored,
+            &qdc,
+            &qdc,
+            1,
+            &params,
+            RAW_STRATEGY_DCT128X128,
+            0,
+            0,
+            16,
+            16,
+            128,
+            Some(&dc_grid),
+        );
+        let mut max_err = 0.0f32;
+        for fy in 0..16 {
+            for fx in 0..16 {
+                let idx = fy * 128 + fx;
+                max_err = max_err.max((coeffs[idx] - restored[idx]).abs());
+            }
+        }
+        assert!(
+            max_err < 1e-3,
+            "DCT128X128 dc_from_dct <-> restore_llf_from_dc max_err={max_err}"
+        );
+    }
+
+    // 2. DCT128X64 (8x16 DC blocks, pixel_w=64, pixel_h=128, coeff layout 128x64)
+    {
+        let input: Vec<f32> = (0..8192)
+            .map(|i| {
+                let x = (i % 64) as f32 / 64.0;
+                let y = (i / 64) as f32 / 128.0;
+                0.4 + 0.3 * (x * 5.0).sin() + 0.25 * (y * 9.0).cos()
+            })
+            .collect();
+        let mut coeffs = vec![0.0f32; 8192];
+        dct_128x64(&input, &mut coeffs);
+        let dc = dc_from_dct_128x64(&coeffs);
+        let qdc = vec![vec![0i32; 8]; 16];
+        let dc_grid = [dc.to_vec(), dc.to_vec(), dc.to_vec()];
+        let mut restored = vec![0.0f32; 8192];
+        restore_llf_from_dc(
+            &mut restored,
+            &qdc,
+            &qdc,
+            1,
+            &params,
+            RAW_STRATEGY_DCT128X64,
+            0,
+            0,
+            8,
+            16,
+            128,
+            Some(&dc_grid),
+        );
+        let mut max_err = 0.0f32;
+        for fy in 0..8 {
+            for fx in 0..16 {
+                let idx = fy * 128 + fx;
+                max_err = max_err.max((coeffs[idx] - restored[idx]).abs());
+            }
+        }
+        assert!(
+            max_err < 1e-3,
+            "DCT128X64 dc_from_dct <-> restore_llf_from_dc max_err={max_err}"
+        );
+    }
+
+    // 3. DCT64X128 (16x8 DC blocks, pixel_w=128, pixel_h=64, coeff layout 128x64)
+    {
+        let input: Vec<f32> = (0..8192)
+            .map(|i| {
+                let x = (i % 128) as f32 / 128.0;
+                let y = (i / 128) as f32 / 64.0;
+                0.6 + 0.25 * (x * 9.0).cos() + 0.3 * (y * 5.0).sin()
+            })
+            .collect();
+        let mut coeffs = vec![0.0f32; 8192];
+        dct_64x128(&input, &mut coeffs);
+        let dc = dc_from_dct_64x128(&coeffs);
+        let qdc = vec![vec![0i32; 16]; 8];
+        let dc_grid = [dc.to_vec(), dc.to_vec(), dc.to_vec()];
+        let mut restored = vec![0.0f32; 8192];
+        restore_llf_from_dc(
+            &mut restored,
+            &qdc,
+            &qdc,
+            1,
+            &params,
+            RAW_STRATEGY_DCT64X128,
+            0,
+            0,
+            16,
+            8,
+            128,
+            Some(&dc_grid),
+        );
+        let mut max_err = 0.0f32;
+        for fy in 0..8 {
+            for fx in 0..16 {
+                let idx = fy * 128 + fx;
+                max_err = max_err.max((coeffs[idx] - restored[idx]).abs());
+            }
+        }
+        assert!(
+            max_err < 1e-3,
+            "DCT64X128 dc_from_dct <-> restore_llf_from_dc max_err={max_err}"
+        );
+    }
 }

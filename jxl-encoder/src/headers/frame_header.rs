@@ -166,6 +166,7 @@ pub enum Encoding {
 /// Blending mode for combining frames.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(u8)]
+#[non_exhaustive]
 pub enum BlendMode {
     /// Replace (no blending).
     #[default]
@@ -292,6 +293,9 @@ pub struct FrameHeader {
     pub gaborish: bool,
     /// Number of EPF (Edge-Preserving Filter) iterations (0-3).
     pub epf_iters: u32,
+    /// Optional custom EPF sigma parameters `[quant_mul, pass0_sigma_scale, pass2_sigma_scale, border_sad_mul]`.
+    /// `None` writes `epf_sigma_custom = false` (100% byte-identical default).
+    pub epf_sigma: Option<[f32; 4]>,
 }
 
 impl Default for FrameHeader {
@@ -335,6 +339,7 @@ impl Default for FrameHeader {
             lf_level: 0,
             gaborish: true,
             epf_iters: 2,
+            epf_sigma: None,
         }
     }
 }
@@ -753,8 +758,8 @@ impl FrameHeader {
 
     /// Writes the loop filter (restoration_filter) section.
     fn write_loop_filter(&self, writer: &mut BitWriter) -> Result<()> {
-        // all_default means gab=true, epf_iters=2 (decoder defaults)
-        let lf_all_default = self.gaborish && self.epf_iters == 2;
+        // all_default means gab=true, epf_iters=2, default epf_sigma (decoder defaults)
+        let lf_all_default = self.gaborish && self.epf_iters == 2 && self.epf_sigma.is_none();
 
         writer.write_bit(lf_all_default)?;
         if lf_all_default {
@@ -774,7 +779,19 @@ impl FrameHeader {
         if self.epf_iters > 0 {
             writer.write_bit(false)?; // epf_sharp_custom = false
             writer.write_bit(false)?; // epf_weight_custom = false
-            writer.write_bit(false)?; // epf_sigma_custom = false
+            if let Some(sig) = self.epf_sigma {
+                writer.write_bit(true)?; // epf_sigma_custom = true
+                let start = if self.encoding == Encoding::Modular {
+                    1
+                } else {
+                    0
+                };
+                for &v in &sig[start..] {
+                    crate::f16::write_f16(v, writer)?;
+                }
+            } else {
+                writer.write_bit(false)?; // epf_sigma_custom = false
+            }
         }
 
         // loop filter extensions (U64)
@@ -889,6 +906,7 @@ impl FrameHeader {
             && self.is_last
             && self.gaborish
             && self.epf_iters == 2
+            && self.epf_sigma.is_none()
     }
 }
 

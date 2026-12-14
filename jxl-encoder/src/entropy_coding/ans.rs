@@ -349,7 +349,7 @@ impl AnsEncoder {
     /// Encodes a single symbol using precomputed symbol info.
     ///
     /// Returns the bits that should be output (if any).
-    #[inline]
+    #[inline(always)]
     pub fn put_symbol(&mut self, info: &AnsEncSymbolInfo) {
         let freq = info.freq as u32;
 
@@ -377,7 +377,7 @@ impl AnsEncoder {
     /// Used for HybridUint extra bits that are interleaved with ANS symbols.
     /// These bits are stored in the same reversed buffer and will be emitted
     /// in proper order during finalize().
-    #[inline]
+    #[inline(always)]
     pub fn push_bits(&mut self, bits: u32, nbits: u8) {
         if nbits > 0 {
             self.bit_vals.push(bits);
@@ -417,6 +417,51 @@ impl AnsEncoder {
 impl Default for AnsEncoder {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Zero-allocation exact ANS bit counter.
+///
+/// Tracks the exact rANS state transition and total bits written (32-bit final
+/// state plus every 16-bit renormalization word and extra-bit chunk) without
+/// allocating output bit buffers or a [`BitWriter`].
+#[allow(dead_code)]
+pub(crate) struct AnsBitCounter {
+    state: u32,
+    bits: usize,
+}
+
+#[allow(dead_code)]
+impl AnsBitCounter {
+    #[inline]
+    pub(crate) fn new() -> Self {
+        Self {
+            state: ANS_SIGNATURE << 16,
+            bits: 32,
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn put_symbol(&mut self, info: &AnsEncSymbolInfo) {
+        let freq = info.freq as u32;
+        if (self.state >> (32 - ANS_LOG_TAB_SIZE)) >= freq {
+            self.bits += 16;
+            self.state >>= 16;
+        }
+        let v = ((self.state as u64 * info.ifreq) >> RECIPROCAL_PRECISION) as u32;
+        let remainder = self.state - v * freq;
+        let offset = info.reverse_map[remainder as usize] as u32;
+        self.state = (v << ANS_LOG_TAB_SIZE) + offset;
+    }
+
+    #[inline(always)]
+    pub(crate) fn add_extra_bits(&mut self, nbits: usize) {
+        self.bits += nbits;
+    }
+
+    #[inline(always)]
+    pub(crate) fn bits(&self) -> usize {
+        self.bits
     }
 }
 
@@ -1707,6 +1752,331 @@ impl Default for ANSEncodingHistogram {
     }
 }
 
+/// Precision of the coarse ANS table priced during histogram clustering
+/// (`COARSE_SHIFT = 3` at the reference adaptive operating point).
+/// Written tables mostly land at low precisions, so pricing merges at
+/// shift 3 instead of full precision avoids overcharging sparse cluster
+/// headers while needing zero greedy rebalances or scratch writers.
+const COARSE_SHIFT: u32 = 3;
+
+#[derive(Clone, Copy)]
+struct CoarseEntry {
+    value: u16,
+    entry_bits: u8,
+}
+
+fn coarse_entries() -> &'static [CoarseEntry] {
+    static TABLE: once_cell::race::OnceBox<alloc::boxed::Box<[CoarseEntry]>> =
+        once_cell::race::OnceBox::new();
+    TABLE.get_or_init(|| {
+        let entries: alloc::vec::Vec<CoarseEntry> = (0..ANS_TAB_SIZE)
+            .map(|f| {
+                let value = if f <= 1 {
+                    f
+                } else {
+                    let log = floor_log2(f);
+                    let drop = log - get_population_count_precision(log, COARSE_SHIFT);
+                    let step = 1u32 << drop;
+                    (((f + step / 2) >> drop) << drop).min(ANS_TAB_SIZE - 1)
+                };
+                let width = (u32::BITS - value.leading_zeros()) as usize;
+                let mantissa = if width > 1 {
+                    get_population_count_precision(width as u32 - 1, COARSE_SHIFT) as usize
+                } else {
+                    0
+                };
+                CoarseEntry {
+                    value: value as u16,
+                    entry_bits: (LOGCOUNT_PREFIX_CODE[width].0 as usize + mantissa) as u8,
+                }
+            })
+            .collect();
+        alloc::boxed::Box::new(entries.into_boxed_slice())
+    })
+}
+
+fn count_log2_f64() -> &'static [f64] {
+    static TABLE: once_cell::race::OnceBox<alloc::boxed::Box<[f64]>> =
+        once_cell::race::OnceBox::new();
+    TABLE.get_or_init(|| {
+        let mut v = alloc::vec![0.0f64; ANS_TAB_SIZE as usize + 1];
+        for (i, slot) in v.iter_mut().enumerate().skip(1) {
+            *slot = f64::log2(i as f64);
+        }
+        alloc::boxed::Box::new(v.into_boxed_slice())
+    })
+}
+
+#[inline(always)]
+fn varlen_uint8_bits(v: usize) -> usize {
+    if v == 0 {
+        1
+    } else {
+        4 + floor_log2(v as u32) as usize
+    }
+}
+
+#[inline(always)]
+fn coarse_run_header_bits(entry: usize, run: usize) -> usize {
+    if run >= 5 {
+        entry
+            + LOGCOUNT_PREFIX_CODE[RLE_MARKER_SYM as usize].0 as usize
+            + varlen_uint8_bits(run - 5)
+    } else {
+        run * entry
+    }
+}
+
+#[inline(always)]
+fn method_prefix_bits(method: u32) -> usize {
+    let log = floor_log2(method) as usize;
+    2 + 2 * log + usize::from(log != 3)
+}
+
+struct CoarseScan {
+    header_bits: usize,
+    data_bits: f64,
+}
+
+/// Normalize non-negative `counts[..n]` to sum to `ANS_TAB_SIZE` (`4096`) and
+/// return the first maximum index (`omit_pos`).
+fn normalize_counts_coarse(counts: &[i32], total: usize, freqs: &mut [u16]) -> usize {
+    let n = freqs.len();
+    let scale = ANS_TAB_SIZE as f64 / total as f64;
+    let mut sum = 0u32;
+    let mut max_f = 0u16;
+    let mut omit_pos = 0usize;
+    for i in 0..n {
+        let c = counts[i];
+        if c <= 0 {
+            freqs[i] = 0;
+            continue;
+        }
+        let f = ((c as f64 * scale + 0.5) as u32).clamp(1, ANS_TAB_SIZE - 1) as u16;
+        freqs[i] = f;
+        sum += u32::from(f);
+        if f > max_f {
+            max_f = f;
+            omit_pos = i;
+        }
+    }
+    if sum != ANS_TAB_SIZE {
+        let mut max_i = omit_pos;
+        if sum < ANS_TAB_SIZE {
+            freqs[max_i] = freqs[max_i].saturating_add((ANS_TAB_SIZE - sum) as u16);
+        } else {
+            let mut excess = sum - ANS_TAB_SIZE;
+            let can = u32::from(freqs[max_i]).saturating_sub(1).min(excess);
+            freqs[max_i] -= can as u16;
+            excess -= can;
+            if excess > 0 {
+                for f in freqs.iter_mut() {
+                    if *f > 1 {
+                        let d = u32::from(*f - 1).min(excess);
+                        *f -= d as u16;
+                        excess -= d;
+                        if excess == 0 {
+                            break;
+                        }
+                    }
+                }
+            }
+            max_f = 0;
+            for (i, &f) in freqs.iter().enumerate() {
+                if f > max_f {
+                    max_f = f;
+                    max_i = i;
+                }
+            }
+            omit_pos = max_i;
+        }
+    }
+    omit_pos
+}
+
+/// Exact serialized header bits for a full-precision (`method = 12`) table.
+fn precise_table_header_bits(freqs: &[u16], omit_pos: usize) -> usize {
+    let width = |f: u16| (u16::BITS - f.leading_zeros()) as usize;
+    let run_bits = |f: u16, run: usize| {
+        let w = width(f);
+        let entry = LOGCOUNT_PREFIX_CODE[w].0 as usize + w.saturating_sub(1);
+        coarse_run_header_bits(entry, run)
+    };
+    let side = |slice: &[u16]| -> (usize, u16) {
+        let Some((&first, rest)) = slice.split_first() else {
+            return (0, 0);
+        };
+        let mut bits = 0usize;
+        let mut max_f = first;
+        let mut run_f = first;
+        let mut run = 1usize;
+        for &f in rest {
+            if f == run_f {
+                run += 1;
+            } else {
+                bits += run_bits(run_f, run);
+                max_f = max_f.max(run_f);
+                run_f = f;
+                run = 1;
+            }
+        }
+        (bits + run_bits(run_f, run), max_f.max(run_f))
+    };
+
+    let mut syms = freqs
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &f)| (f != 0).then_some(i));
+    let Some(first) = syms.next() else {
+        return 3;
+    };
+    let Some(second) = syms.next() else {
+        return 2 + varlen_uint8_bits(first);
+    };
+    if syms.next().is_none() {
+        return 2
+            + varlen_uint8_bits(first)
+            + varlen_uint8_bits(second)
+            + ANS_LOG_TAB_SIZE as usize;
+    }
+    let (before_s, rest) = freqs.split_at(omit_pos.min(freqs.len()));
+    let (b_bits, b_max) = side(before_s);
+    let (a_bits, a_max) = side(rest.get(1..).unwrap_or_default());
+    let omit_w = 10.max(width(b_max) + 1).max(width(a_max));
+    method_prefix_bits(12)
+        + varlen_uint8_bits(freqs.len() - 3)
+        + LOGCOUNT_PREFIX_CODE[omit_w].0 as usize
+        + b_bits
+        + a_bits
+}
+
+/// One pass over `counts[..n]` and normalized `freqs[..n]` computing both the
+/// flat-table data bits and the exact `COARSE_SHIFT = 3` table (serialized
+/// header bits + rounded data bits).
+#[inline(always)]
+fn coarse_scan(
+    counts: &[i32],
+    freqs: &[u16],
+    omit_pos: usize,
+    mut emit: impl FnMut(usize, u16),
+) -> (f64, Option<CoarseScan>) {
+    let n = freqs.len();
+    let entries = coarse_entries();
+    let logs = count_log2_f64();
+    let base = (ANS_TAB_SIZE as usize) / n;
+    let rem = (ANS_TAB_SIZE as usize) % n;
+    let flat_hi = ANS_LOG_TAB_SIZE as f64 - logs[base + 1];
+    let flat_lo = ANS_LOG_TAB_SIZE as f64 - logs[base.max(1)];
+
+    let mut flat_bits = 0.0f64;
+    let mut data = 0.0f64;
+    let mut header = 0usize;
+    let mut sum = 0u32;
+    let mut used = 0usize;
+    let (mut run_value, mut run) = (0u16, 0usize);
+    let (mut before, mut after) = (0u16, 0u16);
+
+    for i in 0..n {
+        let count = counts[i];
+        let freq = freqs[i];
+        if count > 0 {
+            let fp = if i < rem { flat_hi } else { flat_lo };
+            flat_bits = (count as f64).mul_add(fp, flat_bits);
+        }
+        used += usize::from(freq != 0);
+        if i == omit_pos {
+            if run != 0 {
+                header +=
+                    coarse_run_header_bits(entries[run_value as usize].entry_bits as usize, run);
+            }
+            run = 0;
+            continue;
+        }
+        let value = entries[freq as usize].value;
+        emit(i, value);
+        sum += u32::from(value);
+        if count > 0 {
+            data = (count as f64).mul_add(ANS_LOG_TAB_SIZE as f64 - logs[value as usize], data);
+        }
+        if i < omit_pos {
+            before = before.max(value);
+        } else {
+            after = after.max(value);
+        }
+        if run != 0 && value == run_value {
+            run += 1;
+        } else {
+            if run != 0 {
+                header +=
+                    coarse_run_header_bits(entries[run_value as usize].entry_bits as usize, run);
+            }
+            (run_value, run) = (value, 1);
+        }
+    }
+    if run != 0 {
+        header += coarse_run_header_bits(entries[run_value as usize].entry_bits as usize, run);
+    }
+    if used < 3 || sum >= ANS_TAB_SIZE || before >= 2048 {
+        return (flat_bits, None);
+    }
+    let width = |f: u16| (u16::BITS - f.leading_zeros()) as usize;
+    let omit_w = 10.max(width(before) + 1).max(width(after));
+    header += method_prefix_bits(COARSE_SHIFT + 1)
+        + varlen_uint8_bits(n - 3)
+        + LOGCOUNT_PREFIX_CODE[omit_w].0 as usize;
+    let omitted = (ANS_TAB_SIZE - sum) as usize;
+    let data =
+        (counts[omit_pos].max(0) as f64).mul_add(ANS_LOG_TAB_SIZE as f64 - logs[omitted], data);
+    (
+        flat_bits,
+        Some(CoarseScan {
+            header_bits: header,
+            data_bits: data,
+        }),
+    )
+}
+
+/// Fast, allocation-free ANS population cost for histogram clustering using the
+/// `COARSE_SHIFT = 3` table model (cheaper of flat and coarse shift-3 table,
+/// falling back to exact full-precision table when coarse cannot represent the
+/// counts).
+pub(crate) fn coarse_ans_population_cost(counts: &[i32], total_count: usize) -> f32 {
+    if total_count == 0 {
+        return 0.0;
+    }
+    let mut alphabet_size = counts.len().min(ANS_MAX_ALPHABET_SIZE);
+    while alphabet_size > 0 && counts[alphabet_size - 1] <= 0 {
+        alphabet_size -= 1;
+    }
+    if alphabet_size == 0 {
+        return 0.0;
+    }
+    if alphabet_size == 1 {
+        return (2 + varlen_uint8_bits(0)) as f32;
+    }
+    let counts = &counts[..alphabet_size];
+    let mut freqs = [0u16; ANS_MAX_ALPHABET_SIZE];
+    let freqs = &mut freqs[..alphabet_size];
+    let omit_pos = normalize_counts_coarse(counts, total_count, freqs);
+    let flat_header = (2 + varlen_uint8_bits(alphabet_size - 1)) as f64;
+    let (flat_bits, coarse) = coarse_scan(counts, freqs, omit_pos, |_, _| {});
+    let flat_cost = flat_bits + flat_header;
+    if let Some(coarse) = coarse {
+        return flat_cost.min(coarse.data_bits + coarse.header_bits as f64) as f32;
+    }
+    let logs = count_log2_f64();
+    let mut precise_bits = 0.0f64;
+    for (&c, &f) in counts.iter().zip(freqs.iter()) {
+        if c > 0 {
+            precise_bits = (c as f64).mul_add(
+                ANS_LOG_TAB_SIZE as f64 - logs[f.max(1) as usize],
+                precise_bits,
+            );
+        }
+    }
+    flat_cost.min(precise_bits + precise_table_header_bits(freqs, omit_pos) as f64) as f32
+}
+
 /// Encodes tokens using ANS.
 pub fn encode_tokens_ans(
     tokens: &[(u32, u32)], // (context, value) pairs
@@ -2046,5 +2416,47 @@ mod tests {
 
         println!("Encoded histogram: {} bytes", bytes.len());
         println!("Bytes: {:02x?}", bytes);
+    }
+
+    #[test]
+    fn test_coarse_scan_header_matches_serialized_bits() {
+        let cases: &[&[i32]] = &[
+            &[100, 50, 25, 10],
+            &[1000, 0, 0, 0, 0, 0, 0, 12, 12, 12, 12, 12, 12, 3, 1],
+            &[5, 5, 5, 5, 5, 5, 5, 400, 1, 1, 1, 1, 1, 1, 1, 20],
+            &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 500, 0, 0, 0, 0, 0, 42],
+            &[200, 150, 120, 90, 70, 50, 30, 20, 10, 5, 3, 2, 1],
+        ];
+        for (idx, &counts) in cases.iter().enumerate() {
+            let total: usize = counts.iter().map(|&c| c as usize).sum();
+            let mut freqs = vec![0u16; counts.len()];
+            let omit_pos = normalize_counts_coarse(counts, total, &mut freqs);
+            let mut rounded = vec![0i32; counts.len()];
+            let (_, scan) = coarse_scan(counts, &freqs, omit_pos, |i, v| {
+                rounded[i] = i32::from(v);
+            });
+            let scan = scan.expect("test case should produce a coarse table");
+            let used_sum: i32 = rounded.iter().sum();
+            rounded[omit_pos] = ANS_TAB_SIZE as i32 - used_sum;
+            assert!(rounded[omit_pos] > 0);
+
+            let num_symbols = rounded.iter().filter(|&&c| c > 0).count();
+            let hist = ANSEncodingHistogram {
+                method: COARSE_SHIFT + 1,
+                counts: rounded,
+                alphabet_size: counts.len(),
+                num_symbols,
+                symbols: [0; 2],
+                omit_pos,
+                cost: 0.0,
+            };
+            let mut writer = BitWriter::new();
+            hist.write(&mut writer).unwrap();
+            assert_eq!(
+                scan.header_bits,
+                writer.bits_written(),
+                "case {idx}: coarse_scan header_bits != serialized BitWriter bits"
+            );
+        }
     }
 }

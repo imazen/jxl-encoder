@@ -1024,6 +1024,100 @@ fn test_dct32x16_16x32_roundtrip() {
 }
 
 #[test]
+fn test_dct32x8_8x32_forced_dual_decode() {
+    use super::ac_strategy::{RAW_STRATEGY_DCT8X32, RAW_STRATEGY_DCT32X8};
+    use std::io::Cursor;
+
+    let width = 64usize;
+    let height = 64usize;
+    let mut linear_rgb = Vec::with_capacity(width * height * 3);
+    for y in 0..height {
+        for x in 0..width {
+            let fx = x as f32 / width as f32;
+            let fy = y as f32 / height as f32;
+            let r = (0.5 + 0.35 * (fx * 6.0).sin() * (fy * 4.0).cos()).clamp(0.0, 1.0);
+            let g = (0.5 + 0.30 * (fx * 3.0 + fy * 5.0).cos()).clamp(0.0, 1.0);
+            let b = (0.5 + 0.25 * (fy * 8.0).sin()).clamp(0.0, 1.0);
+            linear_rgb.extend_from_slice(&[r, g, b]);
+        }
+    }
+
+    for &(raw_strat, label) in &[
+        (RAW_STRATEGY_DCT32X8, "DCT32X8"),
+        (RAW_STRATEGY_DCT8X32, "DCT8X32"),
+    ] {
+        let mut encoder = VarDctEncoder::new(1.0);
+        encoder.use_ans = true;
+        encoder.enable_gaborish = false;
+        encoder.force_strategy = Some(raw_strat);
+        let encoded = encoder
+            .encode(width, height, &linear_rgb, None)
+            .expect("forced encode")
+            .data;
+
+        // Decode with jxl-oxide
+        let mut img = jxl_oxide::JxlImage::builder()
+            .read(Cursor::new(&encoded))
+            .expect("jxl-oxide parse");
+        img.request_color_encoding(jxl_oxide::EnumColourEncoding::srgb(
+            jxl_oxide::RenderingIntent::Relative,
+        ));
+        let frame = img.render_frame(0).expect("jxl-oxide render");
+        let mut stream = frame.stream();
+        let ch = stream.channels() as usize;
+        let mut fbuf = vec![0.0f32; width * height * ch];
+        let _ = stream.write_to_buffer(&mut fbuf);
+        let mut ox_u8 = Vec::with_capacity(width * height * 3);
+        for px in fbuf.chunks_exact(ch) {
+            for &c in &px[..3] {
+                ox_u8.push((c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
+            }
+        }
+
+        // Decode with zenjxl-decoder
+        let zdec = zenjxl_decoder::decode(&encoded).expect("zenjxl-decoder");
+        assert_eq!((zdec.width, zdec.height), (width, height));
+        let mut z_u8 = Vec::with_capacity(width * height * 3);
+        for px in zdec.data.chunks_exact(zdec.channels) {
+            z_u8.extend_from_slice(&px[..3]);
+        }
+
+        let max_dec_diff = ox_u8
+            .iter()
+            .zip(&z_u8)
+            .map(|(&a, &b)| (a as i32 - b as i32).abs())
+            .max()
+            .unwrap_or(0);
+        assert!(
+            max_dec_diff <= 1,
+            "{label}: jxl-oxide vs zenjxl-decoder max_diff={max_dec_diff}"
+        );
+
+        // Verify reconstructed image matches source cleanly (catches any transpose/LLF sign bug!)
+        let mut mse = 0.0f64;
+        for (i, &lin) in linear_rgb.iter().enumerate() {
+            let srgb = if lin <= 0.003_130_8 {
+                12.92 * lin
+            } else {
+                1.055 * lin.powf(1.0 / 2.4) - 0.055
+            };
+            let ref_u8 = (srgb.clamp(0.0, 1.0) * 255.0 + 0.5) as f64;
+            let err = z_u8[i] as f64 - ref_u8;
+            mse += err * err;
+        }
+        let rmse = (mse / linear_rgb.len() as f64).sqrt();
+        eprintln!(
+            "{label}: {} bytes, max_dec_diff={max_dec_diff}, rmse={rmse:.2}/255",
+            encoded.len()
+        );
+        assert!(
+            rmse < 5.0,
+            "{label}: reconstructed RMSE={rmse:.2} too high (transpose/LLF bug!)"
+        );
+    }
+}
+
+#[test]
 fn test_afv_strategy_roundtrip() {
     use super::ac_strategy::RAW_STRATEGY_AFV0;
     use std::io::Cursor;
@@ -1447,4 +1541,773 @@ fn test_lossy_alpha_single_group_roundtrip() {
     );
 
     eprintln!("Lossy+alpha 64x64 roundtrip OK");
+}
+
+/// Multi-decoder oracle verification for clean-room DCT128X128, DCT128X64, and DCT64X128:
+/// encodes both exact-group (256x256) and multi-group mixed-remainder (320x288) asymmetric
+/// patterns under default quant tables, custom Mode-6 dequant slots 13/14, and SSIM2 adjoint
+/// optimization, and verifies exact pixel agreement across jxl-oxide, zenjxl-decoder, and djxl.
+#[test]
+fn test_dct128_forced_three_decoder_parity() {
+    use super::ac_strategy::{
+        RAW_STRATEGY_DCT64X128, RAW_STRATEGY_DCT128X64, RAW_STRATEGY_DCT128X128,
+    };
+    use std::io::Cursor;
+
+    fn make_asymmetric_rgb(w: usize, h: usize) -> Vec<f32> {
+        let mut out = vec![0.0f32; w * h * 3];
+        for y in 0..h {
+            for x in 0..w {
+                let xf = x as f32 / w as f32;
+                let yf = y as f32 / h as f32;
+                // Distinct asymmetric R/G/B profiles so any X/Y transpose or LLF flip explodes RMSE.
+                let r = (0.12
+                    + 0.55 * xf
+                    + 0.14 * (xf * 13.0 + yf * 3.0).sin()
+                    + 0.06 * ((x as f32 * 0.17).cos()))
+                .clamp(0.02, 0.95);
+                let g = (0.15
+                    + 0.50 * yf
+                    + 0.14 * (yf * 11.0 - xf * 5.0).cos()
+                    + 0.06 * ((y as f32 * 0.21).sin()))
+                .clamp(0.02, 0.95);
+                let b = (0.18
+                    + 0.35 * (0.7 * xf + 0.3 * (1.0 - yf))
+                    + 0.15 * ((xf * 7.0 + yf * 17.0).sin()))
+                .clamp(0.02, 0.95);
+                let idx = (y * w + x) * 3;
+                out[idx] = r;
+                out[idx + 1] = g;
+                out[idx + 2] = b;
+            }
+        }
+        out
+    }
+
+    fn parse_ppm_p6(bytes: &[u8], w: usize, h: usize) -> Vec<u8> {
+        // Parse minimal binary PPM header: "P6\n<w> <h>\n255\n" (skipping any # comments).
+        let mut i = 0usize;
+        let mut tokens = Vec::new();
+        while tokens.len() < 4 && i < bytes.len() {
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i < bytes.len() && bytes[i] == b'#' {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            let start = i;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            tokens.push(std::str::from_utf8(&bytes[start..i]).unwrap());
+        }
+        assert_eq!(tokens[0], "P6");
+        assert_eq!(tokens[1].parse::<usize>().unwrap(), w);
+        assert_eq!(tokens[2].parse::<usize>().unwrap(), h);
+        assert_eq!(tokens[3], "255");
+        // Skip single whitespace byte after maxval.
+        let data_start = i + 1;
+        assert_eq!(bytes.len() - data_start, w * h * 3);
+        bytes[data_start..].to_vec()
+    }
+
+    let djxl_bin = std::env::var("DJXL_PATH")
+        .ok()
+        .filter(|p| std::path::Path::new(p).exists())
+        .unwrap_or_else(crate::test_helpers::djxl_path);
+    assert!(
+        std::path::Path::new(&djxl_bin).exists(),
+        "djxl oracle binary missing at {djxl_bin}"
+    );
+
+    let cases: &[(&str, u8, usize, usize, bool)] = &[
+        (
+            "DCT128x128_256x256_default",
+            RAW_STRATEGY_DCT128X128,
+            256,
+            256,
+            false,
+        ),
+        (
+            "DCT128x64_256x256_default",
+            RAW_STRATEGY_DCT128X64,
+            256,
+            256,
+            false,
+        ),
+        (
+            "DCT64x128_256x256_default",
+            RAW_STRATEGY_DCT64X128,
+            256,
+            256,
+            false,
+        ),
+        (
+            "DCT128x128_320x288_multigroup",
+            RAW_STRATEGY_DCT128X128,
+            320,
+            288,
+            false,
+        ),
+        (
+            "DCT128x64_320x288_multigroup",
+            RAW_STRATEGY_DCT128X64,
+            320,
+            288,
+            false,
+        ),
+        (
+            "DCT64x128_320x288_multigroup",
+            RAW_STRATEGY_DCT64X128,
+            320,
+            288,
+            false,
+        ),
+        (
+            "DCT128x128_256x256_mode6_adj",
+            RAW_STRATEGY_DCT128X128,
+            256,
+            256,
+            true,
+        ),
+        (
+            "DCT128x64_256x256_mode6_adj",
+            RAW_STRATEGY_DCT128X64,
+            256,
+            256,
+            true,
+        ),
+        (
+            "DCT64x128_256x256_mode6_adj",
+            RAW_STRATEGY_DCT64X128,
+            256,
+            256,
+            true,
+        ),
+    ];
+
+    for &(label, raw_strat, width, height, mode6_and_adj) in cases {
+        let linear_rgb = make_asymmetric_rgb(width, height);
+        let mut encoder = VarDctEncoder::new(2.0);
+        encoder.use_ans = true;
+        encoder.enable_gaborish = true;
+        encoder.force_strategy = Some(raw_strat);
+
+        let encoded = if mode6_and_adj {
+            let knobs = crate::vardct::tuning_policy::Ssim2TuneKnobs {
+                use_knot_dequant: true,
+                mat_skip_dct64: false,
+                knot_y: [0.4, -0.3, 0.0, 0.0, 0.4],
+                knot_x: [0.3, 0.0, 0.0],
+                knot_b: [0.0, 0.3, 0.0],
+                adj_iters: 4,
+                adj_dc: true,
+                adj_color_mode: 2,
+                adj_lambda_mul: 1.5,
+                adj_kappa: 1.0,
+                adj_max_step: 1,
+                ..Default::default()
+            };
+            let _knobs = crate::vardct::tuning_policy::Ssim2KnobsTestGuard::replace(knobs);
+            encoder.effort = 12;
+            encoder.lossy_tuning = crate::api::LossyTuning::Ssim2;
+            encoder
+                .encode(width, height, &linear_rgb, None)
+                .expect("mode6+adj DCT128 encode")
+                .data
+        } else {
+            encoder
+                .encode(width, height, &linear_rgb, None)
+                .expect("default DCT128 encode")
+                .data
+        };
+
+        // 1. Decode with jxl-oxide
+        let mut img = jxl_oxide::JxlImage::builder()
+            .read(Cursor::new(&encoded))
+            .unwrap_or_else(|e| panic!("{label}: jxl-oxide parse failed: {e}"));
+        img.request_color_encoding(jxl_oxide::EnumColourEncoding::srgb(
+            jxl_oxide::RenderingIntent::Relative,
+        ));
+        let frame = img
+            .render_frame(0)
+            .unwrap_or_else(|e| panic!("{label}: jxl-oxide render failed: {e}"));
+        let mut stream = frame.stream();
+        let ch = stream.channels() as usize;
+        let mut fbuf = vec![0.0f32; width * height * ch];
+        let _ = stream.write_to_buffer(&mut fbuf);
+        let mut ox_u8 = Vec::with_capacity(width * height * 3);
+        for px in fbuf.chunks_exact(ch) {
+            for &c in &px[..3] {
+                assert!(c.is_finite(), "{label}: non-finite pixel in jxl-oxide");
+                ox_u8.push((c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
+            }
+        }
+
+        // 2. Decode with zenjxl-decoder
+        let zdec = zenjxl_decoder::decode(&encoded)
+            .unwrap_or_else(|e| panic!("{label}: zenjxl-decoder failed: {e:?}"));
+        assert_eq!((zdec.width, zdec.height), (width, height));
+        let mut z_u8 = Vec::with_capacity(width * height * 3);
+        for px in zdec.data.chunks_exact(zdec.channels) {
+            z_u8.extend_from_slice(&px[..3]);
+        }
+
+        // 3. Decode with libjxl reference djxl
+        let tmp_jxl = std::env::temp_dir().join(format!("dct128_oracle_{label}.jxl"));
+        let tmp_ppm = std::env::temp_dir().join(format!("dct128_oracle_{label}.ppm"));
+        std::fs::write(&tmp_jxl, &encoded).unwrap();
+        let djxl_out = std::process::Command::new(&djxl_bin)
+            .arg(&tmp_jxl)
+            .arg(&tmp_ppm)
+            .arg("--num_threads=1")
+            .output()
+            .unwrap_or_else(|e| panic!("{label}: failed to spawn djxl: {e}"));
+        assert!(
+            djxl_out.status.success(),
+            "{label}: djxl failed: {}",
+            String::from_utf8_lossy(&djxl_out.stderr)
+        );
+        let djxl_u8 = parse_ppm_p6(&std::fs::read(&tmp_ppm).unwrap(), width, height);
+        let _ = std::fs::remove_file(&tmp_jxl);
+        let _ = std::fs::remove_file(&tmp_ppm);
+
+        let diff_ox_z = ox_u8
+            .iter()
+            .zip(&z_u8)
+            .map(|(&a, &b)| (a as i32 - b as i32).abs())
+            .max()
+            .unwrap_or(0);
+        let diff_ox_djxl = ox_u8
+            .iter()
+            .zip(&djxl_u8)
+            .map(|(&a, &b)| (a as i32 - b as i32).abs())
+            .max()
+            .unwrap_or(0);
+        let diff_z_djxl = z_u8
+            .iter()
+            .zip(&djxl_u8)
+            .map(|(&a, &b)| (a as i32 - b as i32).abs())
+            .max()
+            .unwrap_or(0);
+
+        let mut mse = 0.0f64;
+        for (i, &lin) in linear_rgb.iter().enumerate() {
+            let srgb = if lin <= 0.003_130_8 {
+                12.92 * lin
+            } else {
+                1.055 * lin.powf(1.0 / 2.4) - 0.055
+            };
+            let ref_u8 = (srgb.clamp(0.0, 1.0) * 255.0 + 0.5) as f64;
+            let err = djxl_u8[i] as f64 - ref_u8;
+            mse += err * err;
+        }
+        let rmse = (mse / linear_rgb.len() as f64).sqrt();
+        eprintln!(
+            "{label}: {} bytes | ox-z={diff_ox_z} ox-djxl={diff_ox_djxl} z-djxl={diff_z_djxl} | djxl_rmse={rmse:.2}/255",
+            encoded.len()
+        );
+        assert!(
+            diff_ox_z <= 1 && diff_ox_djxl <= 2 && diff_z_djxl <= 2,
+            "{label}: decoder disagreement ox-z={diff_ox_z} ox-djxl={diff_ox_djxl} z-djxl={diff_z_djxl}"
+        );
+        assert!(
+            rmse < 5.0,
+            "{label}: reconstructed RMSE={rmse:.2}/255 too high (check LLF/transpose/quant matrix!)"
+        );
+    }
+}
+
+#[test]
+fn test_ac_strategy_crop_local_and_dct128_entropy_scratch() {
+    use super::ac_strategy::{
+        AcStrategyMap, COVERED_X, COVERED_Y, EntropyEstScratch, RAW_STRATEGY_DCT32X64,
+        RAW_STRATEGY_DCT64X32, RAW_STRATEGY_DCT64X128, RAW_STRATEGY_DCT128X64,
+        RAW_STRATEGY_DCT128X128, estimate_entropy_full,
+    };
+
+    // Crop-local map of 40x40 blocks (8-aligned, NOT 32-aligned): placing a DCT128* or
+    // DCT64* at bx=24 crosses local % 32 (24 + 16 = 40 > 32), which `set()` rejects as
+    // `crosses_group`, while `set_crop_local()` must accept it (within map bounds) and
+    // still reject out-of-bounds placements.
+    let mut map = AcStrategyMap::new_dct8(40, 40);
+    #[cfg(debug_assertions)]
+    {
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                map.set(24, 0, RAW_STRATEGY_DCT128X128);
+            }))
+            .is_err(),
+            "debug builds must reject a group-crossing varblock at the source"
+        );
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        map.set(24, 0, RAW_STRATEGY_DCT128X128);
+        // `set()` drops it because 24 % 32 + 16 = 40 > 32:
+        assert_eq!(
+            map.raw_strategy(24, 0),
+            super::ac_strategy::RAW_STRATEGY_DCT8
+        );
+    }
+    map.set_crop_local(24, 0, RAW_STRATEGY_DCT128X128);
+    assert!(map.is_first(24, 0));
+    assert_eq!(map.raw_strategy(24, 0), RAW_STRATEGY_DCT128X128);
+    assert_eq!(map.raw_strategy(39, 15), RAW_STRATEGY_DCT128X128);
+    assert!(!map.is_first(39, 15));
+
+    let mut rect_map = AcStrategyMap::new_dct8(40, 40);
+    rect_map.set_crop_local(28, 16, RAW_STRATEGY_DCT128X64); // 8x16 blocks -> x=28..36
+    assert_eq!(rect_map.raw_strategy(35, 31), RAW_STRATEGY_DCT128X64);
+    rect_map.set_crop_local(20, 28, RAW_STRATEGY_DCT64X128); // 16x8 blocks -> x=20..36
+    assert_eq!(rect_map.raw_strategy(35, 35), RAW_STRATEGY_DCT64X128);
+    rect_map.set_crop_local(30, 0, RAW_STRATEGY_DCT64X32); // 4x8 blocks -> x=30..34
+    assert_eq!(rect_map.raw_strategy(33, 7), RAW_STRATEGY_DCT64X32);
+    rect_map.set_crop_local(26, 8, RAW_STRATEGY_DCT32X64); // 8x4 blocks -> x=26..34
+    assert_eq!(rect_map.raw_strategy(33, 11), RAW_STRATEGY_DCT32X64);
+
+    // `estimate_entropy_full` must lazily grow scratch beyond 4096 coeffs for DCT128*
+    // instead of panicking with an index-out-of-bounds error.
+    let w = 128usize;
+    let h = 128usize;
+    let mut x = vec![0.0f32; w * h];
+    let mut y = vec![0.0f32; w * h];
+    let mut b = vec![0.0f32; w * h];
+    for py in 0..h {
+        for px in 0..w {
+            let idx = py * w + px;
+            x[idx] = 0.01 * ((px as f32) / 128.0 - 0.5);
+            y[idx] = 0.2 + 0.5 * (px as f32) / 128.0 + 0.1 * ((py as f32) / 17.0).sin();
+            b[idx] = y[idx] + 0.05 * ((px as f32) / 13.0).cos();
+        }
+    }
+    let qf = vec![0.5f32; (w / 8) * (h / 8)];
+    let masking = vec![1.0f32; (w / 8) * (h / 8)];
+    let mut scratch = EntropyEstScratch::new();
+    for &st in &[
+        RAW_STRATEGY_DCT128X128,
+        RAW_STRATEGY_DCT128X64,
+        RAW_STRATEGY_DCT64X128,
+        RAW_STRATEGY_DCT64X32,
+        RAW_STRATEGY_DCT32X64,
+    ] {
+        let cx = COVERED_X[st as usize];
+        let cy = COVERED_Y[st as usize];
+        let ent = estimate_entropy_full(
+            st,
+            [&x, &y, &b],
+            w,
+            0,
+            0,
+            2.0,
+            &qf,
+            w / 8,
+            &masking,
+            0,
+            0,
+            None,
+            0,
+            1.0,
+            (1.0, 1.0, 1.0),
+            [1.0, 1.0, 1.0],
+            &mut scratch,
+        );
+        assert!(
+            ent.is_finite() && ent >= 0.0,
+            "non-finite entropy {ent} for strat {st} ({cx}x{cy})"
+        );
+    }
+}
+
+#[test]
+#[cfg(all(feature = "std", feature = "ssim2-loop"))]
+fn test_rect_large_dct_reconstruct_and_decoder_parity() {
+    use super::ac_strategy::{
+        RAW_STRATEGY_DCT8X32, RAW_STRATEGY_DCT32X8, RAW_STRATEGY_DCT32X64, RAW_STRATEGY_DCT64X32,
+        RAW_STRATEGY_DCT64X64, RAW_STRATEGY_DCT64X128, RAW_STRATEGY_DCT128X64,
+        RAW_STRATEGY_DCT128X128,
+    };
+    use std::io::Cursor;
+
+    fn make_asymmetric_rgb(w: usize, h: usize) -> Vec<f32> {
+        let mut out = Vec::with_capacity(w * h * 3);
+        for y in 0..h {
+            for x in 0..w {
+                let fx = x as f32 / w as f32;
+                let fy = y as f32 / h as f32;
+                let hbar = if (y / 29) % 2 == 0 { 0.14 } else { -0.09 };
+                let vbar = if (x / 47) % 3 == 0 { 0.11 } else { -0.05 };
+                let diag = 0.08 * ((fx * 7.0 + fy * 3.0) * core::f32::consts::TAU).sin();
+                let r = (0.20 + 0.55 * fx + hbar + diag).clamp(0.01, 0.99);
+                let g = (0.18 + 0.50 * fy + vbar - 0.5 * diag).clamp(0.01, 0.99);
+                let b = (0.22 + 0.30 * fx + 0.35 * (1.0 - fy) + 0.5 * hbar).clamp(0.01, 0.99);
+                out.push(r);
+                out.push(g);
+                out.push(b);
+            }
+        }
+        out
+    }
+
+    fn parse_ppm_p6(bytes: &[u8], w: usize, h: usize) -> Vec<u8> {
+        let mut i = 0usize;
+        let mut tokens = Vec::new();
+        while tokens.len() < 4 && i < bytes.len() {
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i < bytes.len() && bytes[i] == b'#' {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            let start = i;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            tokens.push(std::str::from_utf8(&bytes[start..i]).unwrap());
+        }
+        assert_eq!(tokens[0], "P6");
+        assert_eq!(tokens[1].parse::<usize>().unwrap(), w);
+        assert_eq!(tokens[2].parse::<usize>().unwrap(), h);
+        assert_eq!(tokens[3], "255");
+        let data_start = i + 1;
+        assert_eq!(bytes.len() - data_start, w * h * 3);
+        bytes[data_start..].to_vec()
+    }
+
+    let djxl_bin = std::env::var("DJXL_PATH")
+        .ok()
+        .filter(|p| std::path::Path::new(p).exists())
+        .unwrap_or_else(crate::test_helpers::djxl_path);
+    assert!(
+        std::path::Path::new(&djxl_bin).exists(),
+        "djxl oracle binary missing at {djxl_bin}"
+    );
+    let jxl_rs_bin = std::env::var("JXL_RS_CLI_PATH")
+        .ok()
+        .filter(|p| !p.is_empty());
+
+    let scratch_dir = std::env::temp_dir();
+
+    // Asymmetric multi-group 320x288 tests every rectangular & square large DCT across
+    // horizontal and vertical 256px AC group boundaries, in both default quant tables and
+    // Mode-6 custom knot dequant (`use_knot_dequant=true, mat_skip_dct64=false`).
+    let strategies: &[(&str, u8)] = &[
+        ("DCT64x32", RAW_STRATEGY_DCT64X32),
+        ("DCT32x64", RAW_STRATEGY_DCT32X64),
+        ("DCT64x64", RAW_STRATEGY_DCT64X64),
+        ("DCT128x64", RAW_STRATEGY_DCT128X64),
+        ("DCT64x128", RAW_STRATEGY_DCT64X128),
+        ("DCT128x128", RAW_STRATEGY_DCT128X128),
+        ("DCT32x8", RAW_STRATEGY_DCT32X8),
+        ("DCT8x32", RAW_STRATEGY_DCT8X32),
+    ];
+
+    let width = 320usize;
+    let height = 288usize;
+    let linear_rgb = make_asymmetric_rgb(width, height);
+
+    for &(sname, raw_strat) in strategies {
+        for &use_mode6 in &[false, true] {
+            let label = format!("{sname}_{}", if use_mode6 { "mode6" } else { "default" });
+            let mut encoder = VarDctEncoder::new(2.5);
+            encoder.use_ans = true;
+            encoder.enable_gaborish = true;
+            encoder.force_strategy = Some(raw_strat);
+
+            let encoded = if use_mode6 {
+                let knobs = crate::vardct::tuning_policy::Ssim2TuneKnobs {
+                    use_knot_dequant: true,
+                    mat_skip_dct64: false,
+                    knot_y: [0.5, -0.4, 0.0, 0.0, 0.5],
+                    knot_x: [0.4, 0.0, 0.0],
+                    knot_b: [0.0, 0.4, 0.0],
+                    disable_dct64: false,
+                    ..Default::default()
+                };
+                let _knobs = crate::vardct::tuning_policy::Ssim2KnobsTestGuard::replace(knobs);
+                encoder.effort = 12;
+                encoder.lossy_tuning = crate::api::LossyTuning::Ssim2;
+                encoder
+                    .encode(width, height, &linear_rgb, None)
+                    .unwrap_or_else(|e| panic!("{label}: encode failed: {e}"))
+                    .data
+            } else {
+                encoder
+                    .encode(width, height, &linear_rgb, None)
+                    .unwrap_or_else(|e| panic!("{label}: encode failed: {e}"))
+                    .data
+            };
+
+            // 1. jxl-oxide
+            let mut img = jxl_oxide::JxlImage::builder()
+                .read(Cursor::new(&encoded))
+                .unwrap_or_else(|e| panic!("{label}: jxl-oxide parse failed: {e}"));
+            img.request_color_encoding(jxl_oxide::EnumColourEncoding::srgb(
+                jxl_oxide::RenderingIntent::Relative,
+            ));
+            let frame = img
+                .render_frame(0)
+                .unwrap_or_else(|e| panic!("{label}: jxl-oxide render failed: {e}"));
+            let mut stream = frame.stream();
+            let ch = stream.channels() as usize;
+            let mut fbuf = vec![0.0f32; width * height * ch];
+            let _ = stream.write_to_buffer(&mut fbuf);
+            let mut ox_u8 = Vec::with_capacity(width * height * 3);
+            for px in fbuf.chunks_exact(ch) {
+                for &c in &px[..3] {
+                    assert!(c.is_finite(), "{label}: non-finite pixel in jxl-oxide");
+                    ox_u8.push((c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
+                }
+            }
+
+            // 2. zenjxl-decoder
+            let zdec = zenjxl_decoder::decode(&encoded)
+                .unwrap_or_else(|e| panic!("{label}: zenjxl-decoder failed: {e:?}"));
+            assert_eq!((zdec.width, zdec.height), (width, height));
+            let mut z_u8 = Vec::with_capacity(width * height * 3);
+            for px in zdec.data.chunks_exact(zdec.channels) {
+                z_u8.extend_from_slice(&px[..3]);
+            }
+
+            // 3. libjxl reference djxl
+            let tmp_jxl = scratch_dir.join(format!("rect_dct_parity_{label}.jxl"));
+            let tmp_ppm = scratch_dir.join(format!("rect_dct_parity_{label}_djxl.ppm"));
+            std::fs::write(&tmp_jxl, &encoded).unwrap();
+            let djxl_out = std::process::Command::new(&djxl_bin)
+                .arg(&tmp_jxl)
+                .arg(&tmp_ppm)
+                .arg("--num_threads=1")
+                .output()
+                .unwrap_or_else(|e| panic!("{label}: failed to spawn djxl: {e}"));
+            assert!(
+                djxl_out.status.success(),
+                "{label}: djxl failed: {}",
+                String::from_utf8_lossy(&djxl_out.stderr)
+            );
+            let djxl_u8 = parse_ppm_p6(&std::fs::read(&tmp_ppm).unwrap(), width, height);
+            let _ = std::fs::remove_file(&tmp_ppm);
+
+            // 4. Optional jxl-rs-main-cli oracle
+            let mut diff_rs_djxl = 0i32;
+            if let Some(ref rs_bin) = jxl_rs_bin {
+                let tmp_rs_ppm = scratch_dir.join(format!("rect_dct_parity_{label}_jxlrs.ppm"));
+                let rs_out = std::process::Command::new(rs_bin)
+                    .arg(&tmp_jxl)
+                    .arg(&tmp_rs_ppm)
+                    .output()
+                    .unwrap_or_else(|e| panic!("{label}: failed to spawn jxl-rs: {e}"));
+                assert!(
+                    rs_out.status.success(),
+                    "{label}: jxl-rs failed: {}",
+                    String::from_utf8_lossy(&rs_out.stderr)
+                );
+                let rs_u8 = parse_ppm_p6(&std::fs::read(&tmp_rs_ppm).unwrap(), width, height);
+                let _ = std::fs::remove_file(&tmp_rs_ppm);
+                diff_rs_djxl = rs_u8
+                    .iter()
+                    .zip(&djxl_u8)
+                    .map(|(&a, &b)| (a as i32 - b as i32).abs())
+                    .max()
+                    .unwrap_or(0);
+            }
+            let _ = std::fs::remove_file(&tmp_jxl);
+
+            let diff_ox_z = ox_u8
+                .iter()
+                .zip(&z_u8)
+                .map(|(&a, &b)| (a as i32 - b as i32).abs())
+                .max()
+                .unwrap_or(0);
+            let diff_ox_djxl = ox_u8
+                .iter()
+                .zip(&djxl_u8)
+                .map(|(&a, &b)| (a as i32 - b as i32).abs())
+                .max()
+                .unwrap_or(0);
+            let diff_z_djxl = z_u8
+                .iter()
+                .zip(&djxl_u8)
+                .map(|(&a, &b)| (a as i32 - b as i32).abs())
+                .max()
+                .unwrap_or(0);
+
+            let mut mse = 0.0f64;
+            for (i, &lin) in linear_rgb.iter().enumerate() {
+                let srgb = if lin <= 0.003_130_8 {
+                    12.92 * lin
+                } else {
+                    1.055 * lin.powf(1.0 / 2.4) - 0.055
+                };
+                let ref_u8 = (srgb.clamp(0.0, 1.0) * 255.0 + 0.5) as f64;
+                let err = djxl_u8[i] as f64 - ref_u8;
+                mse += err * err;
+            }
+            let rmse = (mse / linear_rgb.len() as f64).sqrt();
+            eprintln!(
+                "{label}: {} bytes | ox-z={diff_ox_z} ox-djxl={diff_ox_djxl} z-djxl={diff_z_djxl} rs-djxl={diff_rs_djxl} | djxl_rmse={rmse:.2}/255",
+                encoded.len()
+            );
+            assert!(
+                diff_ox_z <= 1 && diff_ox_djxl <= 2 && diff_z_djxl <= 2 && diff_rs_djxl <= 2,
+                "{label}: decoder disagreement ox-z={diff_ox_z} ox-djxl={diff_ox_djxl} z-djxl={diff_z_djxl} rs-djxl={diff_rs_djxl}"
+            );
+            assert!(
+                rmse < 6.0,
+                "{label}: reconstructed RMSE={rmse:.2}/255 too high (check LLF/transpose/quant matrix!)"
+            );
+        }
+    }
+}
+
+#[test]
+#[cfg(all(
+    feature = "std",
+    feature = "ssim2-loop",
+    feature = "__internal_recon_hook"
+))]
+fn test_mode2_stage21_rect_split_merge_and_constraints() {
+    use std::sync::{Arc, Mutex};
+
+    let width = 256usize;
+    let height = 256usize;
+    // Left half smooth vertical gradient (favors DCT128x64 / DCT64x32),
+    // right half crisp horizontal stripes + diagonal detail (favors splitting DCT64x64).
+    let mut lin = Vec::with_capacity(width * height * 3);
+    for y in 0..height {
+        for x in 0..width {
+            let fx = x as f32 / width as f32;
+            let fy = y as f32 / height as f32;
+            let (r, g, b) = if x < 128 {
+                let v = 0.15 + 0.60 * fy;
+                (v + 0.04 * fx, v, v + 0.06 * (1.0 - fy))
+            } else {
+                let edge: f32 = if ((x + y) / 11) % 2 == 0 { 0.18 } else { -0.14 };
+                let bar: f32 = if (y / 19) % 2 == 0 { 0.10 } else { -0.08 };
+                (
+                    (0.35f32 + edge + bar).clamp(0.02, 0.98),
+                    (0.40f32 - 0.5 * edge + bar).clamp(0.02, 0.98),
+                    (0.30f32 + 0.5 * edge - bar).clamp(0.02, 0.98),
+                )
+            };
+            lin.push(r);
+            lin.push(g);
+            lin.push(b);
+        }
+    }
+
+    let djxl_bin = std::env::var("DJXL_PATH")
+        .ok()
+        .filter(|p| std::path::Path::new(p).exists())
+        .unwrap_or_else(crate::test_helpers::djxl_path);
+    let jxl_rs_bin = std::env::var("JXL_RS_CLI_PATH")
+        .ok()
+        .filter(|p| !p.is_empty());
+
+    let scratch_dir = std::env::temp_dir();
+
+    for &disable_dct64 in &[false, true] {
+        let k = crate::vardct::tuning_policy::Ssim2TuneKnobs {
+            disable_dct64,
+            use_knot_dequant: true,
+            mat_skip_dct64: false,
+            knot_y: [0.5, -0.4, 0.0, 0.0, 0.5],
+            knot_x: [0.4, 0.0, 0.0],
+            knot_b: [0.0, 0.4, 0.0],
+            dc_y_price_lambda: 0.04,
+            dc_step_mul: [1.10, 0.50, 0.45],
+            trellis_viterbi: true,
+            trellis_ans_passes: 2,
+            trellis_lambda: 0.042,
+            ..Default::default()
+        };
+        let _knobs = crate::vardct::tuning_policy::Ssim2KnobsTestGuard::replace(k);
+
+        let obj = crate::vardct::rdo_oracle::IqaObjective {
+            label: format!("s21-unit-no64={disable_dct64}"),
+            ssim2_weight: 1.0,
+            mode2_enable: true,
+            mode2_dct128_loop: true,
+            mode2_layout_loop: false,
+            mode2_qf_iters: 0,
+            mode2_qf_snap_race: false,
+            mode2_chroma_qm_race: false,
+            mode2_coef_polish: false,
+            mode2_epf_race: false,
+            mode2_epf_map_race: false,
+            mode2_dc_rdo_race: false,
+            ..Default::default()
+        };
+        let _guard = crate::vardct::rdo_oracle::set_rdo_objective(Some(Arc::new(Mutex::new(obj))));
+
+        let mut enc = VarDctEncoder::new(4.5);
+        enc.effort = 12;
+        enc.lossy_tuning = crate::api::LossyTuning::Ssim2;
+        let out = enc
+            .encode(width, height, &lin, None)
+            .expect("Mode 2 Stage 2.1 encode");
+
+        // Verify zenjxl-decoder decodes cleanly.
+        let zdec = zenjxl_decoder::decode(&out.data).expect("zenjxl-decoder decode");
+        assert_eq!((zdec.width, zdec.height), (width, height));
+
+        // Verify djxl and jxl-rs decode parity.
+        let tmp_jxl = scratch_dir.join(format!("m2_s21_no64_{disable_dct64}.jxl"));
+        let tmp_dj = scratch_dir.join(format!("m2_s21_no64_{disable_dct64}_dj.ppm"));
+        std::fs::write(&tmp_jxl, &out.data).unwrap();
+        let st_dj = std::process::Command::new(&djxl_bin)
+            .args([
+                tmp_jxl.to_str().unwrap(),
+                tmp_dj.to_str().unwrap(),
+                "--num_threads=1",
+            ])
+            .output()
+            .expect("spawn djxl");
+        assert!(
+            st_dj.status.success(),
+            "djxl failed: {}",
+            String::from_utf8_lossy(&st_dj.stderr)
+        );
+        let dj_bytes = std::fs::read(&tmp_dj).unwrap();
+        let _ = std::fs::remove_file(&tmp_dj);
+        if let Some(ref rs_bin) = jxl_rs_bin {
+            let tmp_rs = scratch_dir.join(format!("m2_s21_no64_{disable_dct64}_rs.ppm"));
+            let st_rs = std::process::Command::new(rs_bin)
+                .args([tmp_jxl.to_str().unwrap(), tmp_rs.to_str().unwrap()])
+                .output()
+                .expect("spawn jxl-rs");
+            assert!(
+                st_rs.status.success(),
+                "jxl-rs failed: {}",
+                String::from_utf8_lossy(&st_rs.stderr)
+            );
+            let rs_bytes = std::fs::read(&tmp_rs).unwrap();
+            let _ = std::fs::remove_file(&tmp_rs);
+            let skip = |b: &[u8]| {
+                let mut nl = 0;
+                for (i, &c) in b.iter().enumerate() {
+                    if c == b'\n' {
+                        nl += 1;
+                        if nl == 3 {
+                            return i + 1;
+                        }
+                    }
+                }
+                0
+            };
+            let max_d = dj_bytes[skip(&dj_bytes)..]
+                .iter()
+                .zip(&rs_bytes[skip(&rs_bytes)..])
+                .map(|(&a, &b)| (a as i32 - b as i32).abs())
+                .max()
+                .unwrap_or(0);
+            assert!(max_d <= 2, "djxl vs jxl-rs max diff {max_d} > 2");
+        }
+        let _ = std::fs::remove_file(&tmp_jxl);
+    }
 }

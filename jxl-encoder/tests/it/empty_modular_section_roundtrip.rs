@@ -371,7 +371,7 @@ fn progressive_extras_preserve_alpha_in_both_decoders() {
             for effort in [3, 4, 8] {
                 for mode in [
                     ProgressiveMode::QuantizedAcFullAc,
-                    ProgressiveMode::DcVlfLfAc,
+                    ProgressiveMode::Quantized3Pass,
                 ] {
                     let bytes = LossyConfig::new(1.0)
                         .with_strategy(strategy.clone())

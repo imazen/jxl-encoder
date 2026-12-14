@@ -48,6 +48,53 @@ where
     (0..n).map(f).collect()
 }
 
+/// Map `f` over `0..n` with an explicit upper bound `max_parallel` on concurrent workers.
+///
+/// Runs sequentially when `max_parallel <= 1 || n <= 1` (or when `parallel` is disabled),
+/// uses the ambient rayon pool with zero overhead when `max_parallel >= current_num_threads()`,
+/// and otherwise runs inside a bounded `max_parallel`-thread rayon pool to cap peak memory.
+#[cfg(feature = "parallel")]
+#[cfg(all(
+    feature = "std",
+    feature = "ssim2-loop",
+    feature = "__internal_recon_hook"
+))]
+pub fn parallel_map_bounded<T, F>(n: usize, max_parallel: usize, f: F) -> Vec<T>
+where
+    T: Send,
+    F: Fn(usize) -> T + Send + Sync,
+{
+    if max_parallel <= 1 || n <= 1 {
+        return (0..n).map(f).collect();
+    }
+    if max_parallel >= rayon::current_num_threads() {
+        return parallel_map(n, f);
+    }
+    use rayon::prelude::*;
+    if let Ok(pool) = rayon::ThreadPoolBuilder::new()
+        .num_threads(max_parallel)
+        .build()
+    {
+        pool.install(|| (0..n).into_par_iter().map(f).collect())
+    } else {
+        (0..n).map(f).collect()
+    }
+}
+
+/// Sequential fallback for [`parallel_map_bounded`].
+#[cfg(not(feature = "parallel"))]
+#[cfg(all(
+    feature = "std",
+    feature = "ssim2-loop",
+    feature = "__internal_recon_hook"
+))]
+pub fn parallel_map_bounded<T, F>(n: usize, _max_parallel: usize, f: F) -> Vec<T>
+where
+    F: Fn(usize) -> T,
+{
+    (0..n).map(f).collect()
+}
+
 /// Like [`parallel_map`], but `f` also receives a `&mut` scratch value built
 /// by `init`. Scratch is created once per rayon worker (via `map_init`) rather
 /// than once per item, so hot loops can reuse heap buffers instead of

@@ -236,7 +236,7 @@ fn explicit_blend_policy_mode_and_entry_matrix() {
                                     [
                                         ProgressiveMode::Single,
                                         ProgressiveMode::QuantizedAcFullAc,
-                                        ProgressiveMode::DcVlfLfAc,
+                                        ProgressiveMode::Quantized3Pass,
                                     ][shape % 3],
                                 )
                                 .with_gaborish(false)

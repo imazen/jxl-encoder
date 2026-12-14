@@ -223,7 +223,7 @@ fn run(lossless: bool) {
                                 [
                                     ProgressiveMode::Single,
                                     ProgressiveMode::QuantizedAcFullAc,
-                                    ProgressiveMode::DcVlfLfAc,
+                                    ProgressiveMode::Quantized3Pass,
                                 ][variant % 3],
                             );
                         let bytes = cfg.encode(&source, w, h, PixelLayout::Rgba8).unwrap();

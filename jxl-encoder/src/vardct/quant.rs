@@ -10,7 +10,9 @@
 
 // Ported float constants from C++ - exact values are intentional for parity.
 
+#![allow(clippy::needless_range_loop)]
 use alloc::boxed::Box;
+use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use once_cell::race::OnceBox;
@@ -19,8 +21,9 @@ use once_cell::race::OnceBox;
 /// 0 = DCT8 (8x8), 1 = DCT16X8, 2 = DCT8X16, 3 = DCT16X16, 4 = DCT32X32,
 /// 5 = DCT4X8, 6 = DCT8X4, 7 = DCT4X4, 8 = IDENTITY, 9 = DCT2X2,
 /// 10 = DCT32X16, 11 = DCT16X32, 12 = AFV0, 13 = AFV1, 14 = AFV2, 15 = AFV3,
-/// 16 = DCT64X64, 17 = DCT64X32, 18 = DCT32X64
-pub const NUM_VALID_STRATEGIES: usize = 19;
+/// 16 = DCT64X64, 17 = DCT64X32, 18 = DCT32X64, 19 = DCT32X8, 20 = DCT8X32,
+/// 21 = DCT128X128, 22 = DCT128X64, 23 = DCT64X128
+pub const NUM_VALID_STRATEGIES: usize = 24;
 
 /// Inverse DC quantization constants per channel (X, Y, B).
 /// These are the denominators for DC quantization.
@@ -210,6 +213,44 @@ pub(crate) const DCT32X32_BAND_PARAMS: [[f64; 8]; 3] = [
     ],
 ];
 
+/// DCT8X32/DCT32X8 band parameters from JXL spec / zenjxl-decoder quant_weights.rs:523-558.
+/// 8 distance bands per channel (8 rows x 32 cols). Used for both DCT32X8 and DCT8X32.
+pub(crate) const DCT32X8_BAND_PARAMS: [[f64; 8]; 3] = [
+    // X channel
+    [
+        16283.2494710648897,
+        -1.7812845336559429,
+        -1.6309059012653515,
+        -1.0382179034313539,
+        -0.85,
+        -0.7,
+        -0.9,
+        -1.2360638576849587,
+    ],
+    // Y channel
+    [
+        5089.15750884921511936,
+        -0.320049391452786891,
+        -0.35362849922161446,
+        -0.30340000000000003,
+        -0.61,
+        -0.5,
+        -0.5,
+        -0.6,
+    ],
+    // B channel
+    [
+        3397.77603275308720128,
+        -0.321327362693153371,
+        -0.34507619223117997,
+        -0.70340000000000003,
+        -0.9,
+        -1.0,
+        -1.0,
+        -1.1754605576265209,
+    ],
+];
+
 /// DCT16X32 band parameters from jxl-rs quant_weights.rs:561-590 (Dct16x32 case).
 /// 8 distance bands per channel. Used for both DCT32X16 and DCT16X32.
 pub(crate) const DCT16X32_BAND_PARAMS: [[f64; 8]; 3] = [
@@ -313,6 +354,82 @@ pub(crate) const DCT32X64_BAND_PARAMS: [[f64; 8]; 3] = [
     ],
     // B channel (0.65 * 4492.2486445538634 = 2919.961...)
     [2919.961618960011, -1.2, -1.2, -0.8, -0.7, -0.7, -0.4, -0.5],
+];
+
+/// DCT128X128 band parameters (ISO/IEC 18181-1 / `zenjxl-decoder` slot 13).
+/// 8 distance bands per channel.
+pub(crate) const DCT128X128_BAND_PARAMS: [[f64; 8]; 3] = [
+    // X channel (1.8 * 26629.073922049845)
+    [
+        1.8 * 26629.073922049845,
+        -1.025,
+        -0.78,
+        -0.65012,
+        -0.19041574084286472,
+        -0.20819395464,
+        -0.421064,
+        -0.32733845535848671,
+    ],
+    // Y channel (1.8 * 9311.3238710010046)
+    [
+        1.8 * 9311.3238710010046,
+        -0.3041958212306401,
+        -0.3633036457487539,
+        -0.35660379990111464,
+        -0.3443074455424403,
+        -0.33699592683512467,
+        -0.30180866526242109,
+        -0.27321683125358037,
+    ],
+    // B channel (1.8 * 4992.2486445538634)
+    [
+        1.8 * 4992.2486445538634,
+        -1.2,
+        -1.2,
+        -0.8,
+        -0.7,
+        -0.7,
+        -0.4,
+        -0.5,
+    ],
+];
+
+/// DCT64X128/DCT128X64 band parameters (ISO/IEC 18181-1 / `zenjxl-decoder` slot 14).
+/// 8 distance bands per channel. Used for both DCT128X64 and DCT64X128.
+pub(crate) const DCT64X128_BAND_PARAMS: [[f64; 8]; 3] = [
+    // X channel (1.3 * 23629.073922049845)
+    [
+        1.3 * 23629.073922049845,
+        -1.025,
+        -0.78,
+        -0.65012,
+        -0.19041574084286472,
+        -0.20819395464,
+        -0.421064,
+        -0.32733845535848671,
+    ],
+    // Y channel (1.3 * 8611.3238710010046)
+    [
+        1.3 * 8611.3238710010046,
+        -0.3041958212306401,
+        -0.3633036457487539,
+        -0.35660379990111464,
+        -0.3443074455424403,
+        -0.33699592683512467,
+        -0.30180866526242109,
+        -0.27321683125358037,
+    ],
+    // B channel (1.3 * 4492.2486445538634)
+    [
+        1.3 * 4492.2486445538634,
+        -1.2,
+        -1.2,
+        -0.8,
+        -0.7,
+        -0.7,
+        -0.4,
+        -0.5,
+    ],
 ];
 
 /// DCT4X8 band parameters from jxl-oxide dequant.rs:44-48.
@@ -452,6 +569,24 @@ fn quant_weights_dct32x32() -> &'static [f32] {
     })
 }
 
+/// DCT8x32/DCT32x8 quantization weights (768 floats: 256 per channel).
+/// Used for both DCT32X8 (raw strategy 19) and DCT8X32 (raw strategy 20).
+static QUANT_WEIGHTS_DCT32X8: OnceBox<Vec<f32>> = OnceBox::new();
+fn quant_weights_dct32x8() -> &'static [f32] {
+    QUANT_WEIGHTS_DCT32X8.get_or_init(|| {
+        Box::new(generate_dct_quant_weights_rect(
+            8,
+            32,
+            &[
+                &DCT32X8_BAND_PARAMS[0],
+                &DCT32X8_BAND_PARAMS[1],
+                &DCT32X8_BAND_PARAMS[2],
+            ],
+            8,
+        ))
+    })
+}
+
 /// DCT16x32/DCT32x16 quantization weights (1536 floats: 512 per channel).
 /// Used for both DCT32X16 (raw strategy 10) and DCT16X32 (raw strategy 11).
 static QUANT_WEIGHTS_DCT16X32: OnceBox<Vec<f32>> = OnceBox::new();
@@ -499,6 +634,41 @@ fn quant_weights_dct32x64() -> &'static [f32] {
                 &DCT32X64_BAND_PARAMS[0],
                 &DCT32X64_BAND_PARAMS[1],
                 &DCT32X64_BAND_PARAMS[2],
+            ],
+            8,
+        ))
+    })
+}
+
+/// DCT128x128 quantization weights (49152 floats: 16384 per channel).
+static QUANT_WEIGHTS_DCT128X128: OnceBox<Vec<f32>> = OnceBox::new();
+fn quant_weights_dct128x128() -> &'static [f32] {
+    QUANT_WEIGHTS_DCT128X128.get_or_init(|| {
+        Box::new(generate_dct_quant_weights_rect(
+            128,
+            128,
+            &[
+                &DCT128X128_BAND_PARAMS[0],
+                &DCT128X128_BAND_PARAMS[1],
+                &DCT128X128_BAND_PARAMS[2],
+            ],
+            8,
+        ))
+    })
+}
+
+/// DCT64x128/DCT128x64 quantization weights (24576 floats: 8192 per channel).
+/// Used for both DCT128X64 (raw strategy 22) and DCT64X128 (raw strategy 23).
+static QUANT_WEIGHTS_DCT64X128: OnceBox<Vec<f32>> = OnceBox::new();
+fn quant_weights_dct64x128() -> &'static [f32] {
+    QUANT_WEIGHTS_DCT64X128.get_or_init(|| {
+        Box::new(generate_dct_quant_weights_rect(
+            64,
+            128,
+            &[
+                &DCT64X128_BAND_PARAMS[0],
+                &DCT64X128_BAND_PARAMS[1],
+                &DCT64X128_BAND_PARAMS[2],
             ],
             8,
         ))
@@ -977,7 +1147,7 @@ fn get_quant_weights_lj(
 /// DCT4X8 band params with libjxl's exact literals (quant_weights.cc:808-827).
 /// The production `DCT4X8_BAND_PARAMS` are truncated to ~7 digits, which is
 /// a real f32-ulp difference in `bands[0]` and the mult chain.
-const DCT4X8_BAND_PARAMS_LJ: [[f64; 4]; 3] = [
+pub(in crate::vardct) const DCT4X8_BAND_PARAMS_LJ: [[f64; 4]; 3] = [
     [
         2198.050556016380522,
         -0.96269623020744692,
@@ -1212,16 +1382,21 @@ static LJ_INV_DCT16X32: OnceBox<Vec<f32>> = OnceBox::new();
 static LJ_INV_AFV: OnceBox<Vec<f32>> = OnceBox::new();
 static LJ_INV_DCT64X64: OnceBox<Vec<f32>> = OnceBox::new();
 static LJ_INV_DCT32X64: OnceBox<Vec<f32>> = OnceBox::new();
+static LJ_INV_DCT32X8: OnceBox<Vec<f32>> = OnceBox::new();
+static LJ_INV_DCT128X128: OnceBox<Vec<f32>> = OnceBox::new();
+static LJ_INV_DCT64X128: OnceBox<Vec<f32>> = OnceBox::new();
 
 /// Canonical LLF region (xs, ys) per strategy — post-`CoefficientLayout`
 /// (xs >= ys) block coverage. libjxl `ComputeQuantTable` zeroes
 /// `inv_table[c][y * 8*xs + x]` for y < ys, x < xs after computing
 /// `table = 1/inv`, so the DC/LLF positions never quantize but still
 /// dequantize with finite weights.
-const LJ_LLF_XS: [usize; NUM_VALID_STRATEGIES] =
-    [1, 2, 2, 2, 4, 1, 1, 1, 1, 1, 4, 4, 1, 1, 1, 1, 8, 8, 8];
-const LJ_LLF_YS: [usize; NUM_VALID_STRATEGIES] =
-    [1, 1, 1, 2, 4, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 1, 8, 4, 4];
+const LJ_LLF_XS: [usize; NUM_VALID_STRATEGIES] = [
+    1, 2, 2, 2, 4, 1, 1, 1, 1, 1, 4, 4, 1, 1, 1, 1, 8, 8, 8, 4, 4, 16, 16, 16,
+];
+const LJ_LLF_YS: [usize; NUM_VALID_STRATEGIES] = [
+    1, 1, 1, 2, 4, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 1, 8, 4, 4, 1, 1, 16, 8, 8,
+];
 
 /// Generated libjxl `weights` for a strategy (pre-LLF-zeroing) — the raw
 /// `GetQuantWeights`/`ComputeQuantTable` output used for both tables.
@@ -1309,6 +1484,42 @@ fn generate_weights_lj_full(strategy: usize) -> &'static [f32] {
                 8,
             ))
         }),
+        19 | 20 => LJ_INV_DCT32X8.get_or_init(|| {
+            Box::new(get_quant_weights_lj(
+                8,
+                32,
+                &[
+                    &DCT32X8_BAND_PARAMS[0],
+                    &DCT32X8_BAND_PARAMS[1],
+                    &DCT32X8_BAND_PARAMS[2],
+                ],
+                8,
+            ))
+        }),
+        21 => LJ_INV_DCT128X128.get_or_init(|| {
+            Box::new(get_quant_weights_lj(
+                128,
+                128,
+                &[
+                    &DCT128X128_BAND_PARAMS[0],
+                    &DCT128X128_BAND_PARAMS[1],
+                    &DCT128X128_BAND_PARAMS[2],
+                ],
+                8,
+            ))
+        }),
+        22 | 23 => LJ_INV_DCT64X128.get_or_init(|| {
+            Box::new(get_quant_weights_lj(
+                64,
+                128,
+                &[
+                    &DCT64X128_BAND_PARAMS[0],
+                    &DCT64X128_BAND_PARAMS[1],
+                    &DCT64X128_BAND_PARAMS[2],
+                ],
+                8,
+            ))
+        }),
         _ => unreachable!("Invalid strategy: {}", strategy),
     }
 }
@@ -1318,27 +1529,8 @@ fn generate_weights_lj_full(strategy: usize) -> &'static [f32] {
 /// (`ComputeQuantTable`'s post-pass), so DC/LLF positions quantize to 0.
 #[inline]
 pub fn inv_dequant_matrix_lj(strategy: usize, channel: usize) -> &'static [f32] {
-    static CACHE: [OnceBox<Vec<f32>>; NUM_VALID_STRATEGIES] = [
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-    ];
+    static CACHE: [OnceBox<Vec<f32>>; NUM_VALID_STRATEGIES] =
+        [const { OnceBox::new() }; NUM_VALID_STRATEGIES];
     let per_ch = WEIGHT_SIZES[strategy];
     let full = CACHE[strategy].get_or_init(|| {
         let mut t = generate_weights_lj_full(strategy).to_vec();
@@ -1363,27 +1555,8 @@ pub fn inv_dequant_matrix_lj(strategy: usize, channel: usize) -> &'static [f32] 
 /// region of the inverse table is zeroed).
 #[inline]
 pub fn dequant_matrix_lj(strategy: usize, channel: usize) -> &'static [f32] {
-    static CACHE: [OnceBox<Vec<f32>>; NUM_VALID_STRATEGIES] = [
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-        OnceBox::new(),
-    ];
+    static CACHE: [OnceBox<Vec<f32>>; NUM_VALID_STRATEGIES] =
+        [const { OnceBox::new() }; NUM_VALID_STRATEGIES];
     let per_ch = WEIGHT_SIZES[strategy];
     let full = CACHE[strategy].get_or_init(|| {
         let inv = generate_weights_lj_full(strategy);
@@ -1394,7 +1567,8 @@ pub fn dequant_matrix_lj(strategy: usize, channel: usize) -> &'static [f32] {
 
 /// Per-channel weight count for each strategy.
 pub(super) const WEIGHT_SIZES: [usize; NUM_VALID_STRATEGIES] = [
-    64, 128, 128, 256, 1024, 64, 64, 64, 64, 64, 512, 512, 64, 64, 64, 64, 4096, 2048, 2048,
+    64, 128, 128, 256, 1024, 64, 64, 64, 64, 64, 512, 512, 64, 64, 64, 64, 4096, 2048, 2048, 256,
+    256, 16384, 8192, 8192,
 ];
 
 /// Get the full quant weight table for a strategy (all 3 channels concatenated).
@@ -1414,6 +1588,9 @@ pub(super) fn quant_weights_full(strategy: usize) -> &'static [f32] {
         12..=15 => quant_weights_afv(),
         16 => quant_weights_dct64x64(),
         17 | 18 => quant_weights_dct32x64(),
+        19 | 20 => quant_weights_dct32x8(),
+        21 => quant_weights_dct128x128(),
+        22 | 23 => quant_weights_dct64x128(),
         _ => unreachable!("Invalid strategy: {}", strategy),
     }
 }
@@ -1469,6 +1646,9 @@ static DEQUANT_WEIGHTS_DCT16X32: OnceBox<Vec<f32>> = OnceBox::new();
 static DEQUANT_WEIGHTS_AFV: OnceBox<Vec<f32>> = OnceBox::new();
 static DEQUANT_WEIGHTS_DCT64X64: OnceBox<Vec<f32>> = OnceBox::new();
 static DEQUANT_WEIGHTS_DCT32X64: OnceBox<Vec<f32>> = OnceBox::new();
+static DEQUANT_WEIGHTS_DCT32X8: OnceBox<Vec<f32>> = OnceBox::new();
+static DEQUANT_WEIGHTS_DCT128X128: OnceBox<Vec<f32>> = OnceBox::new();
+static DEQUANT_WEIGHTS_DCT64X128: OnceBox<Vec<f32>> = OnceBox::new();
 
 /// Get the full dequant weight table for a strategy (all 3 channels concatenated).
 #[inline]
@@ -1487,6 +1667,9 @@ pub(super) fn dequant_weights_full(strategy: usize) -> &'static [f32] {
         12..=15 => DEQUANT_WEIGHTS_AFV.get_or_init(|| Box::new(generate_dequant_weights(12))),
         16 => DEQUANT_WEIGHTS_DCT64X64.get_or_init(|| Box::new(generate_dequant_weights(16))),
         17 | 18 => DEQUANT_WEIGHTS_DCT32X64.get_or_init(|| Box::new(generate_dequant_weights(17))),
+        19 | 20 => DEQUANT_WEIGHTS_DCT32X8.get_or_init(|| Box::new(generate_dequant_weights(19))),
+        21 => DEQUANT_WEIGHTS_DCT128X128.get_or_init(|| Box::new(generate_dequant_weights(21))),
+        22 | 23 => DEQUANT_WEIGHTS_DCT64X128.get_or_init(|| Box::new(generate_dequant_weights(22))),
         _ => unreachable!("Invalid strategy: {}", strategy),
     }
 }
@@ -1549,6 +1732,851 @@ pub fn dequantize_coeff(
 ) -> f32 {
     let weight = quant_weights(strategy, channel)[coeff_idx];
     (qcoeff as f32) * weight * inv_global_scale
+}
+
+// =============================================================================
+// Custom Mode-6 (radial distance bands) DequantMatrices (ISO/IEC 18181-1)
+// =============================================================================
+
+/// Number of JXL `QuantTable` slots in the `HfGlobal.DequantMatrices` header.
+pub(crate) const NUM_QUANT_TABLE_SLOTS: usize = 17;
+
+#[cfg(all(
+    feature = "std",
+    feature = "ssim2-loop",
+    feature = "__internal_recon_hook"
+))]
+pub(in crate::vardct) mod luma64_matrix;
+
+/// The radial distance-band payload shared by Mode 6 and the DCT4X8 mode.
+#[derive(Debug, Clone)]
+pub(crate) struct Mode6SlotParams {
+    pub(crate) num_bands: usize,
+    /// Exact IEEE-754 F16 bits written to the bitstream (3 channels × up to 8 bands).
+    pub(crate) f16_bits: [[u16; 8]; 3],
+    /// Exact F16-roundtripped decoder parameters (`params[c][0]` already multiplied by 64).
+    pub(crate) params: [[f32; 8]; 3],
+}
+
+impl Mode6SlotParams {
+    /// Build a Mode-6 slot preserving libjxl's exact band count (`def[0].len() <= 8`),
+    /// cleanly scaling/tilting/flattening/shaping the physical-frequency radial curve.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn from_libjxl_scaled(
+        def: [&[f64]; 3],
+        scale: [f32; 3],
+        tilt: [f32; 3],
+        mid_bump: [f32; 3],
+        flatten_pow: [f32; 3],
+        lf_boost: [f32; 3],
+        hf_knee_drop: [f32; 3],
+    ) -> Self {
+        let max_nb = if super::tuning_policy::ssim2_knobs().mode6_keep_bands {
+            8
+        } else {
+            6
+        };
+        let nb = def[0].len().clamp(2, max_nb);
+        let mut f16_bits = [[0u16; 8]; 3];
+        let mut params = [[0.0f32; 8]; 3];
+
+        for c in 0..3 {
+            let src = def[c];
+            let def_nb = src.len();
+            let mut def_bands = vec![0.0f64; def_nb];
+            def_bands[0] = src[0];
+            for i in 1..def_nb {
+                def_bands[i] = def_bands[i - 1] * band_mult(src[i]);
+            }
+
+            let mut target = [0.0f64; 8];
+            let fp = flatten_pow[c] as f64;
+            for k in 0..nb {
+                let u = k as f64 / (nb - 1) as f64;
+                let raw_base = interpolate_band(u * (def_nb - 1) as f64, &def_bands);
+                let base = if (fp - 1.0).abs() < 1e-6 {
+                    raw_base
+                } else {
+                    def_bands[0] * (raw_base / def_bands[0].max(1e-9)).max(1e-6).powf(fp)
+                };
+                let sin_u = (core::f64::consts::PI * u).sin();
+                // Concave SSIM2 spectral shaping: protect s2/s3 LF bump around u=0.22,
+                // roll off s0 Nyquist above u=0.35 without touching s2/s3!
+                let lf_term = if k > 0 && lf_boost[c] != 0.0 {
+                    let du = (u - 0.22) / 0.16;
+                    (lf_boost[c] as f64) * (-du * du).exp()
+                } else {
+                    0.0
+                };
+                let hf_knee = if c == 2 { 0.14 } else { 0.35 };
+                let hf_term = if u > hf_knee && hf_knee_drop[c] != 0.0 {
+                    let t = (u - hf_knee) / (1.0 - hf_knee);
+                    -(hf_knee_drop[c] as f64) * t * t
+                } else {
+                    0.0
+                };
+                let exp2_arg =
+                    (tilt[c] as f64) * u + (mid_bump[c] as f64) * sin_u + lf_term + hf_term;
+                let val = base * (scale[c] as f64) * 2.0f64.powf(exp2_arg);
+                target[k] = val.clamp(0.5, 4_000_000.0);
+            }
+
+            let b0 = crate::f16::f32_to_f16_bits((target[0] / 64.0) as f32)
+                .expect("mode6 band[0]/64 must fit in F16");
+            f16_bits[c][0] = b0;
+            let mut cur = (crate::f16::f16_bits_to_f32(b0) * 64.0) as f64;
+            params[c][0] = cur as f32;
+
+            for k in 1..nb {
+                let ratio = (target[k] / cur.max(1e-6)).clamp(1.0 / 60.0, 60.0);
+                let raw_p = if ratio >= 1.0 {
+                    ratio - 1.0
+                } else {
+                    1.0 - 1.0 / ratio
+                };
+                let bk = crate::f16::f32_to_f16_bits(raw_p as f32)
+                    .expect("mode6 band mult must fit in F16");
+                f16_bits[c][k] = bk;
+                let pk = crate::f16::f16_bits_to_f32(bk);
+                params[c][k] = pk;
+                let m = if pk > 0.0 {
+                    1.0 + pk as f64
+                } else {
+                    1.0 / (1.0 - pk as f64)
+                };
+                cur *= m;
+            }
+        }
+
+        Self {
+            num_bands: nb,
+            f16_bits,
+            params,
+        }
+    }
+
+    /// Build a Mode-6 slot from piecewise-linear log2 multipliers at physical
+    /// normalized radial knots `u_knots` (`[0.0, 0.25, 0.50, 0.75, 1.0]` for Y;
+    /// `[0.0, 0.50, 1.0]` for X; `[0.0, 0.35, 1.0]` for B), multiplied by `slot_scale`
+    /// and tilted by `dist_slope * u * d_log`.
+    pub(crate) fn from_libjxl_knots(
+        def: [&[f64]; 3],
+        y_knots: [f32; 5],
+        x_knots: [f32; 3],
+        b_knots: [f32; 3],
+        slot_scale: f32,
+        dist_slope: [f32; 3],
+        d_log: f64,
+    ) -> Self {
+        let max_nb = if super::tuning_policy::ssim2_knobs().mode6_keep_bands {
+            8
+        } else {
+            6
+        };
+        let nb = def[0].len().clamp(2, max_nb);
+        let mut f16_bits = [[0u16; 8]; 3];
+        let mut params = [[0.0f32; 8]; 3];
+
+        let eval_pwl = |u: f64, xs: &[f64], ys: &[f32]| -> f64 {
+            let n = xs.len();
+            if u <= xs[0] {
+                return ys[0] as f64;
+            }
+            for i in 0..(n - 1) {
+                if u <= xs[i + 1] {
+                    let t = (u - xs[i]) / (xs[i + 1] - xs[i]);
+                    return ys[i] as f64 + t * (ys[i + 1] - ys[i]) as f64;
+                }
+            }
+            ys[n - 1] as f64
+        };
+
+        let ux: [f64; 3] = [0.0, 0.50, 1.0];
+        let uy: [f64; 5] = [0.0, 0.25, 0.50, 0.75, 1.0];
+        let ub: [f64; 3] = [0.0, 0.35, 1.0];
+
+        for c in 0..3 {
+            let src = def[c];
+            let def_nb = src.len();
+            let mut def_bands = vec![0.0f64; def_nb];
+            def_bands[0] = src[0];
+            for i in 1..def_nb {
+                def_bands[i] = def_bands[i - 1] * band_mult(src[i]);
+            }
+
+            let mut target = [0.0f64; 8];
+            for k in 0..nb {
+                let u = k as f64 / (nb - 1) as f64;
+                let base = interpolate_band(u * (def_nb - 1) as f64, &def_bands);
+                let knot_log2 = match c {
+                    0 => eval_pwl(u, &ux, &x_knots),
+                    1 => eval_pwl(u, &uy, &y_knots),
+                    _ => eval_pwl(u, &ub, &b_knots),
+                };
+                let dist_term = (dist_slope[c] as f64) * u * d_log;
+                let val = base * (slot_scale as f64) * 2.0f64.powf(knot_log2 + dist_term);
+                target[k] = val.clamp(0.5, 4_000_000.0);
+            }
+
+            let b0 = crate::f16::f32_to_f16_bits((target[0] / 64.0) as f32)
+                .expect("mode6 band[0]/64 must fit in F16");
+            f16_bits[c][0] = b0;
+            let mut cur = (crate::f16::f16_bits_to_f32(b0) * 64.0) as f64;
+            params[c][0] = cur as f32;
+
+            for k in 1..nb {
+                let ratio = (target[k] / cur.max(1e-6)).clamp(1.0 / 60.0, 60.0);
+                let raw_p = if ratio >= 1.0 {
+                    ratio - 1.0
+                } else {
+                    1.0 - 1.0 / ratio
+                };
+                let bk = crate::f16::f32_to_f16_bits(raw_p as f32)
+                    .expect("mode6 band mult must fit in F16");
+                f16_bits[c][k] = bk;
+                let pk = crate::f16::f16_bits_to_f32(bk);
+                params[c][k] = pk;
+                let m = if pk > 0.0 {
+                    1.0 + pk as f64
+                } else {
+                    1.0 / (1.0 - pk as f64)
+                };
+                cur *= m;
+            }
+        }
+
+        Self {
+            num_bands: nb,
+            f16_bits,
+            params,
+        }
+    }
+}
+
+/// Decoder-exact `f32` radial band interpolation matching `zenjxl-decoder` / `jxl-oxide`.
+fn compute_radial_tables_f32<const INVERSE_FROM_STEP: bool>(
+    rows: usize,
+    cols: usize,
+    slot: &Mode6SlotParams,
+) -> ([Vec<f32>; 3], [Vec<f32>; 3]) {
+    let num = rows * cols;
+    let mut qw = [vec![0.0f32; num], vec![0.0f32; num], vec![0.0f32; num]];
+    let mut dw = [vec![0.0f32; num], vec![0.0f32; num], vec![0.0f32; num]];
+    let nb = slot.num_bands;
+    let scale = (nb - 1) as f32 / (core::f32::consts::SQRT_2 + 1e-6);
+    let rcpcol = scale / (cols - 1) as f32;
+    let rcprow = scale / (rows - 1) as f32;
+
+    for c in 0..3 {
+        let mut bands = [0.0f32; 8];
+        bands[0] = slot.params[c][0];
+        for i in 1..nb {
+            let v = slot.params[c][i];
+            let m = if v > 0.0 { 1.0 + v } else { 1.0 / (1.0 - v) };
+            bands[i] = bands[i - 1] * m;
+        }
+        for y in 0..rows {
+            let dy = y as f32 * rcprow;
+            let dy2 = dy * dy;
+            for x in 0..cols {
+                let dx = x as f32 * rcpcol;
+                let dist = (dx * dx + dy2).sqrt();
+                let weight = if nb == 1 {
+                    bands[0]
+                } else {
+                    let idx_f = dist.floor();
+                    let idx = (idx_f as usize).min(nb - 2);
+                    let frac = dist - idx as f32;
+                    let a = bands[idx];
+                    let b = bands[idx + 1];
+                    (b / a).powf(frac) * a
+                };
+                // Quantization multiplies by the inverse of the decoded step.
+                // ExtraSlow takes that reciprocal after rounding the step to f32.
+                let idx = y * cols + x;
+                let step = weight.recip();
+                qw[c][idx] = step;
+                dw[c][idx] = if INVERSE_FROM_STEP {
+                    step.recip()
+                } else {
+                    weight
+                };
+            }
+        }
+    }
+    (qw, dw)
+}
+
+const DCT4X8_TABLE_SLOT: usize = 9;
+
+/// Custom JXL `DequantMatrices` carrying both radial wire params and precomputed
+/// encoder/decoder-matched weight tables.
+#[derive(Debug, Clone)]
+pub(crate) struct CustomDequantTables {
+    pub(crate) slots: [Option<Mode6SlotParams>; NUM_QUANT_TABLE_SLOTS],
+    pub(crate) quant_w: [[Option<Vec<f32>>; 3]; NUM_VALID_STRATEGIES],
+    pub(crate) dequant_w: [[Option<Vec<f32>>; 3]; NUM_VALID_STRATEGIES],
+    /// Concatenated 3-channel tables matching `quant_weights_full`/`dequant_weights_full`.
+    pub(crate) quant_w_full: [Option<Vec<f32>>; NUM_VALID_STRATEGIES],
+    pub(crate) dequant_w_full: [Option<Vec<f32>>; NUM_VALID_STRATEGIES],
+}
+
+impl CustomDequantTables {
+    pub(crate) fn from_slots(slots: [Option<Mode6SlotParams>; NUM_QUANT_TABLE_SLOTS]) -> Self {
+        Self::from_radial_slots::<false>(slots)
+    }
+
+    /// ExtraSlow quantizes AC with the reciprocal of the rounded decoding step.
+    #[cfg(feature = "std")]
+    pub(in crate::vardct) fn from_adaptive_slots(
+        slots: [Option<Mode6SlotParams>; NUM_QUANT_TABLE_SLOTS],
+    ) -> Self {
+        Self::from_radial_slots::<true>(slots)
+    }
+
+    fn from_radial_slots<const INVERSE_FROM_STEP: bool>(
+        slots: [Option<Mode6SlotParams>; NUM_QUANT_TABLE_SLOTS],
+    ) -> Self {
+        let mut quant_w: [[Option<Vec<f32>>; 3]; NUM_VALID_STRATEGIES] =
+            core::array::from_fn(|_| [None, None, None]);
+        let mut dequant_w: [[Option<Vec<f32>>; 3]; NUM_VALID_STRATEGIES] =
+            core::array::from_fn(|_| [None, None, None]);
+        let mut quant_w_full: [Option<Vec<f32>>; NUM_VALID_STRATEGIES] =
+            core::array::from_fn(|_| None);
+        let mut dequant_w_full: [Option<Vec<f32>>; NUM_VALID_STRATEGIES] =
+            core::array::from_fn(|_| None);
+
+        // Mapping from JXL QuantTable slot -> (rows, cols, raw_strategy list).
+        let mappings: [(usize, usize, usize, &[usize]); 11] = [
+            (0, 8, 8, &[0]),                    // DCT8
+            (6, 8, 16, &[1, 2]),                // DCT16X8, DCT8X16
+            (7, 8, 32, &[19, 20]),              // DCT32X8, DCT8X32
+            (4, 16, 16, &[3]),                  // DCT16X16
+            (5, 32, 32, &[4]),                  // DCT32X32
+            (8, 16, 32, &[10, 11]),             // DCT32X16, DCT16X32
+            (DCT4X8_TABLE_SLOT, 4, 8, &[5, 6]), // DCT4X8, DCT8X4
+            (11, 64, 64, &[16]),                // DCT64X64
+            (12, 32, 64, &[17, 18]),            // DCT64X32, DCT32X64
+            (13, 128, 128, &[21]),              // DCT128X128
+            (14, 64, 128, &[22, 23]),           // DCT128X64, DCT64X128
+        ];
+
+        for &(slot_idx, rows, cols, strats) in &mappings {
+            if let Some(ref params) = slots[slot_idx] {
+                let (mut qw, mut dw) =
+                    compute_radial_tables_f32::<INVERSE_FROM_STEP>(rows, cols, params);
+                if slot_idx == DCT4X8_TABLE_SLOT {
+                    // The DCT4X8 mode stores weights in an 8×8 grid with
+                    // each radial row repeated. Its LLF multipliers are 1.
+                    for weights in qw.iter_mut().chain(&mut dw) {
+                        let mut expanded = Vec::with_capacity(2 * weights.len());
+                        for row in weights.chunks_exact(cols) {
+                            expanded.extend_from_slice(row);
+                            expanded.extend_from_slice(row);
+                        }
+                        *weights = expanded;
+                    }
+                }
+                let mut qf = Vec::with_capacity(3 * qw[0].len());
+                let mut df = Vec::with_capacity(3 * dw[0].len());
+                for c in 0..3 {
+                    qf.extend_from_slice(&qw[c]);
+                    df.extend_from_slice(&dw[c]);
+                }
+                for &st in strats {
+                    for c in 0..3 {
+                        quant_w[st][c] = Some(qw[c].clone());
+                        dequant_w[st][c] = Some(dw[c].clone());
+                    }
+                    quant_w_full[st] = Some(qf.clone());
+                    dequant_w_full[st] = Some(df.clone());
+                }
+            }
+        }
+
+        Self {
+            slots,
+            quant_w,
+            dequant_w,
+            quant_w_full,
+            dequant_w_full,
+        }
+    }
+
+    /// Write `DequantMatrices` header to bitstream (`all_default = 0` + 17 slot modes),
+    /// emitting custom tables only on slots whose bit is set in `active_slot_mask`.
+    /// Unused slots use the three-bit library default mode.
+    pub(crate) fn write_to_bitstream_masked(
+        &self,
+        active_slot_mask: u32,
+        writer: &mut crate::bit_writer::BitWriter,
+    ) -> crate::error::Result<()> {
+        let mut any_custom = false;
+        for (idx, slot) in self.slots.iter().enumerate() {
+            if slot.is_some() && (active_slot_mask & (1u32 << idx)) != 0 {
+                any_custom = true;
+                break;
+            }
+        }
+        if !any_custom {
+            writer.write(1, 1)?; // all_default = true (1 bit!)
+            return Ok(());
+        }
+        writer.write(1, 0)?; // all_default = false
+        for (idx, slot) in self.slots.iter().enumerate() {
+            match slot {
+                Some(p) if (active_slot_mask & (1u32 << idx)) != 0 => {
+                    if idx == DCT4X8_TABLE_SLOT {
+                        writer.write(3, 4)?; // DCT4X8
+                        for _ in 0..3 {
+                            writer.write(16, 0x3c00)?; // LLF multiplier 1.0
+                        }
+                    } else {
+                        writer.write(3, 6)?; // DCT radial distance bands
+                    }
+                    writer.write(4, (p.num_bands - 1) as u64)?;
+                    for c in 0..3 {
+                        for k in 0..p.num_bands {
+                            writer.write(16, p.f16_bits[c][k] as u64)?;
+                        }
+                    }
+                }
+                _ => {
+                    writer.write(3, 0)?; // mode 0 = Library default
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[inline]
+    pub(crate) fn quant_weights(&self, strategy: usize, channel: usize) -> &[f32] {
+        self.quant_w[strategy][channel]
+            .as_deref()
+            .unwrap_or_else(|| quant_weights(strategy, channel))
+    }
+
+    #[inline]
+    pub(crate) fn dequant_weights(&self, strategy: usize, channel: usize) -> &[f32] {
+        self.dequant_w[strategy][channel]
+            .as_deref()
+            .unwrap_or_else(|| dequant_weights(strategy, channel))
+    }
+
+    #[inline]
+    pub(crate) fn quant_weights_full(&self, strategy: usize) -> &[f32] {
+        self.quant_w_full[strategy]
+            .as_deref()
+            .unwrap_or_else(|| quant_weights_full(strategy))
+    }
+
+    #[inline]
+    pub(crate) fn dequant_weights_full(&self, strategy: usize) -> &[f32] {
+        self.dequant_w_full[strategy]
+            .as_deref()
+            .unwrap_or_else(|| dequant_weights_full(strategy))
+    }
+}
+
+/// Resolve `quant_weights` honoring optional custom Mode-6 dequant matrices.
+#[inline]
+pub(crate) fn quant_weights_for(
+    custom: Option<&CustomDequantTables>,
+    strategy: usize,
+    channel: usize,
+) -> &[f32] {
+    match custom {
+        Some(t) => t.quant_weights(strategy, channel),
+        None => quant_weights(strategy, channel),
+    }
+}
+
+/// Resolve `dequant_weights` honoring optional custom Mode-6 dequant matrices.
+#[inline]
+pub(crate) fn dequant_weights_for(
+    custom: Option<&CustomDequantTables>,
+    strategy: usize,
+    channel: usize,
+) -> &[f32] {
+    match custom {
+        Some(t) => t.dequant_weights(strategy, channel),
+        None => dequant_weights(strategy, channel),
+    }
+}
+
+/// Build custom Mode-6 radial `DequantMatrices` scaled/tilted/flattened/shaped from libjxl defaults.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_ssim2_custom_dequant(
+    scale: [f32; 3],
+    tilt: [f32; 3],
+    mid_bump: [f32; 3],
+    large_scale: [f32; 3],
+    large_tilt: [f32; 3],
+    flatten_pow: [f32; 3],
+    lf_boost: [f32; 3],
+    hf_knee_drop: [f32; 3],
+    distance: f32,
+    dist_adapt: f32,
+    scale_32x8: f32,
+    skip_dct64: bool,
+) -> Arc<CustomDequantTables> {
+    let mut slots: [Option<Mode6SlotParams>; NUM_QUANT_TABLE_SLOTS] =
+        core::array::from_fn(|_| None);
+    let d_fac = if dist_adapt != 0.0 {
+        ((distance.max(0.5) / 2.0).ln().max(0.0) * dist_adapt).clamp(0.0, 2.0)
+    } else {
+        0.0
+    };
+    let lf_eff = [
+        lf_boost[0] * (1.0 + 0.5 * d_fac),
+        lf_boost[1] * (1.0 + 0.5 * d_fac),
+        lf_boost[2] * (1.0 + 0.5 * d_fac),
+    ];
+    let hf_eff = [
+        hf_knee_drop[0] * (1.0 + d_fac),
+        hf_knee_drop[1] * (1.0 + d_fac),
+        hf_knee_drop[2] * (1.0 + d_fac),
+    ];
+    let ls = [
+        scale[0] * large_scale[0],
+        scale[1] * large_scale[1],
+        scale[2] * large_scale[2],
+    ];
+    let ls_32x8 = [ls[0] * scale_32x8, ls[1] * scale_32x8, ls[2] * scale_32x8];
+    let lt = [
+        tilt[0] + large_tilt[0],
+        tilt[1] + large_tilt[1],
+        tilt[2] + large_tilt[2],
+    ];
+
+    // Slot 0: DCT8 (8x8)
+    slots[0] = Some(Mode6SlotParams::from_libjxl_scaled(
+        [&DCT8_PARAMS[0], &DCT8_PARAMS[1], &DCT8_PARAMS[2]],
+        scale,
+        tilt,
+        mid_bump,
+        flatten_pow,
+        lf_eff,
+        hf_eff,
+    ));
+    // Slot 6: DCT16x8 / DCT8x16 (8x16)
+    slots[6] = Some(Mode6SlotParams::from_libjxl_scaled(
+        [&DCT16X8_PARAMS[0], &DCT16X8_PARAMS[1], &DCT16X8_PARAMS[2]],
+        [
+            scale[0] * large_scale[0].sqrt(),
+            scale[1] * large_scale[1].sqrt(),
+            scale[2] * large_scale[2].sqrt(),
+        ],
+        [
+            tilt[0] + 0.5 * large_tilt[0],
+            tilt[1] + 0.5 * large_tilt[1],
+            tilt[2] + 0.5 * large_tilt[2],
+        ],
+        mid_bump,
+        flatten_pow,
+        lf_eff,
+        hf_eff,
+    ));
+    // Slot 4: DCT16x16 (16x16)
+    slots[4] = Some(Mode6SlotParams::from_libjxl_scaled(
+        [
+            &DCT16X16_PARAMS[0],
+            &DCT16X16_PARAMS[1],
+            &DCT16X16_PARAMS[2],
+        ],
+        ls,
+        lt,
+        mid_bump,
+        flatten_pow,
+        lf_eff,
+        hf_eff,
+    ));
+    // Slot 7: DCT32x8 / DCT8x32 (8x32)
+    slots[7] = Some(Mode6SlotParams::from_libjxl_scaled(
+        [
+            &DCT32X8_BAND_PARAMS[0],
+            &DCT32X8_BAND_PARAMS[1],
+            &DCT32X8_BAND_PARAMS[2],
+        ],
+        ls_32x8,
+        lt,
+        mid_bump,
+        flatten_pow,
+        lf_eff,
+        hf_eff,
+    ));
+    // Slot 8: DCT32x16 / DCT16x32 (16x32)
+    slots[8] = Some(Mode6SlotParams::from_libjxl_scaled(
+        [
+            &DCT16X32_BAND_PARAMS[0],
+            &DCT16X32_BAND_PARAMS[1],
+            &DCT16X32_BAND_PARAMS[2],
+        ],
+        ls,
+        lt,
+        mid_bump,
+        flatten_pow,
+        lf_eff,
+        hf_eff,
+    ));
+    // Slot 5: DCT32x32 (32x32)
+    slots[5] = Some(Mode6SlotParams::from_libjxl_scaled(
+        [
+            &DCT32X32_BAND_PARAMS[0],
+            &DCT32X32_BAND_PARAMS[1],
+            &DCT32X32_BAND_PARAMS[2],
+        ],
+        ls,
+        lt,
+        mid_bump,
+        flatten_pow,
+        lf_eff,
+        hf_eff,
+    ));
+    if !skip_dct64 {
+        // Slot 11: DCT64x64 (64x64)
+        slots[11] = Some(Mode6SlotParams::from_libjxl_scaled(
+            [
+                &DCT64X64_BAND_PARAMS[0],
+                &DCT64X64_BAND_PARAMS[1],
+                &DCT64X64_BAND_PARAMS[2],
+            ],
+            ls,
+            lt,
+            mid_bump,
+            flatten_pow,
+            lf_eff,
+            hf_eff,
+        ));
+        // Slot 12: DCT64x32 / DCT32x64 (32x64)
+        slots[12] = Some(Mode6SlotParams::from_libjxl_scaled(
+            [
+                &DCT32X64_BAND_PARAMS[0],
+                &DCT32X64_BAND_PARAMS[1],
+                &DCT32X64_BAND_PARAMS[2],
+            ],
+            ls,
+            lt,
+            mid_bump,
+            flatten_pow,
+            lf_eff,
+            hf_eff,
+        ));
+        // Slot 13: DCT128x128 (128x128)
+        slots[13] = Some(Mode6SlotParams::from_libjxl_scaled(
+            [
+                &DCT128X128_BAND_PARAMS[0],
+                &DCT128X128_BAND_PARAMS[1],
+                &DCT128X128_BAND_PARAMS[2],
+            ],
+            ls,
+            lt,
+            mid_bump,
+            flatten_pow,
+            lf_eff,
+            hf_eff,
+        ));
+        // Slot 14: DCT128x64 / DCT64x128 (64x128)
+        slots[14] = Some(Mode6SlotParams::from_libjxl_scaled(
+            [
+                &DCT64X128_BAND_PARAMS[0],
+                &DCT64X128_BAND_PARAMS[1],
+                &DCT64X128_BAND_PARAMS[2],
+            ],
+            ls,
+            lt,
+            mid_bump,
+            flatten_pow,
+            lf_eff,
+            hf_eff,
+        ));
+    }
+    Arc::new(CustomDequantTables::from_slots(slots))
+}
+
+/// Bitmask of `QuantTable` slots actually referenced by `ac_strategy` so unused
+/// custom slots use the three-bit library default mode.
+pub(crate) fn active_slot_mask(ac_strategy: &super::ac_strategy::AcStrategyMap) -> u32 {
+    let mut mask = 0u32;
+    let w = ac_strategy.xsize_blocks;
+    let h = ac_strategy.ysize_blocks;
+    for by in 0..h {
+        for bx in 0..w {
+            if !ac_strategy.is_first(bx, by) {
+                continue;
+            }
+            mask |= matrix_slot_mask(ac_strategy.raw_strategy(bx, by));
+        }
+    }
+    mask
+}
+
+/// Bit of the signaled slot referenced by this transform.
+pub(in crate::vardct) fn matrix_slot_mask(raw: u8) -> u32 {
+    use super::ac_strategy::*;
+    let slot = match raw {
+        RAW_STRATEGY_DCT8 => 0,
+        RAW_STRATEGY_DCT16X8 | RAW_STRATEGY_DCT8X16 => 6,
+        RAW_STRATEGY_DCT16X16 => 4,
+        RAW_STRATEGY_DCT32X32 => 5,
+        RAW_STRATEGY_DCT4X8 | RAW_STRATEGY_DCT8X4 => DCT4X8_TABLE_SLOT,
+        RAW_STRATEGY_DCT32X16 | RAW_STRATEGY_DCT16X32 => 8,
+        RAW_STRATEGY_DCT64X64 => 11,
+        RAW_STRATEGY_DCT64X32 | RAW_STRATEGY_DCT32X64 => 12,
+        RAW_STRATEGY_DCT32X8 | RAW_STRATEGY_DCT8X32 => 7,
+        RAW_STRATEGY_DCT128X128 => 13,
+        RAW_STRATEGY_DCT128X64 | RAW_STRATEGY_DCT64X128 => 14,
+        _ => return 0,
+    };
+    1 << slot
+}
+
+/// Build clean-room per-size knot-interpolated Mode-6 `DequantMatrices` across all major
+/// DCT transform slots (`slot_scales = [DCT8, 16x8, 16x16, 32x8, 16x32, 32x32]`) with
+/// independent radial curves for `DCT8`, `DCT16` (`16x8/16x16`), and `DCT32` (`32x8/16x32/32x32`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_ssim2_persize_knot_dequant(
+    y_knots_8: [f32; 5],
+    y_knots_16: [f32; 5],
+    y_knots_32: [f32; 5],
+    x_knots: [f32; 3],
+    b_knots_8: [f32; 3],
+    b_knots_16: [f32; 3],
+    b_knots_32: [f32; 3],
+    slot_scales: [f32; 6],
+    dist_slope: [f32; 3],
+    distance: f32,
+    skip_dct64: bool,
+) -> Arc<CustomDequantTables> {
+    let mut slots: [Option<Mode6SlotParams>; NUM_QUANT_TABLE_SLOTS] =
+        core::array::from_fn(|_| None);
+    let d_log = (distance.max(0.5) as f64 / 2.0).ln().clamp(0.0, 2.5);
+
+    slots[0] = Some(Mode6SlotParams::from_libjxl_knots(
+        [&DCT8_PARAMS[0], &DCT8_PARAMS[1], &DCT8_PARAMS[2]],
+        y_knots_8,
+        x_knots,
+        b_knots_8,
+        slot_scales[0],
+        dist_slope,
+        d_log,
+    ));
+    slots[6] = Some(Mode6SlotParams::from_libjxl_knots(
+        [&DCT16X8_PARAMS[0], &DCT16X8_PARAMS[1], &DCT16X8_PARAMS[2]],
+        y_knots_16,
+        x_knots,
+        b_knots_16,
+        slot_scales[1],
+        dist_slope,
+        d_log,
+    ));
+    slots[4] = Some(Mode6SlotParams::from_libjxl_knots(
+        [
+            &DCT16X16_PARAMS[0],
+            &DCT16X16_PARAMS[1],
+            &DCT16X16_PARAMS[2],
+        ],
+        y_knots_16,
+        x_knots,
+        b_knots_16,
+        slot_scales[2],
+        dist_slope,
+        d_log,
+    ));
+    slots[7] = Some(Mode6SlotParams::from_libjxl_knots(
+        [
+            &DCT32X8_BAND_PARAMS[0],
+            &DCT32X8_BAND_PARAMS[1],
+            &DCT32X8_BAND_PARAMS[2],
+        ],
+        y_knots_32,
+        x_knots,
+        b_knots_32,
+        slot_scales[3],
+        dist_slope,
+        d_log,
+    ));
+    slots[8] = Some(Mode6SlotParams::from_libjxl_knots(
+        [
+            &DCT16X32_BAND_PARAMS[0],
+            &DCT16X32_BAND_PARAMS[1],
+            &DCT16X32_BAND_PARAMS[2],
+        ],
+        y_knots_32,
+        x_knots,
+        b_knots_32,
+        slot_scales[4],
+        dist_slope,
+        d_log,
+    ));
+    slots[5] = Some(Mode6SlotParams::from_libjxl_knots(
+        [
+            &DCT32X32_BAND_PARAMS[0],
+            &DCT32X32_BAND_PARAMS[1],
+            &DCT32X32_BAND_PARAMS[2],
+        ],
+        y_knots_32,
+        x_knots,
+        b_knots_32,
+        slot_scales[5],
+        dist_slope,
+        d_log,
+    ));
+    if !skip_dct64 {
+        slots[11] = Some(Mode6SlotParams::from_libjxl_knots(
+            [
+                &DCT64X64_BAND_PARAMS[0],
+                &DCT64X64_BAND_PARAMS[1],
+                &DCT64X64_BAND_PARAMS[2],
+            ],
+            y_knots_32,
+            x_knots,
+            b_knots_32,
+            slot_scales[5],
+            dist_slope,
+            d_log,
+        ));
+        slots[12] = Some(Mode6SlotParams::from_libjxl_knots(
+            [
+                &DCT32X64_BAND_PARAMS[0],
+                &DCT32X64_BAND_PARAMS[1],
+                &DCT32X64_BAND_PARAMS[2],
+            ],
+            y_knots_32,
+            x_knots,
+            b_knots_32,
+            slot_scales[5],
+            dist_slope,
+            d_log,
+        ));
+        slots[13] = Some(Mode6SlotParams::from_libjxl_knots(
+            [
+                &DCT128X128_BAND_PARAMS[0],
+                &DCT128X128_BAND_PARAMS[1],
+                &DCT128X128_BAND_PARAMS[2],
+            ],
+            y_knots_32,
+            x_knots,
+            b_knots_32,
+            slot_scales[5],
+            dist_slope,
+            d_log,
+        ));
+        slots[14] = Some(Mode6SlotParams::from_libjxl_knots(
+            [
+                &DCT64X128_BAND_PARAMS[0],
+                &DCT64X128_BAND_PARAMS[1],
+                &DCT64X128_BAND_PARAMS[2],
+            ],
+            y_knots_32,
+            x_knots,
+            b_knots_32,
+            slot_scales[5],
+            dist_slope,
+            d_log,
+        ));
+    }
+    Arc::new(CustomDequantTables::from_slots(slots))
 }
 
 #[cfg(test)]

@@ -15,6 +15,23 @@ use crate::entropy_coding::encode::{
 use crate::entropy_coding::token::Token;
 use crate::error::Result;
 
+#[derive(Clone, Copy)]
+pub(super) enum AcCodingMode {
+    Automatic,
+    #[cfg(all(
+        feature = "std",
+        feature = "ssim2-loop",
+        feature = "__internal_recon_hook"
+    ))]
+    Ans,
+    #[cfg(all(
+        feature = "std",
+        feature = "ssim2-loop",
+        feature = "__internal_recon_hook"
+    ))]
+    Prefix,
+}
+
 /// Create an AC strategy map forcing a specific strategy.
 pub(crate) fn force_strategy_map(
     xsize_blocks: usize,

@@ -327,7 +327,7 @@ pub(crate) mod gpu {
             // a per-distance JOD-target table at
             // `vardct/cvvdp_targets.rs` to handle this; Phase 3 ships
             // the mapping unchanged so smoke tests can run.
-            let jod = score_obj.value as f64;
+            let jod = score_obj.value;
             let score = (10.0_f64 - jod).clamp(0.0, 10.0);
 
             // Phase 8b: optional pre-renorm diffmap distribution dump.
@@ -397,7 +397,7 @@ pub(crate) mod cpu {
     //! ## API surface this wraps (zenmetrics master `da81694`+`a177c89`+`c3c56ee`)
     //!
     //! Agent A's `cvvdp-cpu` v0.0.1 exposes:
-    //! - [`cvvdp_cpu::Cvvdp::new`] / [`cvvdp_cpu::Cvvdp::with_geometry`]
+    //! - [`cvvdp::Cvvdp::new`] / [`cvvdp::Cvvdp::with_geometry`]
     //!   — construct a scorer for a fixed `(width, height)` with
     //!   per-call scratch.
     //! - sRGB-byte one-shots: `score` / `score_with_diffmap`.
@@ -426,7 +426,7 @@ pub(crate) mod cpu {
 
     use super::*;
 
-    use cvvdp_cpu::{Cvvdp, CvvdpParams};
+    use cvvdp::{Cvvdp, CvvdpParams};
 
     /// Pure-Rust CPU CVVDP backend. Wraps [`Cvvdp`] and feeds it
     /// linear-f32 planar input directly via the `score_from_linear_planes_*`
@@ -489,8 +489,8 @@ pub(crate) mod cpu {
         /// Phase 1 display-config backfill (2026-05-25): the
         /// `target_display` parameter selects both the
         /// `DisplayModel` AND the `DisplayGeometry` plumbed into
-        /// the underlying `cvvdp_cpu::Cvvdp` via
-        /// [`cvvdp_cpu::Cvvdp::with_geometry`]. Unlike the GPU backend,
+        /// the underlying `cvvdp::Cvvdp` via
+        /// [`cvvdp::Cvvdp::with_geometry`]. Unlike the GPU backend,
         /// the CPU backend CAN dispatch viewing geometry too — the
         /// upstream `with_geometry` constructor accepts both fields.
         pub(crate) fn try_new(
@@ -498,11 +498,39 @@ pub(crate) mod cpu {
             height: u32,
             target_display: crate::api::DisplayConfig,
         ) -> Option<Self> {
+            let gpu_display = target_display.display_model();
+            let display = cvvdp::params::DisplayModel {
+                y_peak: gpu_display.y_peak,
+                y_black: gpu_display.y_black,
+                y_refl: gpu_display.y_refl,
+                eotf: match gpu_display.eotf {
+                    cvvdp_gpu::params::Eotf::Srgb => cvvdp::params::Eotf::Srgb,
+                    cvvdp_gpu::params::Eotf::Pq => cvvdp::params::Eotf::Pq,
+                    cvvdp_gpu::params::Eotf::Hlg => cvvdp::params::Eotf::Hlg,
+                    cvvdp_gpu::params::Eotf::Linear => cvvdp::params::Eotf::Linear,
+                    cvvdp_gpu::params::Eotf::Bt1886 => cvvdp::params::Eotf::Bt1886,
+                    cvvdp_gpu::params::Eotf::Gamma(gamma) => cvvdp::params::Eotf::Gamma(gamma),
+                },
+                primaries: match gpu_display.primaries {
+                    cvvdp_gpu::params::Primaries::Bt709 => cvvdp::params::Primaries::Bt709,
+                    cvvdp_gpu::params::Primaries::Bt2020 => cvvdp::params::Primaries::Bt2020,
+                    cvvdp_gpu::params::Primaries::DisplayP3 => cvvdp::params::Primaries::DisplayP3,
+                    cvvdp_gpu::params::Primaries::DciP3 => cvvdp::params::Primaries::DciP3,
+                },
+                e_ambient_lux: gpu_display.e_ambient_lux,
+                k_refl: gpu_display.k_refl,
+            };
             let params = CvvdpParams {
-                display: target_display.display_model(),
+                display,
                 ..CvvdpParams::default()
             };
-            let geometry = target_display.display_geometry();
+            let gpu_geometry = target_display.display_geometry();
+            let geometry = cvvdp::params::DisplayGeometry {
+                resolution_w: gpu_geometry.resolution_w,
+                resolution_h: gpu_geometry.resolution_h,
+                distance_m: gpu_geometry.distance_m,
+                diagonal_inches: gpu_geometry.diagonal_inches,
+            };
             let inner =
                 std::panic::catch_unwind(|| Cvvdp::with_geometry(width, height, params, geometry));
             let inner = match inner {
@@ -805,7 +833,7 @@ mod tests {
 
     /// CPU `try_new` returns `None` on dimensions below cvvdp's
     /// minimum (`min(w, h) < 8`). Mirrors the underlying
-    /// `cvvdp_cpu::Error::InvalidImageSize` case.
+    /// `cvvdp::Error::InvalidImageSize` case.
     #[cfg(feature = "cvvdp-loop-cpu")]
     #[test]
     fn cpu_cvvdp_try_new_rejects_tiny() {

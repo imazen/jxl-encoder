@@ -888,11 +888,13 @@ pub(crate) fn encode_animation_lossy(
         enc.profile.patches
     };
     enc.patches_dispatch = enc.resolved_improvements.patches_dispatch;
-    enc.enable_dot_detection = cfg.dot_detection;
+    enc.enable_dot_detection = cfg.dot_detection();
     enc.encoder_mode = cfg.mode;
     enc.splines = cfg.splines.clone();
     enc.auto_splines = cfg.auto_splines();
     enc.progressive = cfg.progressive;
+    let active_sal_prog = cfg.effective_salience_progressive();
+    enc.salience_progressive = active_sal_prog;
     enc.use_lf_frame = cfg.lf_frame;
     // W44-130 Chunk D: `content_aware_entropy_mul` + legacy
     // `with_*_hint` setters all deleted; strategy + overrides flow
@@ -1084,6 +1086,12 @@ pub(crate) fn encode_animation_lossy(
         } else {
             cfg.progressive
         };
+        enc.salience_progressive = if frame.reference_only {
+            None
+        } else {
+            active_sal_prog
+        };
+        enc.salience_prog_plan = None;
         // Reference-only frames are written full-size into a save slot
         // — they ARE the canvas that subsequent regular frames composite
         // against, so cropping them would discard the area outside the
@@ -1167,6 +1175,55 @@ pub(crate) fn encode_animation_lossy(
             let _ = &crop_pixels_owned;
             frame.pixels
         };
+
+        // Build per-frame salience progressive plan for displayed (non-ReferenceOnly)
+        // frames using the frame's actual coded crop geometry. Caller-supplied
+        // canvas salience maps are remapped onto `(crop_x0, crop_y0, frame_w, frame_h)`;
+        // otherwise, when the `saliency` feature is enabled, auto-detect directly
+        // on the cropped sRGB8/RGBA8/BGR8/BGRA8 pixels.
+        if !frame.reference_only
+            && !delta_from_identical
+            && let Some(pcfg) = active_sal_prog
+        {
+            let (crop_x0, crop_y0) = crop.as_ref().map_or((0usize, 0usize), |c| {
+                (c.x0.max(0) as usize, c.y0.max(0) as usize)
+            });
+            if let Some(canvas_map) = request.salience_map {
+                enc.salience_prog_plan = canvas_map.build_progressive_plan_for_region(
+                    crop_x0,
+                    crop_y0,
+                    frame_w,
+                    frame_h,
+                    w,
+                    h,
+                    pcfg,
+                    Some(&budget),
+                    stop,
+                )?;
+            } else {
+                #[cfg(feature = "saliency")]
+                if matches!(
+                    layout,
+                    PixelLayout::Rgb8 | PixelLayout::Rgba8 | PixelLayout::Bgra8 | PixelLayout::Bgr8
+                ) {
+                    let detected = crate::api::SalienceMap::detect_srgb8(
+                        src_pixels,
+                        frame_w as u32,
+                        frame_h as u32,
+                        frame_w * bpp,
+                        layout,
+                        stop,
+                    )?;
+                    enc.salience_prog_plan = detected.build_progressive_plan(
+                        frame_w,
+                        frame_h,
+                        pcfg,
+                        Some(&budget),
+                        stop,
+                    )?;
+                }
+            }
+        }
 
         let LossyPixels {
             linear_rgb,

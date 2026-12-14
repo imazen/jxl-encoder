@@ -1537,55 +1537,40 @@ pub(crate) mod gpu {
             // only 30-50% of buttloop wall). Net expected: +1.5-3%
             // encode wall.
             self.compare_call_count = self.compare_call_count.saturating_add(1);
-            if self.compare_call_count == 1 {
-                if let Some(shadow) = self.cpu_shadow.as_mut() {
-                    // Use a separate scratch buffer for the CPU shadow's
-                    // diffmap so we don't clobber `diffmap_out` if the
-                    // GPU result wins (no divergence case).
-                    let mut shadow_diffmap: alloc::vec::Vec<f32> =
-                        alloc::vec::Vec::with_capacity(width * height);
-                    let cpu_result = shadow.compare_with_reference(
-                        dist_r,
-                        dist_g,
-                        dist_b,
-                        padded_width,
-                        width,
-                        height,
-                        &mut shadow_diffmap,
-                    )?;
-                    let cpu_score = cpu_result.score;
-                    let denom = gpu_score.abs().max(cpu_score.abs()).max(f64::MIN_POSITIVE);
-                    let divergence_pct = ((gpu_score - cpu_score).abs()) / denom;
-                    self.last_divergence_pct = Some(divergence_pct);
-                    let debug_log =
-                        std::env::var("JXL_W44_PHASE3_B5B_DEBUG").ok().as_deref() == Some("1");
-                    let trip = divergence_pct > super::GPU_SCORE_DIVERGENCE_PCT;
-                    // Record into the process-global counters so bench
-                    // harnesses can aggregate per-cell observations.
-                    super::b5b_counters::record(divergence_pct, trip);
-                    if trip {
-                        self.forced_to_cpu = true;
-                        if debug_log {
-                            eprintln!(
-                                "[W44-PHASE3-B5b] DIVERGENCE @ {}×{}: gpu={:.6} cpu={:.6} \
+            if self.compare_call_count == 1
+                && let Some(shadow) = self.cpu_shadow.as_mut()
+            {
+                // Use a separate scratch buffer for the CPU shadow's
+                // diffmap so we don't clobber `diffmap_out` if the
+                // GPU result wins (no divergence case).
+                let mut shadow_diffmap: alloc::vec::Vec<f32> =
+                    alloc::vec::Vec::with_capacity(width * height);
+                let cpu_result = shadow.compare_with_reference(
+                    dist_r,
+                    dist_g,
+                    dist_b,
+                    padded_width,
+                    width,
+                    height,
+                    &mut shadow_diffmap,
+                )?;
+                let cpu_score = cpu_result.score;
+                let denom = gpu_score.abs().max(cpu_score.abs()).max(f64::MIN_POSITIVE);
+                let divergence_pct = ((gpu_score - cpu_score).abs()) / denom;
+                self.last_divergence_pct = Some(divergence_pct);
+                let debug_log =
+                    std::env::var("JXL_W44_PHASE3_B5B_DEBUG").ok().as_deref() == Some("1");
+                let trip = divergence_pct > super::GPU_SCORE_DIVERGENCE_PCT;
+                // Record into the process-global counters so bench
+                // harnesses can aggregate per-cell observations.
+                super::b5b_counters::record(divergence_pct, trip);
+                if trip {
+                    self.forced_to_cpu = true;
+                    if debug_log {
+                        eprintln!(
+                            "[W44-PHASE3-B5b] DIVERGENCE @ {}×{}: gpu={:.6} cpu={:.6} \
                                  delta_pct={:.4}% > threshold={:.4}% → FALLBACK TO CPU \
                                  for remainder of cell",
-                                self.width,
-                                self.height,
-                                gpu_score,
-                                cpu_score,
-                                divergence_pct * 100.0,
-                                super::GPU_SCORE_DIVERGENCE_PCT * 100.0,
-                            );
-                        }
-                        // Return the CPU result for THIS iter — buttloop's
-                        // first refinement step uses the CPU-aligned diffmap.
-                        *diffmap_out = shadow_diffmap;
-                        return Ok(cpu_result);
-                    } else if debug_log {
-                        eprintln!(
-                            "[W44-PHASE3-B5b] OK @ {}×{}: gpu={:.6} cpu={:.6} \
-                             delta_pct={:.4}% ≤ threshold={:.4}% → CONTINUE WITH GPU",
                             self.width,
                             self.height,
                             gpu_score,
@@ -1594,6 +1579,21 @@ pub(crate) mod gpu {
                             super::GPU_SCORE_DIVERGENCE_PCT * 100.0,
                         );
                     }
+                    // Return the CPU result for THIS iter — buttloop's
+                    // first refinement step uses the CPU-aligned diffmap.
+                    *diffmap_out = shadow_diffmap;
+                    return Ok(cpu_result);
+                } else if debug_log {
+                    eprintln!(
+                        "[W44-PHASE3-B5b] OK @ {}×{}: gpu={:.6} cpu={:.6} \
+                             delta_pct={:.4}% ≤ threshold={:.4}% → CONTINUE WITH GPU",
+                        self.width,
+                        self.height,
+                        gpu_score,
+                        cpu_score,
+                        divergence_pct * 100.0,
+                        super::GPU_SCORE_DIVERGENCE_PCT * 100.0,
+                    );
                 }
             }
 
@@ -1680,12 +1680,8 @@ pub(crate) mod gpu {
         let table = LIN_TO_SRGB_LUT.get_or_init(build_lut);
         let x = if linear.is_nan() {
             0.0
-        } else if linear < 0.0 {
-            0.0
-        } else if linear > 1.0 {
-            1.0
         } else {
-            linear
+            linear.clamp(0.0, 1.0)
         };
         // Map x in [0, 1] → index in [0, 8192]. Bias by 0.5 so the
         // nearest-cell lookup matches the slow path's round-to-nearest
@@ -2000,8 +1996,8 @@ pub(crate) fn construct_backend(
             // path when both backends are compiled and the caller hasn't
             // explicitly opted into CPU.
             if let Some(c) = crate::vardct::cvvdp_backend::gpu::GpuCvvdpBackend::try_new(
-                width as u32,
-                height as u32,
+                width,
+                height,
                 selection.target_display,
             ) {
                 if debug_log {
@@ -2344,7 +2340,7 @@ mod tests {
     /// asked for CPU explicitly).
     #[cfg(feature = "cvvdp-loop-cpu")]
     #[test]
-    fn construct_backend_cvvdp_cpu_when_use_cpu_requested() {
+    fn construct_backend_cvvdp_when_use_cpu_requested() {
         let params = butteraugli::ButteraugliParams::new().with_compute_diffmap(true);
         let backend = construct_backend(
             64,

@@ -40,24 +40,41 @@ pub fn compute_encoded_rgbf32_ssimulacra2(
     width: usize,
     height: usize,
 ) -> Result<f64, Ssimulacra2Error> {
+    let w = u32::try_from(width)
+        .map_err(|_| Ssimulacra2Error::InvalidConfiguration("width overflow"))?;
+    let h = u32::try_from(height)
+        .map_err(|_| Ssimulacra2Error::InvalidConfiguration("height overflow"))?;
+    let expected = width
+        .checked_mul(height)
+        .ok_or(Ssimulacra2Error::InvalidConfiguration(
+            "dimensions overflow",
+        ))?;
+    if source.len() < expected || distorted.len() < expected {
+        return Err(Ssimulacra2Error::InvalidConfiguration(
+            "sRGB f32 raster shorter than width * height",
+        ));
+    }
+    let stride = width
+        .checked_mul(core::mem::size_of::<[f32; 3]>())
+        .ok_or(Ssimulacra2Error::InvalidConfiguration("stride overflow"))?;
     let format = zenpixels_convert::PixelFormat::new(
         zenpixels_convert::SampleLayout::RGBF32,
         ColorSpace::SRGB,
     )
     .expect("valid encoded sRGB f32 format");
     let source = PixelView::new(
-        bytemuck::cast_slice(source),
-        width as u32,
-        height as u32,
-        width * 12,
+        bytemuck::cast_slice(&source[..expected]),
+        w,
+        h,
+        stride,
         &format,
     )
     .map_err(|_| Ssimulacra2Error::InvalidConfiguration("invalid source raster"))?;
     let distorted = PixelView::new(
-        bytemuck::cast_slice(distorted),
-        width as u32,
-        height as u32,
-        width * 12,
+        bytemuck::cast_slice(&distorted[..expected]),
+        w,
+        h,
+        stride,
         &format,
     )
     .map_err(|_| Ssimulacra2Error::InvalidConfiguration("invalid distorted raster"))?;
