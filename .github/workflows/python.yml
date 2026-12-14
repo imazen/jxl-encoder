@@ -20,12 +20,11 @@ jobs:
       OMP_NUM_THREADS: '2'
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
-        with:
-          repository: imazen/zenpixels
-          ref: 9d9d6b999cd6c3c7f1a41d6d5388b8ca23e6866e
-          path: .ci-zenpixels
-          persist-credentials: false
+      - name: Checkout zenpixels outside workspace
+        run: |
+          git init "$RUNNER_TEMP/zenpixels"
+          git -C "$RUNNER_TEMP/zenpixels" fetch --depth 1 https://github.com/imazen/zenpixels.git 370d513ff141b7d5ac0c1de6faf24ce33613099c
+          git -C "$RUNNER_TEMP/zenpixels" checkout --detach FETCH_HEAD
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -47,8 +46,8 @@ jobs:
           python -m pip install maturin numpy pillow pytest pytest-cov
           python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
           export CARGO_TARGET_DIR="$RUNNER_TEMP/py-target"
-          maturin develop --release -m .ci-zenpixels/python/zenpixels-py/Cargo.toml
-          maturin develop --release -m .ci-zenpixels/python/zenpsy-py/Cargo.toml
+          maturin develop --release -m "$RUNNER_TEMP/zenpixels/python/zenpixels-py/Cargo.toml"
+          maturin develop --release -m "$RUNNER_TEMP/zenpixels/python/zenpsy-py/Cargo.toml"
           maturin develop --release -m python/jxl-encoder-py/Cargo.toml
       - name: Test the adapter and execute both examples
         working-directory: python/jxl-encoder-py
