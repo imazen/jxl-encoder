@@ -1,6 +1,5 @@
 //! Test SSIMULACRA2 calculation directly
-use fast_ssim2::compute_frame_ssimulacra2;
-use fast_ssim2::{ColorPrimaries, Rgb, TransferCharacteristic};
+mod ssim2_compat;
 
 fn main() {
     let width = 300;
@@ -34,25 +33,8 @@ fn main() {
     println!("Decoded[100]: {:?}", decoded[100]);
     println!("Decoded[299]: {:?}", decoded[299]);
 
-    // Create Rgb structures
-    let source = Rgb::new(
-        original,
-        width,
-        height,
-        TransferCharacteristic::SRGB,
-        ColorPrimaries::BT709,
-    )
-    .expect("Failed to create source");
-
-    let distorted = Rgb::new(
-        decoded,
-        width,
-        height,
-        TransferCharacteristic::SRGB,
-        ColorPrimaries::BT709,
-    )
-    .expect("Failed to create distorted");
-
-    let ssim2 = compute_frame_ssimulacra2(source, distorted).expect("SSIM2 failed");
+    let ssim2 =
+        ssim2_compat::compute_encoded_rgbf32_ssimulacra2(&original, &decoded, width, height)
+            .expect("SSIM2 failed");
     println!("SSIM2: {:.2}", ssim2);
 }

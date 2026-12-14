@@ -20,6 +20,8 @@
     clippy::too_many_arguments
 )]
 
+mod ssim2_compat;
+
 use butteraugli::{ButteraugliParams, butteraugli_linear, srgb_to_linear};
 use image::GenericImageView;
 use imgref::Img;
@@ -181,8 +183,9 @@ fn main() {
                 })
                 .collect();
             let dec_srgb_img = Img::new(dec_srgb, dw, dh);
-            let ssim2 = fast_ssim2::compute_ssimulacra2(orig_srgb.as_ref(), dec_srgb_img.as_ref())
-                .unwrap_or(f64::NAN);
+            let ssim2 =
+                ssim2_compat::compute_imgref_ssimulacra2(orig_srgb.as_ref(), dec_srgb_img.as_ref())
+                    .unwrap_or(f64::NAN);
             eprintln!(
                 "  {} {} d={}: {} bytes  bfly={:.4}  ssim2={:.4}",
                 label,
@@ -216,7 +219,7 @@ fn main() {
                 ]
             })
             .collect();
-        let b_ssim2 = fast_ssim2::compute_ssimulacra2(
+        let b_ssim2 = ssim2_compat::compute_imgref_ssimulacra2(
             orig_srgb.as_ref(),
             Img::new(dec_b_srgb, dw, dh).as_ref(),
         )
@@ -241,7 +244,7 @@ fn main() {
                 ]
             })
             .collect();
-        let l_ssim2 = fast_ssim2::compute_ssimulacra2(
+        let l_ssim2 = ssim2_compat::compute_imgref_ssimulacra2(
             orig_srgb.as_ref(),
             Img::new(dec_l_srgb, dw, dh).as_ref(),
         )
@@ -319,7 +322,7 @@ fn main() {
                     ]
                 })
                 .collect();
-            let b_ssim2 = fast_ssim2::compute_ssimulacra2(
+            let b_ssim2 = ssim2_compat::compute_imgref_ssimulacra2(
                 orig_srgb.as_ref(),
                 Img::new(dec_b_srgb, dw, dh).as_ref(),
             )
@@ -346,7 +349,7 @@ fn main() {
                     ]
                 })
                 .collect();
-            let l_ssim2 = fast_ssim2::compute_ssimulacra2(
+            let l_ssim2 = ssim2_compat::compute_imgref_ssimulacra2(
                 orig_srgb.as_ref(),
                 Img::new(dec_l_srgb, dw, dh).as_ref(),
             )

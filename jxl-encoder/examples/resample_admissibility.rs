@@ -40,6 +40,8 @@
 //! Output: `<OUT_DIR>/resample_admissibility_<TAG>.{cells.tsv,images.tsv,meta}`
 //! Reproducer: `cargo run -p jxl-encoder --release --features __internals --example resample_admissibility`
 
+mod ssim2_compat;
+
 use std::fs::{self, OpenOptions};
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
@@ -181,7 +183,8 @@ fn score_linear(
     .ok()?
     .score as f64;
     let dist_srgb = linear_to_srgb_img(dist_linear, w, h);
-    let ssim2 = fast_ssim2::compute_ssimulacra2(orig_srgb.as_ref(), dist_srgb.as_ref()).ok()?;
+    let ssim2 =
+        ssim2_compat::compute_imgref_ssimulacra2(orig_srgb.as_ref(), dist_srgb.as_ref()).ok()?;
     Some((bfly, ssim2))
 }
 

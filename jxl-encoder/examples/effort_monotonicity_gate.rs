@@ -30,6 +30,8 @@
 //!   effort_monotonicity_gate <corpus> <out.tsv> [--images N] [--size N]
 //!       [--efforts 1,3,5,7,9] [--distances 1.0,4.0] [--reps 3]
 
+mod ssim2_compat;
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -77,7 +79,6 @@ struct Cell {
 }
 
 fn score(encoded: &[u8], src: &[u8], n: u32) -> f64 {
-    use fast_ssim2::compute_ssimulacra2;
     use imgref::ImgVec;
     let image = jxl_oxide::JxlImage::builder()
         .read(std::io::Cursor::new(encoded))
@@ -105,7 +106,7 @@ fn score(encoded: &[u8], src: &[u8], n: u32) -> f64 {
         .collect();
     let orig: Vec<[u8; 3]> = src.as_chunks::<3>().0.to_vec();
     assert_eq!(orig.len(), px, "source shape");
-    let value = compute_ssimulacra2(
+    let value = ssim2_compat::compute_imgref_ssimulacra2(
         ImgVec::new(orig, n as usize, n as usize).as_ref(),
         ImgVec::new(dec, n as usize, n as usize).as_ref(),
     )

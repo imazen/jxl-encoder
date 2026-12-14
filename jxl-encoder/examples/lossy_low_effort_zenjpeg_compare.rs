@@ -22,6 +22,8 @@
 //!     --out-jxl benchmarks/lossy_phase_baseline_low_effort_2026-05-19.tsv \
 //!     --out-cross benchmarks/lossy_phase_low_effort_with_zenjpeg_2026-05-19.tsv
 
+mod ssim2_compat;
+
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -463,7 +465,7 @@ fn median_phases(runs: &[PhaseResult]) -> std::collections::HashMap<String, f32>
 //
 // Pattern mirrors `examples/adaptive_gaborish_wider_corpus.rs`: butteraugli
 // runs on linear sRGB f32 RGB pixels via `butteraugli_linear`; SSIMULACRA2
-// runs on sRGB u8 RGB via `fast_ssim2::compute_ssimulacra2`. The reference
+// runs on sRGB u8 RGB via `ssim2_compat::compute_imgref_ssimulacra2`. The reference
 // image is constructed once per source (linear f32 + sRGB u8) and reused
 // across all codec/effort/distance cells for that image.
 
@@ -578,7 +580,7 @@ fn measure_quality(
         })
         .collect();
     let dec_srgb_img = Img::new(dec_srgb, dw, dh);
-    let ss2 = fast_ssim2::compute_ssimulacra2(ref_srgb.as_ref(), dec_srgb_img.as_ref())
+    let ss2 = ssim2_compat::compute_imgref_ssimulacra2(ref_srgb.as_ref(), dec_srgb_img.as_ref())
         .unwrap_or(f64::NAN);
     (bfly, ss2)
 }

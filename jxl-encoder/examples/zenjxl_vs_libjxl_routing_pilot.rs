@@ -20,6 +20,8 @@
 //!   cargo run -p jxl-encoder --release --features butteraugli-loop \
 //!     --example zenjxl_vs_libjxl_routing_pilot [-- <output.tsv>]
 
+mod ssim2_compat;
+
 use butteraugli::{ButteraugliParams, butteraugli_linear, srgb_to_linear};
 use image::GenericImageView;
 use imgref::Img;
@@ -127,8 +129,9 @@ fn measure(
         })
         .collect();
     let dec_srgb_img = Img::new(dec_srgb, dw, dh);
-    let ssim2 = fast_ssim2::compute_ssimulacra2(orig_srgb_img.as_ref(), dec_srgb_img.as_ref())
-        .unwrap_or(f64::NAN);
+    let ssim2 =
+        ssim2_compat::compute_imgref_ssimulacra2(orig_srgb_img.as_ref(), dec_srgb_img.as_ref())
+            .unwrap_or(f64::NAN);
 
     Ok(Measure {
         bytes: bytes.len(),

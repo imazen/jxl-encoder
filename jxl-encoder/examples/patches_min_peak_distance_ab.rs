@@ -20,6 +20,8 @@
 //!       --example patches_min_peak_distance_ab \
 //!       -- --label fix --output benchmarks/patches_min_peak_distance_2026-05-19.tsv
 
+mod ssim2_compat;
+
 use butteraugli::{ButteraugliParams, butteraugli_linear};
 use image::GenericImageView;
 use imgref::Img;
@@ -135,8 +137,9 @@ fn measure(
         })
         .collect();
     let dec_srgb_img = Img::new(dec_srgb, dw, dh);
-    let ssim2 = fast_ssim2::compute_ssimulacra2(orig_srgb_img.as_ref(), dec_srgb_img.as_ref())
-        .unwrap_or(f64::NAN);
+    let ssim2 =
+        ssim2_compat::compute_imgref_ssimulacra2(orig_srgb_img.as_ref(), dec_srgb_img.as_ref())
+            .unwrap_or(f64::NAN);
 
     let best = times.iter().copied().fold(f64::INFINITY, f64::min);
     let median = median_f64(&mut times);

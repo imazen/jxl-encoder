@@ -32,6 +32,8 @@
 //! {0.5, 1.0, 2.0} × {AlwaysScan, Auto} = 60 paired cells (effort 7 only
 //! — that's where the patches scan is 25.2% of wall-clock per W36-1).
 
+mod ssim2_compat;
+
 use butteraugli::{ButteraugliParams, butteraugli_linear, srgb_to_linear};
 use image::GenericImageView;
 use imgref::Img;
@@ -153,8 +155,9 @@ fn measure(
         })
         .collect();
     let dec_srgb_img = Img::new(dec_srgb, dw, dh);
-    let ssim2 = fast_ssim2::compute_ssimulacra2(orig_srgb_img.as_ref(), dec_srgb_img.as_ref())
-        .unwrap_or(f64::NAN);
+    let ssim2 =
+        ssim2_compat::compute_imgref_ssimulacra2(orig_srgb_img.as_ref(), dec_srgb_img.as_ref())
+            .unwrap_or(f64::NAN);
 
     let best = times.iter().copied().fold(f64::INFINITY, f64::min);
     let median = median_f64(&mut times);

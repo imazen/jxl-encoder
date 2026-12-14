@@ -1,6 +1,5 @@
 //! Test SSIMULACRA2 with 300x300 images
-use fast_ssim2::compute_frame_ssimulacra2;
-use fast_ssim2::{ColorPrimaries, Rgb, TransferCharacteristic};
+mod ssim2_compat;
 
 fn main() {
     let width = 300;
@@ -36,46 +35,14 @@ fn main() {
     let rmse = (diff_sq_sum / (width * height) as f64).sqrt();
     println!("RMSE: {:.4}", rmse);
 
-    // Create Rgb structures
-    let source = Rgb::new(
-        original.clone(),
-        width,
-        height,
-        TransferCharacteristic::SRGB,
-        ColorPrimaries::BT709,
-    )
-    .expect("Failed to create source");
-
-    let distorted = Rgb::new(
-        decoded.clone(),
-        width,
-        height,
-        TransferCharacteristic::SRGB,
-        ColorPrimaries::BT709,
-    )
-    .expect("Failed to create distorted");
-
-    let ssim2 = compute_frame_ssimulacra2(source, distorted).expect("SSIM2 failed");
+    let ssim2 =
+        ssim2_compat::compute_encoded_rgbf32_ssimulacra2(&original, &decoded, width, height)
+            .expect("SSIM2 failed");
     println!("SSIM2 with noise: {:.2}", ssim2);
 
     // Now test with identical images - should be 100
-    let source2 = Rgb::new(
-        original.clone(),
-        width,
-        height,
-        TransferCharacteristic::SRGB,
-        ColorPrimaries::BT709,
-    )
-    .expect("Failed");
-    let distorted2 = Rgb::new(
-        original.clone(),
-        width,
-        height,
-        TransferCharacteristic::SRGB,
-        ColorPrimaries::BT709,
-    )
-    .expect("Failed");
-
-    let ssim2_identical = compute_frame_ssimulacra2(source2, distorted2).expect("SSIM2 failed");
+    let ssim2_identical =
+        ssim2_compat::compute_encoded_rgbf32_ssimulacra2(&original, &original, width, height)
+            .expect("SSIM2 failed");
     println!("SSIM2 identical: {:.2}", ssim2_identical);
 }

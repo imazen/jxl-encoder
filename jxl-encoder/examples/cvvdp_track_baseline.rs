@@ -45,7 +45,7 @@
 //!   on sRGB-u8 (parity check; opt-out via `--no-gpu-butter`)
 //! - `score_cvvdp_gpu`: `cvvdp_gpu::CvvdpOpaque::new(Cuda, …).compute_srgb_u8`
 //!   on sRGB-u8 (opt-out via `--no-cvvdp-gpu`)
-//! - `score_ssim2`: `fast_ssim2::compute_ssimulacra2` on sRGB-u8
+//! - `score_ssim2`: `ssim2_compat::compute_imgref_ssimulacra2` on sRGB-u8
 //!
 //! Inactive (NA for this pass):
 //! - `score_cvvdp_cpu`: cvvdp-cpu metric scoring of decoded output not
@@ -63,6 +63,8 @@
 //! Pass `--filter NAME` to limit to one image basename substring,
 //! `--max-cells N` to cap, `--no-gpu-butter` and `--no-cvvdp-gpu` to
 //! skip GPU scoring paths when CUDA is unavailable / broken.
+
+mod ssim2_compat;
 
 use butteraugli::{ButteraugliParams, butteraugli_linear, srgb_to_linear};
 use cubecl::Runtime;
@@ -432,14 +434,16 @@ fn score_cell(
         .collect();
     let src_srgb_img = Img::new(src_srgb_img_pixels, w as usize, h as usize);
     let dec_srgb_img = Img::new(dec_srgb_img_pixels, w as usize, h as usize);
-    cell.score_ssim2 =
-        match fast_ssim2::compute_ssimulacra2(src_srgb_img.as_ref(), dec_srgb_img.as_ref()) {
-            Ok(v) => v,
-            Err(e) => {
-                notes_parts.push(format!("ssim2_err:{e:?}"));
-                f64::NAN
-            }
-        };
+    cell.score_ssim2 = match ssim2_compat::compute_imgref_ssimulacra2(
+        src_srgb_img.as_ref(),
+        dec_srgb_img.as_ref(),
+    ) {
+        Ok(v) => v,
+        Err(e) => {
+            notes_parts.push(format!("ssim2_err:{e:?}"));
+            f64::NAN
+        }
+    };
 
     // GPU paths (best-effort; fall back to NA if anything fails)
     if want_gpu_butter || want_cvvdp {

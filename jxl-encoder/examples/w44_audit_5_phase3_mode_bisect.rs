@@ -32,6 +32,8 @@
 //!     --manifest-path jxl-encoder/Cargo.toml \
 //!     --example w44_audit_5_phase3_mode_bisect
 
+mod ssim2_compat;
+
 use butteraugli::{ButteraugliParams, butteraugli_linear};
 use imgref::{Img, ImgVec};
 use jxl_encoder::api::{EncoderImprovementsCustom, EncoderStrategy, LossyConfig, PixelLayout};
@@ -184,7 +186,7 @@ fn encode_cjxl(src_png: &Path) -> Option<Vec<u8>> {
 }
 
 fn ssim2_metric(src: &ImgVec<[u8; 3]>, decoded: &ImgVec<[u8; 3]>) -> f32 {
-    fast_ssim2::compute_ssimulacra2(src.as_ref(), decoded.as_ref()).unwrap_or(0.0) as f32
+    ssim2_compat::compute_imgref_ssimulacra2(src.as_ref(), decoded.as_ref()).unwrap_or(0.0) as f32
 }
 fn butteraugli_metric(src: &ImgVec<RGB<f32>>, decoded: &ImgVec<RGB<f32>>) -> f32 {
     let params = ButteraugliParams::default();

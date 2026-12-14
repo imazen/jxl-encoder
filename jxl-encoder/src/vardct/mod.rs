@@ -78,7 +78,7 @@ pub(crate) mod cvvdp_backend;
 // cvvdp to scale `target_distance` (butteraugli units) into a cvvdp-
 // direction `target_score` via the seed table at `cvvdp_targets.rs`.
 // See `docs/archive/RFC_CVVDP_PHASE4_BRIEF.md` Step 3.
-#[cfg(feature = "cvvdp-loop")]
+#[cfg(any(feature = "cvvdp-loop", feature = "psy-loop"))]
 pub(crate) mod cvvdp_targets;
 // Phase 1 of RFC `docs/RFC_BUTTERAUGLI_TARGET_SYMMETRY.md` (2026-05-26):
 // inverse-direction `target_score → effective_distance` calibration
@@ -166,6 +166,8 @@ pub(crate) mod region_source;
 pub(crate) mod resampling;
 pub(crate) mod simplify_invisible;
 pub(crate) mod splines;
+#[cfg(feature = "ssim2-loop")]
+pub(crate) mod ssim2_input;
 #[cfg(feature = "ssim2-loop")]
 mod ssim2_loop;
 #[cfg(feature = "rate-control")]

@@ -914,6 +914,7 @@ impl VarDctEncoder {
                     .into(),
             ));
         }
+        let mut backend_target_override: Option<f32> = None;
         let backend: Option<alloc::boxed::Box<dyn super::perceptual_backend::PerceptualBackend>> =
             if use_vdp2 {
                 // VDP2 path: the planar refs (reserved by
@@ -1029,6 +1030,24 @@ impl VarDctEncoder {
                             selection,
                         )
                     });
+                let strict = b.strict_failures();
+                if let Err(e) =
+                    b.configure_color(self.color_encoding.as_ref(), metric_intensity_target)
+                {
+                    if strict {
+                        return Err(e);
+                    }
+                    return Ok(initial_params.clone());
+                }
+                match b.configure_target(target_distance, self.perceptual_target_score) {
+                    Ok(override_target) => backend_target_override = override_target,
+                    Err(e) => {
+                        if strict {
+                            return Err(e);
+                        }
+                        return Ok(initial_params.clone());
+                    }
+                }
                 // #106: select the actual backend first so CPU fallback and
                 // GPU's optional CPU shadow cannot evade this reservation.
                 // Reserve construction + comparison scratch + retained pool,
@@ -1065,9 +1084,13 @@ impl VarDctEncoder {
                     ref_g[i] = linear_rgb[i * 3 + 1];
                     ref_b[i] = linear_rgb[i * 3 + 2];
                 }
-                if b.set_reference(&ref_r, &ref_g, &ref_b, width, height)
-                    .is_err()
+                let stop_ref: &dyn enough::Stop = stop.unwrap_or(&enough::Unstoppable);
+                if let Err(e) =
+                    b.set_reference_with_stop(&ref_r, &ref_g, &ref_b, width, height, stop_ref)
                 {
+                    if strict || matches!(e, crate::error::Error::Cancelled) {
+                        return Err(e);
+                    }
                     return Ok(initial_params.clone());
                 }
                 Some(b)
@@ -1712,6 +1735,9 @@ impl VarDctEncoder {
 
         #[allow(unused_labels)]
         let effective_metric_target_distance: f32 = 'lookup: {
+            if let Some(override_target) = backend_target_override {
+                break 'lookup override_target;
+            }
             #[cfg(any(feature = "zensim-loop", feature = "zensim-loop-gpu"))]
             {
                 if self.zensim_loop && !use_vdp2 {
@@ -1826,6 +1852,7 @@ impl VarDctEncoder {
                 // cvvdp-fork Phase 4: metric-direction target for the
                 // inner loop's bad-block + accept-bound + diff_raw math.
                 effective_metric_target_distance,
+                seeds.len() > 1,
                 stop,
             )?;
             outcomes.push(outcome);
@@ -1898,6 +1925,12 @@ impl VarDctEncoder {
             accept_bound,
             summary,
         );
+
+        // Shed transient evaluation scratch (pyramids, diffmap pools) once
+        // the refinement loop finishes, lowering Peak RSS before entropy coding.
+        if let Some(b) = backend.as_deref_mut() {
+            b.release_scratch();
+        }
 
         // Promote winner into the caller's mutable buffers.
         let winner = outcomes.swap_remove(winner_idx);
@@ -2009,6 +2042,7 @@ impl VarDctEncoder {
         // file, not the metric target. See
         // `docs/archive/RFC_CVVDP_PHASE4_BRIEF.md` Step 4.
         effective_metric_target_distance: f32,
+        multi_seed: bool,
         // Cooperative cancellation token, polled once per butteraugli iteration.
         stop: Option<&dyn enough::Stop>,
     ) -> Result<SeedOutcome> {
@@ -2448,6 +2482,29 @@ impl VarDctEncoder {
             // loop and reused across iters via `&mut diffmap_vec`. The CPU
             // backend's `compare_linear_planar_into` writes into it
             // directly; the GPU backend resizes and overwrites.
+            let need_owned_diffmap = self.loop_trace.is_some() || {
+                #[cfg(feature = "__internal_recon_hook")]
+                {
+                    std::env::var_os("JXL_AQDBG_DUMP").is_some()
+                }
+                #[cfg(not(feature = "__internal_recon_hook"))]
+                {
+                    false
+                }
+            };
+            let need_iter_score = cfg!(feature = "debug-rect") || {
+                #[cfg(feature = "__internal_recon_hook")]
+                {
+                    recon_hook::all_iters_enabled()
+                }
+                #[cfg(not(feature = "__internal_recon_hook"))]
+                {
+                    false
+                }
+            };
+            let map_only_iter = iter < iters && !need_owned_diffmap && !need_iter_score;
+            let mut tiles_already_filled = false;
+            let mut iter_was_map_only = false;
             let iter_score: f64 = if use_vdp2 {
                 match super::hdr_vdp2_lite::compare_vdp2_interleaved(
                     ref_interleaved,
@@ -2480,25 +2537,61 @@ impl VarDctEncoder {
                 }
             } else {
                 // W44-phase3-B1: dispatch to the pluggable backend trait.
-                // The CPU backend wraps the same
-                // `ButteraugliReference::compare_linear_planar_into` call
-                // (B7a: now buffer-recycling) used pre-W44-phase3-B1; the
-                // GPU backend (opt-in) wraps
-                // `butteraugli_gpu::Butteraugli<CudaRuntime>::compute_with_reference`.
+                // Backends that support zero-copy lending (`zenpsy-api` /
+                // Revision-7 `zensim-a`) reduce directly into `tile_dist` and
+                // skip copying any full-image diffmap unless tracing/AQDBG is
+                // active. CPU butteraugli returns `None` here and runs the
+                // exact existing `compare_with_reference` + 16-norm path.
                 let bref = backend
                     .as_deref_mut()
                     .expect("non-VDP2 path must carry a butteraugli backend (top-level invariant)");
-                let result = match bref.compare_with_reference(
-                    recon_r,
-                    recon_g,
-                    recon_b,
-                    padded_width,
-                    width,
-                    height,
-                    &mut diffmap_vec,
-                ) {
+                let stop_ref: &dyn enough::Stop = stop.unwrap_or(&enough::Unstoppable);
+                let compare_res = if !need_owned_diffmap {
+                    if let Some(res) = bref.compare_into_tiles(
+                        recon_r,
+                        recon_g,
+                        recon_b,
+                        padded_width,
+                        width,
+                        height,
+                        ac_strategy,
+                        tile_dist,
+                        stop_ref,
+                        map_only_iter,
+                    ) {
+                        tiles_already_filled = true;
+                        iter_was_map_only = map_only_iter;
+                        res
+                    } else {
+                        bref.compare_with_stop(
+                            recon_r,
+                            recon_g,
+                            recon_b,
+                            padded_width,
+                            width,
+                            height,
+                            &mut diffmap_vec,
+                            stop_ref,
+                        )
+                    }
+                } else {
+                    bref.compare_with_stop(
+                        recon_r,
+                        recon_g,
+                        recon_b,
+                        padded_width,
+                        width,
+                        height,
+                        &mut diffmap_vec,
+                        stop_ref,
+                    )
+                };
+                let result = match compare_res {
                     Ok(r) => r,
-                    Err(_) => {
+                    Err(e) => {
+                        if bref.strict_failures() || matches!(e, crate::error::Error::Cancelled) {
+                            return Err(e);
+                        }
                         let mean_qf = mean_qf_float(quant_field_float);
                         return Ok(SeedOutcome {
                             params: current_params,
@@ -2517,7 +2610,9 @@ impl VarDctEncoder {
             // the value at loop exit is what the picker compares against the
             // target). Stored before the iter==iters early-break below so the
             // compare-only last iteration is included.
-            last_score = iter_score;
+            if !iter_was_map_only {
+                last_score = iter_score;
+            }
 
             // W45-RECON: pair the per-iter score with the recon/iter dump.
             #[cfg(feature = "__internal_recon_hook")]
@@ -2564,44 +2659,47 @@ impl VarDctEncoder {
                     }
                 }
             };
-            let block_constants = block_reducer_constants_for_metric(active_metric);
-            let k_tile_norm = block_constants.k_tile_norm;
-            let diffmap_buf: &[f32] = &diffmap_vec;
-            tile_dist.fill(0.0);
-            for by in 0..ysize_blocks {
-                for bx in 0..xsize_blocks {
-                    if !ac_strategy.is_first(bx, by) {
-                        continue;
-                    }
-                    let covered_x = ac_strategy.covered_blocks_x(bx, by);
-                    let covered_y = ac_strategy.covered_blocks_y(bx, by);
-                    let px_start_x = bx * BLOCK_DIM;
-                    let px_start_y = by * BLOCK_DIM;
-                    let px_end_x = ((bx + covered_x) * BLOCK_DIM).min(width);
-                    let px_end_y = ((by + covered_y) * BLOCK_DIM).min(height);
-                    if px_start_x >= width || px_start_y >= height {
-                        continue;
-                    }
-                    let mut dist_norm = 0.0f64;
-                    let mut pixels = 0.0f64;
-                    for py in px_start_y..px_end_y {
-                        for px in px_start_x..px_end_x {
-                            let v = diffmap_buf[py * width + px] as f64;
-                            let v2 = v * v;
-                            let v4 = v2 * v2;
-                            let v8 = v4 * v4;
-                            let v16 = v8 * v8;
-                            dist_norm += v16;
-                            pixels += 1.0;
+            if !tiles_already_filled {
+                let block_constants = block_reducer_constants_for_metric(active_metric);
+                let k_tile_norm = block_constants.k_tile_norm;
+                let diffmap_buf: &[f32] = &diffmap_vec;
+                tile_dist.fill(0.0);
+                for by in 0..ysize_blocks {
+                    for bx in 0..xsize_blocks {
+                        if !ac_strategy.is_first(bx, by) {
+                            continue;
                         }
-                    }
-                    if pixels == 0.0 {
-                        pixels = 1.0;
-                    }
-                    let td = k_tile_norm * (dist_norm / pixels).sqrt().sqrt().sqrt().sqrt() as f32;
-                    for sy in 0..covered_y {
-                        for sx in 0..covered_x {
-                            tile_dist[(by + sy) * xsize_blocks + (bx + sx)] = td;
+                        let covered_x = ac_strategy.covered_blocks_x(bx, by);
+                        let covered_y = ac_strategy.covered_blocks_y(bx, by);
+                        let px_start_x = bx * BLOCK_DIM;
+                        let px_start_y = by * BLOCK_DIM;
+                        let px_end_x = ((bx + covered_x) * BLOCK_DIM).min(width);
+                        let px_end_y = ((by + covered_y) * BLOCK_DIM).min(height);
+                        if px_start_x >= width || px_start_y >= height {
+                            continue;
+                        }
+                        let mut dist_norm = 0.0f64;
+                        let mut pixels = 0.0f64;
+                        for py in px_start_y..px_end_y {
+                            for px in px_start_x..px_end_x {
+                                let v = diffmap_buf[py * width + px] as f64;
+                                let v2 = v * v;
+                                let v4 = v2 * v2;
+                                let v8 = v4 * v4;
+                                let v16 = v8 * v8;
+                                dist_norm += v16;
+                                pixels += 1.0;
+                            }
+                        }
+                        if pixels == 0.0 {
+                            pixels = 1.0;
+                        }
+                        let td =
+                            k_tile_norm * (dist_norm / pixels).sqrt().sqrt().sqrt().sqrt() as f32;
+                        for sy in 0..covered_y {
+                            for sx in 0..covered_x {
+                                tile_dist[(by + sy) * xsize_blocks + (bx + sx)] = td;
+                            }
                         }
                     }
                 }
@@ -3045,6 +3143,35 @@ impl VarDctEncoder {
                 // even though the next iteration checkpoint is omitted.
                 if let Some(s) = stop {
                     s.check().map_err(|_| crate::error::Error::Cancelled)?;
+                }
+                if iter_was_map_only
+                    && multi_seed
+                    && let Some(bref) = backend.as_deref_mut()
+                {
+                    let stop_ref: &dyn enough::Stop = stop.unwrap_or(&enough::Unstoppable);
+                    if let Some(res) = bref.compare_into_tiles(
+                        recon_r,
+                        recon_g,
+                        recon_b,
+                        padded_width,
+                        width,
+                        height,
+                        ac_strategy,
+                        tile_dist,
+                        stop_ref,
+                        false,
+                    ) {
+                        match res {
+                            Ok(r) => last_score = r.score,
+                            Err(e)
+                                if bref.strict_failures()
+                                    || matches!(e, crate::error::Error::Cancelled) =>
+                            {
+                                return Err(e);
+                            }
+                            Err(_) => {}
+                        }
+                    }
                 }
                 break;
             }

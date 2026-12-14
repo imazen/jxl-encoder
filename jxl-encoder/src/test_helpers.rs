@@ -875,7 +875,6 @@ pub fn calculate_ssim2(
     width: usize,
     height: usize,
 ) -> f64 {
-    use fast_ssim2::compute_ssimulacra2;
     use imgref::ImgVec;
 
     // Convert original to [u8; 3] array format
@@ -898,7 +897,7 @@ pub fn calculate_ssim2(
     let dst = ImgVec::new(decoded_rgb, width, height);
 
     // compute_ssimulacra2 handles sRGB->linear conversion internally
-    compute_ssimulacra2(src.as_ref(), dst.as_ref()).unwrap_or(0.0)
+    compute_imgref_ssimulacra2(src.as_ref(), dst.as_ref()).unwrap_or(0.0)
 }
 
 /// Return a test output directory, creating it if possible.
@@ -1064,4 +1063,88 @@ mod tests {
         let _ = parse_encoding_mode(&[0xFF, 0x0A]);
         let _ = parse_encoding_mode(&[0; 100]);
     }
+}
+
+/// Compute SSIMULACRA2 for the repository's legacy `imgref` test images.
+///
+/// fast-ssim2 0.10 takes explicit self-describing pixel views. This preserves
+/// the old harness convention: integer samples are encoded sRGB and float
+/// samples are linear RGB.
+#[cfg(test)]
+pub fn compute_imgref_ssimulacra2<
+    S: zenpixels_convert::PixelElement,
+    D: zenpixels_convert::PixelElement,
+>(
+    source: imgref::ImgRef<'_, S>,
+    distorted: imgref::ImgRef<'_, D>,
+) -> Result<f64, fast_ssim2::Ssimulacra2Error> {
+    fn view<'a, T: zenpixels_convert::PixelElement>(
+        img: imgref::ImgRef<'a, T>,
+    ) -> Result<fast_ssim2::PixelView<'a>, fast_ssim2::Ssimulacra2Error> {
+        let color = if T::LAYOUT.sample().is_float() {
+            zenpixels_convert::ColorSpace::LINEAR_SRGB
+        } else {
+            zenpixels_convert::ColorSpace::SRGB
+        };
+        fast_ssim2::PixelView::from_imgref(img, color).map_err(|_| {
+            fast_ssim2::Ssimulacra2Error::InvalidConfiguration("invalid imgref image geometry")
+        })
+    }
+
+    let source = view(source)?;
+    let distorted = view(distorted)?;
+    fast_ssim2::compute_ssimulacra2(&source, &distorted)
+}
+
+/// Compare two encoded-sRGB `f32` RGB rasters with SSIMULACRA2.
+///
+/// This preserves the explicit-transfer contract of the pre-0.10 frame API;
+/// linear float rasters should use [`compute_imgref_ssimulacra2`] instead.
+#[cfg(test)]
+pub fn compute_encoded_rgbf32_ssimulacra2(
+    source: &[[f32; 3]],
+    distorted: &[[f32; 3]],
+    width: usize,
+    height: usize,
+) -> Result<f64, fast_ssim2::Ssimulacra2Error> {
+    let w = u32::try_from(width)
+        .map_err(|_| fast_ssim2::Ssimulacra2Error::InvalidConfiguration("width overflow"))?;
+    let h = u32::try_from(height)
+        .map_err(|_| fast_ssim2::Ssimulacra2Error::InvalidConfiguration("height overflow"))?;
+    let expected =
+        width
+            .checked_mul(height)
+            .ok_or(fast_ssim2::Ssimulacra2Error::InvalidConfiguration(
+                "dimensions overflow",
+            ))?;
+    if source.len() < expected || distorted.len() < expected {
+        return Err(fast_ssim2::Ssimulacra2Error::InvalidConfiguration(
+            "sRGB f32 raster shorter than width * height",
+        ));
+    }
+    let stride = width.checked_mul(core::mem::size_of::<[f32; 3]>()).ok_or(
+        fast_ssim2::Ssimulacra2Error::InvalidConfiguration("stride overflow"),
+    )?;
+    let format = zenpixels_convert::PixelFormat::new(
+        zenpixels_convert::SampleLayout::RGBF32,
+        zenpixels_convert::ColorSpace::SRGB,
+    )
+    .expect("valid encoded sRGB f32 format");
+    let source = fast_ssim2::PixelView::new(
+        bytemuck::cast_slice(&source[..expected]),
+        w,
+        h,
+        stride,
+        &format,
+    )
+    .map_err(|_| fast_ssim2::Ssimulacra2Error::InvalidConfiguration("invalid source raster"))?;
+    let distorted = fast_ssim2::PixelView::new(
+        bytemuck::cast_slice(&distorted[..expected]),
+        w,
+        h,
+        stride,
+        &format,
+    )
+    .map_err(|_| fast_ssim2::Ssimulacra2Error::InvalidConfiguration("invalid distorted raster"))?;
+    fast_ssim2::compute_ssimulacra2(&source, &distorted)
 }

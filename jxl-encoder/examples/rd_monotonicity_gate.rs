@@ -24,6 +24,8 @@
 //! A single PNG may replace the corpus directory. Outputs must be new;
 //! bitstreams, decoder logs, source crops and diffmaps live in <out.tsv>.artifacts.
 
+mod ssim2_compat;
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -447,7 +449,6 @@ fn bfly_of(
 /// output here (as the roundtrip helpers correctly do for butteraugli) would
 /// double-linearise and produce the garbage scores CLAUDE.md documents.
 fn score(encoded: &[u8], src: &[u8], n: u32) -> f64 {
-    use fast_ssim2::compute_ssimulacra2;
     use imgref::ImgVec;
 
     let Ok(image) = jxl_oxide::JxlImage::builder().read(std::io::Cursor::new(encoded)) else {
@@ -483,7 +484,7 @@ fn score(encoded: &[u8], src: &[u8], n: u32) -> f64 {
     }
     let a = ImgVec::new(orig, n as usize, n as usize);
     let b = ImgVec::new(dec, n as usize, n as usize);
-    compute_ssimulacra2(a.as_ref(), b.as_ref()).unwrap_or(f64::NAN)
+    ssim2_compat::compute_imgref_ssimulacra2(a.as_ref(), b.as_ref()).unwrap_or(f64::NAN)
 }
 
 /// The contract, per the owner decision of 2026-09-09:

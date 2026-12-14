@@ -32,6 +32,8 @@
     feature = "ssim2-loop"
 ))]
 
+mod ssim2_compat;
+
 use std::fs::OpenOptions;
 use std::io::{Cursor, Write};
 use std::path::PathBuf;
@@ -196,7 +198,8 @@ fn score_cell(
         .collect();
     let src_srgb_img = Img::new(src_srgb_pixels, w as usize, h as usize);
     let dec_srgb_img = Img::new(dec_srgb_pixels, w as usize, h as usize);
-    let ssim2 = fast_ssim2::compute_ssimulacra2(src_srgb_img.as_ref(), dec_srgb_img.as_ref()).ok();
+    let ssim2 =
+        ssim2_compat::compute_imgref_ssimulacra2(src_srgb_img.as_ref(), dec_srgb_img.as_ref()).ok();
 
     (butter_cpu, cvvdp_gpu_score, ssim2)
 }
