@@ -25,6 +25,7 @@ use crate::entropy_coding::lz77::Lz77Method;
 /// `#[non_exhaustive]` so future libjxl-side strategy additions can land
 /// without a breaking change. Construct via [`Self::reference`] or
 /// [`Self::experimental`] and mutate fields as needed.
+#[doc(hidden)]
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct EntropyMulTable {

@@ -230,7 +230,7 @@ fn cmyk_cropped_and_identity_delta_frames_keep_black_and_color() {
                         for progressive in [
                             ProgressiveMode::Single,
                             ProgressiveMode::QuantizedAcFullAc,
-                            ProgressiveMode::DcVlfLfAc,
+                            ProgressiveMode::Quantized3Pass,
                         ] {
                             let lossy = LossyConfig::new(0.01)
                                 .with_effort(3)
@@ -494,7 +494,7 @@ fn cmyk_reference_only_and_edge_frames_preserve_displayed_black_and_light() {
                     .collect();
                 let pixels = pixel.repeat(width * height);
                 for hidden in [false, true] {
-                    for progressive in [ProgressiveMode::Single, ProgressiveMode::DcVlfLfAc] {
+                    for progressive in [ProgressiveMode::Single, ProgressiveMode::Quantized3Pass] {
                         let config = LossyConfig::new(0.01)
                             .with_effort(3)
                             .with_threads(1)
@@ -592,7 +592,7 @@ fn cmyk_explicit_add_uses_the_hidden_color_reference_and_replaces_black() {
                 };
                 let source = pack([64, 128, 192, 224]);
                 let black = pack([255, 255, 255, 0]);
-                for progressive in [ProgressiveMode::Single, ProgressiveMode::DcVlfLfAc] {
+                for progressive in [ProgressiveMode::Single, ProgressiveMode::Quantized3Pass] {
                     let config = LossyConfig::new(0.01)
                         .with_effort(3)
                         .with_threads(1)

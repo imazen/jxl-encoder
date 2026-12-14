@@ -302,6 +302,54 @@ pub fn collect_tree_tokens(tree: &Tree) -> Vec<TreeToken> {
     tokens
 }
 
+/// Recover the predictor and context assignment of the tree selected by the writer.
+/// Leaves are numbered by their order in the serialized breadth-first tree.
+#[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
+pub(crate) fn tree_from_wire_tokens(tokens: &[(u32, u32)]) -> Option<Tree> {
+    use super::predictor::unpack_signed;
+
+    let mut remaining = tokens.iter();
+    let mut read = |context: usize| {
+        let &(actual, value) = remaining.next()?;
+        (actual as usize == context).then_some(value)
+    };
+    let mut tree = Vec::with_capacity(tokens.len() / 2);
+    let mut pending = 1;
+    let mut context_id = 0;
+    while tree.len() < pending {
+        let property = read(PROPERTY_CONTEXT)?;
+        let node = if property == 0 {
+            let predictor = Predictor::from_id(u8::try_from(read(PREDICTOR_CONTEXT)?).ok()?)?;
+            let predictor_offset = unpack_signed(read(OFFSET_CONTEXT)?);
+            let shift = read(MULTIPLIER_LOG_CONTEXT)?;
+            let mantissa = u64::from(read(MULTIPLIER_BITS_CONTEXT)?) + 1;
+            let multiplier = i32::try_from(mantissa.checked_mul(1u64.checked_shl(shift)?)?).ok()?;
+            let leaf = PropertyDecisionNode {
+                predictor,
+                predictor_offset,
+                multiplier,
+                context_id,
+                ..Default::default()
+            };
+            context_id += 1;
+            leaf
+        } else {
+            let splitval = unpack_signed(read(SPLIT_VAL_CONTEXT)?);
+            let split = PropertyDecisionNode {
+                property: i32::try_from(property - 1).ok()?,
+                splitval,
+                rchild: pending,
+                lchild: pending + 1,
+                ..Default::default()
+            };
+            pending += 2;
+            split
+        };
+        tree.push(node);
+    }
+    remaining.next().is_none().then_some(tree)
+}
+
 /// Decompose multiplier into (log, bits) where multiplier = (bits + 1) << log.
 fn decompose_multiplier(multiplier: u32) -> (u32, u32) {
     if multiplier == 0 {

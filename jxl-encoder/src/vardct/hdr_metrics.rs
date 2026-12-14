@@ -63,6 +63,7 @@ use crate::headers::color_encoding::TransferFunction;
 ///
 /// See the [module docs][self] for the chunk-1 / chunk-2 split and the
 /// [chunk-4 dispatch matrix](HdrLoss::Auto) for the default-on routing.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HdrLoss {
     /// **Default.** Routes to [`HdrLoss::Vdp2`] when the encode's

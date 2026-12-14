@@ -192,3 +192,85 @@ pub(super) fn extract_block_32x64(
         out[dy * 64..dy * 64 + 64].copy_from_slice(&plane[src..src + 64]);
     }
 }
+
+/// Extract a 32×8 pixel block (1 wide × 4 tall) for DCT32x8.
+/// Layout: 32 rows × 8 cols, row-major.
+#[inline(always)]
+pub(super) fn extract_block_32x8(
+    plane: &[f32],
+    stride: usize,
+    bx: usize,
+    by: usize,
+    out: &mut [f32; 256],
+) {
+    let x0 = bx * BLOCK_DIM;
+    for dy in 0..32 {
+        let src = (by * BLOCK_DIM + dy) * stride + x0;
+        out[dy * 8..dy * 8 + 8].copy_from_slice(&plane[src..src + 8]);
+    }
+}
+
+/// Extract an 8×32 pixel block (4 wide × 1 tall) for DCT8x32.
+/// Layout: 8 rows × 32 cols, row-major.
+#[inline(always)]
+pub(super) fn extract_block_8x32(
+    plane: &[f32],
+    stride: usize,
+    bx: usize,
+    by: usize,
+    out: &mut [f32; 256],
+) {
+    let x0 = bx * BLOCK_DIM;
+    for dy in 0..8 {
+        let src = (by * BLOCK_DIM + dy) * stride + x0;
+        out[dy * 32..dy * 32 + 32].copy_from_slice(&plane[src..src + 32]);
+    }
+}
+
+/// Extract a 128×128 pixel block (16 wide × 16 tall) for DCT128x128.
+#[inline]
+pub(super) fn extract_block_128x128(
+    plane: &[f32],
+    stride: usize,
+    bx: usize,
+    by: usize,
+    out: &mut [f32],
+) {
+    let x0 = bx * BLOCK_DIM;
+    for dy in 0..128 {
+        let src = (by * BLOCK_DIM + dy) * stride + x0;
+        out[dy * 128..dy * 128 + 128].copy_from_slice(&plane[src..src + 128]);
+    }
+}
+
+/// Extract a 128×64 pixel block (8 wide × 16 tall) for DCT128x64.
+#[inline]
+pub(super) fn extract_block_128x64(
+    plane: &[f32],
+    stride: usize,
+    bx: usize,
+    by: usize,
+    out: &mut [f32],
+) {
+    let x0 = bx * BLOCK_DIM;
+    for dy in 0..128 {
+        let src = (by * BLOCK_DIM + dy) * stride + x0;
+        out[dy * 64..dy * 64 + 64].copy_from_slice(&plane[src..src + 64]);
+    }
+}
+
+/// Extract a 64×128 pixel block (16 wide × 8 tall) for DCT64x128.
+#[inline]
+pub(super) fn extract_block_64x128(
+    plane: &[f32],
+    stride: usize,
+    bx: usize,
+    by: usize,
+    out: &mut [f32],
+) {
+    let x0 = bx * BLOCK_DIM;
+    for dy in 0..64 {
+        let src = (by * BLOCK_DIM + dy) * stride + x0;
+        out[dy * 128..dy * 128 + 128].copy_from_slice(&plane[src..src + 128]);
+    }
+}

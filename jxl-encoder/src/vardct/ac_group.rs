@@ -105,6 +105,11 @@ fn coeff_order_32x32() -> &'static [u32] {
     COEFF_ORDER_32X32.get_or_init(|| Box::new(natural_coeff_order(4, 4)))
 }
 
+static COEFF_ORDER_32X8: OnceBox<Vec<u32>> = OnceBox::new();
+fn coeff_order_32x8() -> &'static [u32] {
+    COEFF_ORDER_32X8.get_or_init(|| Box::new(natural_coeff_order(4, 1)))
+}
+
 static COEFF_ORDER_32X16: OnceBox<Vec<u32>> = OnceBox::new();
 fn coeff_order_32x16() -> &'static [u32] {
     COEFF_ORDER_32X16.get_or_init(|| Box::new(natural_coeff_order(4, 2)))
@@ -130,6 +135,16 @@ fn coeff_order_32x64() -> &'static [u32] {
     COEFF_ORDER_32X64.get_or_init(|| Box::new(natural_coeff_order(8, 4)))
 }
 
+static COEFF_ORDER_128X128: OnceBox<Vec<u32>> = OnceBox::new();
+fn coeff_order_128x128() -> &'static [u32] {
+    COEFF_ORDER_128X128.get_or_init(|| Box::new(natural_coeff_order(16, 16)))
+}
+
+static COEFF_ORDER_128X64: OnceBox<Vec<u32>> = OnceBox::new();
+fn coeff_order_128x64() -> &'static [u32] {
+    COEFF_ORDER_128X64.get_or_init(|| Box::new(natural_coeff_order(16, 8)))
+}
+
 /// Get coefficient order based on AC strategy (bitstream code).
 ///
 /// Bitstream strategy codes:
@@ -142,6 +157,8 @@ fn coeff_order_32x64() -> &'static [u32] {
 /// - 13 = DCT8X4 (8x8 with 8x4 sub-blocks, 64 coeffs)
 /// - 3 = DCT4X4 (8x8 with 4x4 sub-blocks, 64 coeffs)
 /// - 14-17 = AFV0-AFV3 (8x8 hybrid transform, 64 coeffs)
+/// - 18 = DCT64X64, 19 = DCT64X32, 20 = DCT32X64
+/// - 21 = DCT128X128, 22 = DCT128X64, 23 = DCT64X128
 pub fn get_coeff_order(strategy_code: u8) -> &'static [u32] {
     match strategy_code {
         0 => &COEFF_ORDER_8X8,           // DCT8
@@ -150,11 +167,14 @@ pub fn get_coeff_order(strategy_code: u8) -> &'static [u32] {
         4 => &COEFF_ORDER_16X16,         // DCT16X16
         5 => coeff_order_32x32(),        // DCT32X32
         6 | 7 => &COEFF_ORDER_8X16,      // DCT8X16, DCT16X8
+        8 | 9 => coeff_order_32x8(),     // DCT32X8, DCT8X32
         10 => coeff_order_32x16(),       // DCT32X16
         11 => coeff_order_16x32(),       // DCT16X32
         18 => coeff_order_64x64(),       // DCT64X64
         19 => coeff_order_64x32(),       // DCT64X32
         20 => coeff_order_32x64(),       // DCT32X64
+        21 => coeff_order_128x128(),     // DCT128X128
+        22 | 23 => coeff_order_128x64(), // DCT128X64, DCT64X128
         _ => &COEFF_ORDER_8X8,           // Default to 8x8 for unknown strategies
     }
 }

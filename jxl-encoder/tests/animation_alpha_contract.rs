@@ -187,7 +187,7 @@ fn animation_alpha_policies_and_progressive_brackets_keep_native_planes() {
         for progressive in [
             jxl_encoder::ProgressiveMode::Single,
             jxl_encoder::ProgressiveMode::QuantizedAcFullAc,
-            jxl_encoder::ProgressiveMode::DcVlfLfAc,
+            jxl_encoder::ProgressiveMode::Quantized3Pass,
         ] {
             for layout in [PixelLayout::Rgba8, PixelLayout::GrayAlpha16] {
                 check(

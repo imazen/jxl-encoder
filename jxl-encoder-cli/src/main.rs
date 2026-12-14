@@ -8,7 +8,7 @@
 use clap::{Parser, ValueEnum};
 use jxl_encoder::{
     AnimationFrame, AnimationParams, Buffering, ContainerMode, EpfDispatch, LosslessConfig,
-    LossyConfig, Lz77Method, PixelLayout, PixelLossDispatch, PremultipliedAlphaMode,
+    LossyConfig, LossyTuning, Lz77Method, PixelLayout, PixelLossDispatch, PremultipliedAlphaMode,
     ProgressiveMode,
 };
 // W44-131 Chunk E — `--strategy` CLI flag. The four named variants
@@ -135,6 +135,25 @@ struct Args {
     /// Custom gate combinations are available through the Rust API.
     #[arg(long, value_enum, default_value_t = StrategyArg::default())]
     strategy: StrategyArg,
+
+    /// Replay the reference adaptive-RDO XYB and quantization stages for an
+    /// opaque sRGB8 still at effort 12 or 13. Builds with the `adaptive-rdo`
+    /// Cargo feature also enable the closed-loop refinement path.
+    #[arg(long, conflicts_with_all = ["lossless", "lossless_jpeg", "jpeg_coarsen"])]
+    adaptive_rdo: bool,
+
+    /// Enable opt-in salience-guided bit allocation (automatic detection via
+    /// pure-Rust SIMD `zensally-micro` when built with `--features saliency`).
+    #[arg(long, conflicts_with_all = ["lossless", "lossless_jpeg", "jpeg_coarsen"])]
+    salience_focus: bool,
+
+    /// Override salience-focus strength in `0.0..=1.0` (implies `--salience-focus`).
+    #[arg(
+        long,
+        value_name = "STRENGTH",
+        conflicts_with_all = ["lossless", "lossless_jpeg", "jpeg_coarsen"]
+    )]
+    salience_strength: Option<f32>,
 
     /// Distance (alternative to quality, 0 = lossless, 1 = visually lossless)
     #[arg(short, long)]
@@ -380,6 +399,39 @@ struct Args {
     /// All AC at reduced precision first, then full precision refinement.
     #[arg(long, conflicts_with = "progressive")]
     qprogressive: bool,
+
+    /// Enable true 3-pass ISO/IEC 18181-1 spectral progressive encoding
+    /// (2x2 VLF -> 4x4 LF -> full HF).
+    #[arg(
+        long,
+        conflicts_with_all = [
+            "progressive",
+            "qprogressive",
+            "salience_progressive",
+            "lossless",
+            "lossless_jpeg",
+            "jpeg_coarsen"
+        ]
+    )]
+    spectral_progressive: bool,
+
+    /// Enable saliency-prioritized 3-pass progressive encoding (global 4x4 LF ->
+    /// salient/face full HF -> background HF, with salience-ordered TOC groups).
+    #[arg(long, conflicts_with_all = ["progressive", "qprogressive", "spectral_progressive", "lossless", "lossless_jpeg", "jpeg_coarsen"])]
+    salience_progressive: bool,
+
+    /// Enable Tier 1 salience-ordered AC/DC group TOC permutation only (no multi-pass split).
+    #[arg(long, conflicts_with_all = ["salience_progressive", "lossless", "lossless_jpeg", "jpeg_coarsen"])]
+    salience_group_order: bool,
+
+    /// Target fraction of 8x8 blocks placed in the salient HF pass in `0.05..=0.85`
+    /// (default 0.32; implies `--salience-progressive`).
+    #[arg(
+        long,
+        value_name = "FRACTION",
+        conflicts_with_all = ["progressive", "qprogressive", "spectral_progressive", "salience_group_order", "lossless", "lossless_jpeg", "jpeg_coarsen"]
+    )]
+    salience_progressive_fraction: Option<f32>,
 
     /// Enable separate DC frame (LfFrame).
     /// Encodes DC coefficients in a separate modular frame before the VarDCT frame.
@@ -786,6 +838,22 @@ fn main() {
     } else {
         quality_to_distance(args.quality)
     };
+    if args.adaptive_rdo && distance <= 0.0 {
+        eprintln!("Error: --adaptive-rdo requires a positive lossy distance");
+        std::process::exit(1);
+    }
+    let has_explicit_new_progressive = args.spectral_progressive
+        || args.salience_progressive
+        || args.salience_group_order
+        || args.salience_progressive_fraction.is_some();
+    if has_explicit_new_progressive && distance <= 0.0 {
+        eprintln!(
+            "Error: --spectral-progressive, --salience-progressive, --salience-group-order, \
+             and --salience-progressive-fraction require a positive lossy distance \
+             (cannot be combined with --lossless or -d 0)"
+        );
+        std::process::exit(1);
+    }
 
     #[cfg(feature = "rate-control")]
     if args.rate_control && distance <= 0.0 {
@@ -900,6 +968,14 @@ fn main() {
         // PreserveJxl lossy path: explicit `--jpeg-coarsen <scale>` on a JPEG
         // input. Routes through the coefficient-domain coarsener (no JBRD).
         if let Some(scale) = args.jpeg_coarsen {
+            if has_explicit_new_progressive {
+                eprintln!(
+                    "Error: --spectral-progressive, --salience-progressive, --salience-group-order, \
+                     and --salience-progressive-fraction require lossy pixel input; \
+                     JPEG coefficient coarsening is unsupported"
+                );
+                std::process::exit(1);
+            }
             #[cfg(feature = "rate-control")]
             if args.rate_control {
                 eprintln!(
@@ -968,8 +1044,17 @@ fn main() {
             return;
         }
 
-        let want_jpeg_transcode = args.lossless_jpeg || (is_jpeg_ext && !args.no_lossless_jpeg);
+        let want_jpeg_transcode =
+            args.lossless_jpeg || (is_jpeg_ext && !args.no_lossless_jpeg && !args.adaptive_rdo);
         if want_jpeg_transcode {
+            if has_explicit_new_progressive {
+                eprintln!(
+                    "Error: --spectral-progressive, --salience-progressive, --salience-group-order, \
+                     and --salience-progressive-fraction require lossy pixel input; \
+                     lossless JPEG transcoding is unsupported"
+                );
+                std::process::exit(1);
+            }
             #[cfg(feature = "rate-control")]
             if args.rate_control {
                 eprintln!(
@@ -1060,6 +1145,10 @@ fn main() {
     if !is_pnm {
         match read_apng(&args.input) {
             Ok(Some(apng)) => {
+                if args.adaptive_rdo {
+                    eprintln!("Error: --adaptive-rdo requires a still image");
+                    std::process::exit(1);
+                }
                 #[cfg(feature = "rate-control")]
                 if args.rate_control {
                     eprintln!(
@@ -1191,10 +1280,26 @@ fn main() {
                     }
 
                     if args.progressive {
-                        cfg = cfg.with_progressive(ProgressiveMode::DcVlfLfAc);
+                        cfg = cfg.with_progressive(ProgressiveMode::Quantized3Pass);
                     }
                     if args.qprogressive {
                         cfg = cfg.with_progressive(ProgressiveMode::QuantizedAcFullAc);
+                    }
+                    if args.spectral_progressive {
+                        cfg = cfg.with_progressive(ProgressiveMode::Spectral);
+                    }
+                    if args.salience_progressive || args.salience_progressive_fraction.is_some() {
+                        let mut pcfg = jxl_encoder::SalienceProgressiveConfig::new();
+                        if let Some(f) = args.salience_progressive_fraction {
+                            pcfg = pcfg.with_salient_fraction(f);
+                        }
+                        cfg = cfg
+                            .with_progressive(ProgressiveMode::SalienceSpectral)
+                            .with_salience_progressive(pcfg);
+                    } else if args.salience_group_order {
+                        cfg = cfg.with_salience_progressive(
+                            jxl_encoder::SalienceProgressiveConfig::toc_only(),
+                        );
                     }
                     if args.lf_frame {
                         cfg = cfg.with_lf_frame(true);
@@ -1504,6 +1609,10 @@ fn main() {
             | PixelLayout::GrayLinearF32
             | PixelLayout::GrayAlphaLinearF32
     );
+    if args.adaptive_rdo && !matches!(layout, PixelLayout::Rgb8 | PixelLayout::Bgr8) {
+        eprintln!("Error: --adaptive-rdo requires opaque sRGB8 input");
+        std::process::exit(1);
+    }
 
     // Encode using new API
     if std::env::var_os("CJXLRS_TIMING").is_some() {
@@ -1515,6 +1624,22 @@ fn main() {
         let mut cfg = LossyConfig::new(distance)
             .with_effort(args.effort)
             .with_threads(args.threads);
+        if args.adaptive_rdo {
+            cfg = cfg.with_lossy_tuning(LossyTuning::AdaptiveRdo);
+        }
+        if args.salience_focus || args.salience_strength.is_some() {
+            #[cfg(not(feature = "saliency"))]
+            if !args.quiet {
+                eprintln!(
+                    "Warning: --salience-focus automatic detection requires the `saliency` feature"
+                );
+            }
+            let mut scfg = jxl_encoder::SalienceFocusConfig::default();
+            if let Some(s) = args.salience_strength {
+                scfg = scfg.with_strength(s);
+            }
+            cfg = cfg.with_salience_focus(scfg);
+        }
         if let Some(method) = lz77_method {
             cfg = cfg.with_lz77_method(method);
         }
@@ -1571,10 +1696,36 @@ fn main() {
         }
 
         if args.progressive {
-            cfg = cfg.with_progressive(ProgressiveMode::DcVlfLfAc);
+            cfg = cfg.with_progressive(ProgressiveMode::Quantized3Pass);
         }
         if args.qprogressive {
             cfg = cfg.with_progressive(ProgressiveMode::QuantizedAcFullAc);
+        }
+        if args.spectral_progressive {
+            cfg = cfg.with_progressive(ProgressiveMode::Spectral);
+        }
+        if args.salience_progressive || args.salience_progressive_fraction.is_some() {
+            #[cfg(not(feature = "saliency"))]
+            if !args.quiet {
+                eprintln!(
+                    "Warning: --salience-progressive automatic detection requires the `saliency` feature; falling back to spectral progressive"
+                );
+            }
+            let mut pcfg = jxl_encoder::SalienceProgressiveConfig::new();
+            if let Some(f) = args.salience_progressive_fraction {
+                pcfg = pcfg.with_salient_fraction(f);
+            }
+            cfg = cfg
+                .with_progressive(ProgressiveMode::SalienceSpectral)
+                .with_salience_progressive(pcfg);
+        } else if args.salience_group_order {
+            #[cfg(not(feature = "saliency"))]
+            if !args.quiet {
+                eprintln!(
+                    "Warning: --salience-group-order automatic detection requires the `saliency` feature"
+                );
+            }
+            cfg = cfg.with_salience_progressive(jxl_encoder::SalienceProgressiveConfig::toc_only());
         }
         if args.lf_frame {
             cfg = cfg.with_lf_frame(true);
@@ -1693,6 +1844,10 @@ fn main() {
         } else if args.streaming_input
             && !args.progressive
             && !args.qprogressive
+            && !args.spectral_progressive
+            && !args.salience_progressive
+            && !args.salience_group_order
+            && args.salience_progressive_fraction.is_none()
             && !args.lf_frame
             && args.progressive_dc == 0
         {
@@ -1727,7 +1882,8 @@ fn main() {
             if args.streaming_input && !args.quiet {
                 eprintln!(
                     "Warning: --streaming-input ignored — lossy path requires no \
-                     --progressive / --qprogressive / --lf-frame / --progressive-dc"
+                     --progressive / --qprogressive / --spectral-progressive / \
+                     --salience-progressive / --salience-group-order / --lf-frame / --progressive-dc"
                 );
             }
             let mut req = cfg.encode_request(width, height, layout);
@@ -1766,6 +1922,10 @@ fn main() {
             if args.streaming_input
                 && !args.progressive
                 && !args.qprogressive
+                && !args.spectral_progressive
+                && !args.salience_progressive
+                && !args.salience_group_order
+                && args.salience_progressive_fraction.is_none()
                 && !args.lf_frame
                 && args.progressive_dc == 0
             {
@@ -1800,7 +1960,8 @@ fn main() {
                 if args.streaming_input && !args.quiet {
                     eprintln!(
                         "Warning: --streaming-input ignored — lossy path requires no \
-                         --progressive / --qprogressive / --lf-frame / --progressive-dc"
+                         --progressive / --qprogressive / --spectral-progressive / \
+                         --salience-progressive / --salience-group-order / --lf-frame / --progressive-dc"
                     );
                 }
                 let mut req = cfg.encode_request(width, height, layout);

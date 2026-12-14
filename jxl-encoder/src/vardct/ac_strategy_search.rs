@@ -3,6 +3,7 @@
 // Licensed under AGPL-3.0-or-later. Commercial licenses at https://www.imazen.io/pricing
 
 // archmage::arcane macro expansion doesn't propagate function-level allows.
+#![allow(clippy::needless_range_loop)]
 #![allow(clippy::too_many_arguments)]
 
 //! Hierarchical AC strategy search for multi-block transforms.
@@ -1905,6 +1906,273 @@ fn try_merge_32x32_impl(
     };
 
     // Three-way comparison matching libjxl FindBestFirstLevelDivisionForSquare.
+    if scratch.enable_dct32x8 {
+        let mul32x8 = (mul32x16 / super::tuning_policy::ssim2_knobs().ent_mul_32x16.max(0.1))
+            * scratch.ent_mul_32x8;
+        let mut col_sub = [0.0f32; 4];
+        let mut row_sub = [0.0f32; 4];
+        for iy in 0..4 {
+            for ix in 0..4 {
+                let c = scratch.entropy_estimate[(cy + iy) * 8 + (cx + ix)];
+                col_sub[ix] += c;
+                row_sub[iy] += c;
+            }
+        }
+        let left_split_ok = allow_jxn
+            && !ac_strategy.multi_block_crosses_vertical_boundary(abs_bx + 1, abs_by, abs_by + 4);
+        let right_split_ok = allow_jxn
+            && !ac_strategy.multi_block_crosses_vertical_boundary(abs_bx + 3, abs_by, abs_by + 4);
+        let top_split_ok = allow_nxj
+            && !ac_strategy.multi_block_crosses_horizontal_boundary(abs_bx, abs_by + 1, abs_bx + 4);
+        let bot_split_ok = allow_nxj
+            && !ac_strategy.multi_block_crosses_horizontal_boundary(abs_bx, abs_by + 3, abs_bx + 4);
+
+        let mut e_32x8 = [f32::INFINITY; 4];
+        let mut e_8x32 = [f32::INFINITY; 4];
+        if allow_jxn {
+            for i in 0..4 {
+                e_32x8[i] = mul32x8
+                    * estimate_entropy_with_mask(
+                        RAW_STRATEGY_DCT32X8,
+                        xyb,
+                        stride,
+                        abs_bx + i,
+                        abs_by,
+                        distance,
+                        quant_field,
+                        xsize_blocks,
+                        masking,
+                        ytox,
+                        ytob,
+                        mask1x1,
+                        mask1x1_stride,
+                        0.0,
+                        scaled_constants,
+                        &profile.entropy_mul_table,
+                        scratch,
+                    );
+            }
+        }
+        if allow_nxj {
+            for i in 0..4 {
+                e_8x32[i] = mul32x8
+                    * estimate_entropy_with_mask(
+                        RAW_STRATEGY_DCT8X32,
+                        xyb,
+                        stride,
+                        abs_bx,
+                        abs_by + i,
+                        distance,
+                        quant_field,
+                        xsize_blocks,
+                        masking,
+                        ytox,
+                        ytob,
+                        mask1x1,
+                        mask1x1_stride,
+                        0.0,
+                        scaled_constants,
+                        &profile.entropy_mul_table,
+                        scratch,
+                    );
+            }
+        }
+        let pick_half = |sub: f32,
+                         rect: f32,
+                         s0: f32,
+                         s1: f32,
+                         sub0: f32,
+                         sub1: f32,
+                         split_ok: bool|
+         -> (u8, f32) {
+            let mut best = (0u8, sub);
+            if rect < best.1 {
+                best = (1, rect);
+            }
+            if s0 + s1 < best.1 {
+                best = (2, s0 + s1);
+            }
+            if split_ok {
+                if s0 + sub1 < best.1 {
+                    best = (3, s0 + sub1);
+                }
+                if sub0 + s1 < best.1 {
+                    best = (4, sub0 + s1);
+                }
+            }
+            best
+        };
+        let (m_left, c_left) = pick_half(
+            sub_left,
+            entropy_32x16_0,
+            e_32x8[0],
+            e_32x8[1],
+            col_sub[0],
+            col_sub[1],
+            left_split_ok,
+        );
+        let (m_right, c_right) = pick_half(
+            sub_right,
+            entropy_32x16_1,
+            e_32x8[2],
+            e_32x8[3],
+            col_sub[2],
+            col_sub[3],
+            right_split_ok,
+        );
+        let (m_top, c_top) = pick_half(
+            sub_top,
+            entropy_16x32_0,
+            e_8x32[0],
+            e_8x32[1],
+            row_sub[0],
+            row_sub[1],
+            top_split_ok,
+        );
+        let (m_bot, c_bot) = pick_half(
+            sub_bottom,
+            entropy_16x32_1,
+            e_8x32[2],
+            e_8x32[3],
+            row_sub[2],
+            row_sub[3],
+            bot_split_ok,
+        );
+        let cost_v = c_left + c_right;
+        let cost_h = c_top + c_bot;
+        let best_large = entropy_32x32.min(cost_v).min(cost_h);
+        if best_large >= cost_sub {
+            return false;
+        }
+        debug_assert!(
+            ac_strategy.can_evaluate_region_outer_only(abs_bx, abs_by, 4),
+            "try_merge_32x32_impl invariant: region must have no outer-crossing transforms"
+        );
+        if entropy_32x32 < cost_v && entropy_32x32 < cost_h {
+            ac_strategy.set(abs_bx, abs_by, RAW_STRATEGY_DCT32X32);
+            set_entropy_for_transform(&mut scratch.entropy_estimate, cx, cy, 4, 4, entropy_32x32);
+        } else if cost_v <= cost_h {
+            let mut apply_v = |hx: usize, mode: u8, e_rect: f32, es0: f32, es1: f32| match mode {
+                1 => {
+                    ac_strategy.set(abs_bx + hx, abs_by, RAW_STRATEGY_DCT32X16);
+                    set_entropy_for_transform(
+                        &mut scratch.entropy_estimate,
+                        cx + hx,
+                        cy,
+                        2,
+                        4,
+                        e_rect,
+                    );
+                }
+                2 => {
+                    ac_strategy.set(abs_bx + hx, abs_by, RAW_STRATEGY_DCT32X8);
+                    set_entropy_for_transform(
+                        &mut scratch.entropy_estimate,
+                        cx + hx,
+                        cy,
+                        1,
+                        4,
+                        es0,
+                    );
+                    ac_strategy.set(abs_bx + hx + 1, abs_by, RAW_STRATEGY_DCT32X8);
+                    set_entropy_for_transform(
+                        &mut scratch.entropy_estimate,
+                        cx + hx + 1,
+                        cy,
+                        1,
+                        4,
+                        es1,
+                    );
+                }
+                3 => {
+                    ac_strategy.set(abs_bx + hx, abs_by, RAW_STRATEGY_DCT32X8);
+                    set_entropy_for_transform(
+                        &mut scratch.entropy_estimate,
+                        cx + hx,
+                        cy,
+                        1,
+                        4,
+                        es0,
+                    );
+                }
+                4 => {
+                    ac_strategy.set(abs_bx + hx + 1, abs_by, RAW_STRATEGY_DCT32X8);
+                    set_entropy_for_transform(
+                        &mut scratch.entropy_estimate,
+                        cx + hx + 1,
+                        cy,
+                        1,
+                        4,
+                        es1,
+                    );
+                }
+                _ => {}
+            };
+            apply_v(0, m_left, entropy_32x16_0, e_32x8[0], e_32x8[1]);
+            apply_v(2, m_right, entropy_32x16_1, e_32x8[2], e_32x8[3]);
+        } else {
+            let mut apply_h = |hy: usize, mode: u8, e_rect: f32, es0: f32, es1: f32| match mode {
+                1 => {
+                    ac_strategy.set(abs_bx, abs_by + hy, RAW_STRATEGY_DCT16X32);
+                    set_entropy_for_transform(
+                        &mut scratch.entropy_estimate,
+                        cx,
+                        cy + hy,
+                        4,
+                        2,
+                        e_rect,
+                    );
+                }
+                2 => {
+                    ac_strategy.set(abs_bx, abs_by + hy, RAW_STRATEGY_DCT8X32);
+                    set_entropy_for_transform(
+                        &mut scratch.entropy_estimate,
+                        cx,
+                        cy + hy,
+                        4,
+                        1,
+                        es0,
+                    );
+                    ac_strategy.set(abs_bx, abs_by + hy + 1, RAW_STRATEGY_DCT8X32);
+                    set_entropy_for_transform(
+                        &mut scratch.entropy_estimate,
+                        cx,
+                        cy + hy + 1,
+                        4,
+                        1,
+                        es1,
+                    );
+                }
+                3 => {
+                    ac_strategy.set(abs_bx, abs_by + hy, RAW_STRATEGY_DCT8X32);
+                    set_entropy_for_transform(
+                        &mut scratch.entropy_estimate,
+                        cx,
+                        cy + hy,
+                        4,
+                        1,
+                        es0,
+                    );
+                }
+                4 => {
+                    ac_strategy.set(abs_bx, abs_by + hy + 1, RAW_STRATEGY_DCT8X32);
+                    set_entropy_for_transform(
+                        &mut scratch.entropy_estimate,
+                        cx,
+                        cy + hy + 1,
+                        4,
+                        1,
+                        es1,
+                    );
+                }
+                _ => {}
+            };
+            apply_h(0, m_top, entropy_16x32_0, e_8x32[0], e_8x32[1]);
+            apply_h(2, m_bot, entropy_16x32_1, e_8x32[2], e_8x32[3]);
+        }
+        return true;
+    }
+
     let cost_jxn = entropy_32x16_0.min(sub_left) + entropy_32x16_1.min(sub_right);
     let cost_nxj = entropy_16x32_0.min(sub_top) + entropy_16x32_1.min(sub_bottom);
 
@@ -2458,13 +2726,15 @@ fn find_best_32x32_transform_impl(
     // by find_best_16x16_transform above). Otherwise re-evaluate — needed for
     // non-aligned passes and coefficient-domain mode where cached costs may differ.
     let mut quadrant_cost = [[0.0f32; 2]; 2];
+    let mut sub_cell = [[0.0f32; 4]; 4];
     if let Some((ox, oy)) = cache_offset {
         // Read cached costs: each position holds either a single-block cost or 0
         // (with multi-block cost at the top-left of the covered region).
         for iy in 0..4 {
             for ix in 0..4 {
-                quadrant_cost[iy / 2][ix / 2] +=
-                    scratch.entropy_estimate[(oy + iy) * 8 + (ox + ix)];
+                let c = scratch.entropy_estimate[(oy + iy) * 8 + (ox + ix)];
+                sub_cell[iy][ix] = c;
+                quadrant_cost[iy / 2][ix / 2] += c;
             }
         }
     } else {
@@ -2549,6 +2819,7 @@ fn find_best_32x32_transform_impl(
                     scratch,
                 );
                 let cost = base + mul * e;
+                sub_cell[iy][ix] = cost;
                 quadrant_cost[iy / 2][ix / 2] += cost;
             }
         }
@@ -2709,6 +2980,304 @@ fn find_best_32x32_transform_impl(
     }
 
     // Three-way comparison matching libjxl FindBestFirstLevelDivisionForSquare.
+    // When SSIM2 DCT32X8/DCT8X32 strip search is enabled, extend vertical/horizontal halves
+    // to also compete 1x4 DCT32X8 and 4x1 DCT8X32 strips cleanly (works with or without cache_offset!).
+    if scratch.enable_dct32x8 {
+        let mul32x8 = (mul32x16 / super::tuning_policy::ssim2_knobs().ent_mul_32x16.max(0.1))
+            * scratch.ent_mul_32x8;
+        let mut col_sub = [0.0f32; 4];
+        let mut row_sub = [0.0f32; 4];
+        for iy in 0..4 {
+            for ix in 0..4 {
+                let c = sub_cell[iy][ix];
+                col_sub[ix] += c;
+                row_sub[iy] += c;
+            }
+        }
+        let mut e_32x8 = [0.0f32; 4];
+        let mut e_8x32 = [0.0f32; 4];
+        for i in 0..4 {
+            e_32x8[i] = mul32x8
+                * estimate_entropy_with_mask(
+                    RAW_STRATEGY_DCT32X8,
+                    xyb,
+                    stride,
+                    abs_bx + i,
+                    abs_by,
+                    distance,
+                    quant_field,
+                    xsize_blocks,
+                    masking,
+                    ytox,
+                    ytob,
+                    mask1x1,
+                    mask1x1_stride,
+                    0.0,
+                    scaled_constants,
+                    &profile.entropy_mul_table,
+                    scratch,
+                );
+            e_8x32[i] = mul32x8
+                * estimate_entropy_with_mask(
+                    RAW_STRATEGY_DCT8X32,
+                    xyb,
+                    stride,
+                    abs_bx,
+                    abs_by + i,
+                    distance,
+                    quant_field,
+                    xsize_blocks,
+                    masking,
+                    ytox,
+                    ytob,
+                    mask1x1,
+                    mask1x1_stride,
+                    0.0,
+                    scaled_constants,
+                    &profile.entropy_mul_table,
+                    scratch,
+                );
+        }
+
+        // Half choices: 0=sub, 1=32x16/16x32, 2=both strips, 3=strip0+sub1, 4=sub0+strip1
+        let pick_half = |sub: f32,
+                         rect: f32,
+                         s0: f32,
+                         s1: f32,
+                         sub0: f32,
+                         sub1: f32,
+                         split_ok: bool|
+         -> (u8, f32) {
+            let mut best = (0u8, sub);
+            if rect < best.1 {
+                best = (1, rect);
+            }
+            if s0 + s1 < best.1 {
+                best = (2, s0 + s1);
+            }
+            if split_ok {
+                if s0 + sub1 < best.1 {
+                    best = (3, s0 + sub1);
+                }
+                if sub0 + s1 < best.1 {
+                    best = (4, sub0 + s1);
+                }
+            }
+            best
+        };
+
+        let left_split_ok =
+            !ac_strategy.multi_block_crosses_vertical_boundary(abs_bx + 1, abs_by, abs_by + 4);
+        let right_split_ok =
+            !ac_strategy.multi_block_crosses_vertical_boundary(abs_bx + 3, abs_by, abs_by + 4);
+        let top_split_ok =
+            !ac_strategy.multi_block_crosses_horizontal_boundary(abs_bx, abs_by + 1, abs_bx + 4);
+        let bot_split_ok =
+            !ac_strategy.multi_block_crosses_horizontal_boundary(abs_bx, abs_by + 3, abs_bx + 4);
+
+        let (m_left, c_left) = pick_half(
+            sub_left,
+            entropy_32x16_0,
+            e_32x8[0],
+            e_32x8[1],
+            col_sub[0],
+            col_sub[1],
+            left_split_ok,
+        );
+        let (m_right, c_right) = pick_half(
+            sub_right,
+            entropy_32x16_1,
+            e_32x8[2],
+            e_32x8[3],
+            col_sub[2],
+            col_sub[3],
+            right_split_ok,
+        );
+        let (m_top, c_top) = pick_half(
+            sub_top,
+            entropy_16x32_0,
+            e_8x32[0],
+            e_8x32[1],
+            row_sub[0],
+            row_sub[1],
+            top_split_ok,
+        );
+        let (m_bot, c_bot) = pick_half(
+            sub_bottom,
+            entropy_16x32_1,
+            e_8x32[2],
+            e_8x32[3],
+            row_sub[2],
+            row_sub[3],
+            bot_split_ok,
+        );
+        let cost_v = c_left + c_right;
+        let cost_h = c_top + c_bot;
+
+        if entropy_32x32 < cost_v && entropy_32x32 < cost_h {
+            ac_strategy.set(abs_bx, abs_by, RAW_STRATEGY_DCT32X32);
+            if let Some((ox, oy)) = cache_offset {
+                set_entropy_for_transform(
+                    &mut scratch.entropy_estimate,
+                    ox,
+                    oy,
+                    4,
+                    4,
+                    entropy_32x32,
+                );
+            }
+            return true;
+        } else if cost_v <= cost_h {
+            let mut any_merged = false;
+            let mut apply_v = |half_x: usize, mode: u8, e_rect: f32, es0: f32, es1: f32| match mode
+            {
+                1 => {
+                    ac_strategy.set(abs_bx + half_x, abs_by, RAW_STRATEGY_DCT32X16);
+                    if let Some((ox, oy)) = cache_offset {
+                        set_entropy_for_transform(
+                            &mut scratch.entropy_estimate,
+                            ox + half_x,
+                            oy,
+                            2,
+                            4,
+                            e_rect,
+                        );
+                    }
+                    any_merged = true;
+                }
+                2 => {
+                    ac_strategy.set(abs_bx + half_x, abs_by, RAW_STRATEGY_DCT32X8);
+                    ac_strategy.set(abs_bx + half_x + 1, abs_by, RAW_STRATEGY_DCT32X8);
+                    if let Some((ox, oy)) = cache_offset {
+                        set_entropy_for_transform(
+                            &mut scratch.entropy_estimate,
+                            ox + half_x,
+                            oy,
+                            1,
+                            4,
+                            es0,
+                        );
+                        set_entropy_for_transform(
+                            &mut scratch.entropy_estimate,
+                            ox + half_x + 1,
+                            oy,
+                            1,
+                            4,
+                            es1,
+                        );
+                    }
+                    any_merged = true;
+                }
+                3 => {
+                    ac_strategy.set(abs_bx + half_x, abs_by, RAW_STRATEGY_DCT32X8);
+                    if let Some((ox, oy)) = cache_offset {
+                        set_entropy_for_transform(
+                            &mut scratch.entropy_estimate,
+                            ox + half_x,
+                            oy,
+                            1,
+                            4,
+                            es0,
+                        );
+                    }
+                    any_merged = true;
+                }
+                4 => {
+                    ac_strategy.set(abs_bx + half_x + 1, abs_by, RAW_STRATEGY_DCT32X8);
+                    if let Some((ox, oy)) = cache_offset {
+                        set_entropy_for_transform(
+                            &mut scratch.entropy_estimate,
+                            ox + half_x + 1,
+                            oy,
+                            1,
+                            4,
+                            es1,
+                        );
+                    }
+                    any_merged = true;
+                }
+                _ => {}
+            };
+            apply_v(0, m_left, entropy_32x16_0, e_32x8[0], e_32x8[1]);
+            apply_v(2, m_right, entropy_32x16_1, e_32x8[2], e_32x8[3]);
+            return any_merged;
+        } else {
+            let mut any_merged = false;
+            let mut apply_h = |half_y: usize, mode: u8, e_rect: f32, es0: f32, es1: f32| match mode
+            {
+                1 => {
+                    ac_strategy.set(abs_bx, abs_by + half_y, RAW_STRATEGY_DCT16X32);
+                    if let Some((ox, oy)) = cache_offset {
+                        set_entropy_for_transform(
+                            &mut scratch.entropy_estimate,
+                            ox,
+                            oy + half_y,
+                            4,
+                            2,
+                            e_rect,
+                        );
+                    }
+                    any_merged = true;
+                }
+                2 => {
+                    ac_strategy.set(abs_bx, abs_by + half_y, RAW_STRATEGY_DCT8X32);
+                    ac_strategy.set(abs_bx, abs_by + half_y + 1, RAW_STRATEGY_DCT8X32);
+                    if let Some((ox, oy)) = cache_offset {
+                        set_entropy_for_transform(
+                            &mut scratch.entropy_estimate,
+                            ox,
+                            oy + half_y,
+                            4,
+                            1,
+                            es0,
+                        );
+                        set_entropy_for_transform(
+                            &mut scratch.entropy_estimate,
+                            ox,
+                            oy + half_y + 1,
+                            4,
+                            1,
+                            es1,
+                        );
+                    }
+                    any_merged = true;
+                }
+                3 => {
+                    ac_strategy.set(abs_bx, abs_by + half_y, RAW_STRATEGY_DCT8X32);
+                    if let Some((ox, oy)) = cache_offset {
+                        set_entropy_for_transform(
+                            &mut scratch.entropy_estimate,
+                            ox,
+                            oy + half_y,
+                            4,
+                            1,
+                            es0,
+                        );
+                    }
+                    any_merged = true;
+                }
+                4 => {
+                    ac_strategy.set(abs_bx, abs_by + half_y + 1, RAW_STRATEGY_DCT8X32);
+                    if let Some((ox, oy)) = cache_offset {
+                        set_entropy_for_transform(
+                            &mut scratch.entropy_estimate,
+                            ox,
+                            oy + half_y + 1,
+                            4,
+                            1,
+                            es1,
+                        );
+                    }
+                    any_merged = true;
+                }
+                _ => {}
+            };
+            apply_h(0, m_top, entropy_16x32_0, e_8x32[0], e_8x32[1]);
+            apply_h(2, m_bot, entropy_16x32_1, e_8x32[2], e_8x32[3]);
+            return any_merged;
+        }
+    }
+
     // The square must beat BOTH rect orientations (which account for partial merges).
     if entropy_32x32 < cost_jxn && entropy_32x32 < cost_nxj {
         // DCT32x32 wins over both rect orientations

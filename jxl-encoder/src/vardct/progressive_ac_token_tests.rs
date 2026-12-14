@@ -2,6 +2,74 @@
 use super::*;
 use crate::vardct::ac_strategy::{COVERED_X, COVERED_Y, STRATEGY_CODE_LUT};
 
+#[test]
+fn selected_ac_rows_match_dense_for_both_128_rectangles() {
+    use crate::vardct::ac_strategy::{RAW_STRATEGY_DCT64X128, RAW_STRATEGY_DCT128X64};
+
+    for raw in [RAW_STRATEGY_DCT128X64, RAW_STRATEGY_DCT64X128] {
+        let w = COVERED_X[raw as usize] + 1;
+        let h = COVERED_Y[raw as usize] + 1;
+        let mut layout = AcStrategyMap::new_dct8(w, h);
+        layout.set(0, 0, raw);
+        let mut ac = core::array::from_fn(|_| vec![[0_i32; DCT_BLOCK_SIZE]; w * h]);
+        let nz = core::array::from_fn(|_| vec![1; w * h]);
+        let mut raw_nz = core::array::from_fn(|_| vec![0; w * h]);
+        for c in 0..3 {
+            ac[c][2][3] = 2 + c as i32;
+            raw_nz[c][0] = 1;
+        }
+        let rows_ac = ac
+            .each_ref()
+            .map(|plane| plane.chunks_exact(w).map(<[_]>::to_vec).collect());
+        let rows_nz = nz
+            .each_ref()
+            .map(|plane| plane.chunks_exact(w).map(<[_]>::to_vec).collect());
+        let rows_raw_nz = raw_nz
+            .each_ref()
+            .map(|plane| plane.chunks_exact(w).map(<[_]>::to_vec).collect());
+        let field = vec![7; w * h];
+        let contexts = BlockCtxMap::default();
+        let mut expected = Vec::new();
+        tokenize_ac_group_observed(
+            0,
+            w,
+            h,
+            1,
+            &rows_ac,
+            &rows_nz,
+            &rows_raw_nz,
+            &field,
+            &layout,
+            &contexts,
+            None,
+            0,
+            &ProgressivePassConfig::from_mode(ProgressiveMode::Single),
+            &[1, 0, 2],
+            |x, y, owner| {
+                if (x, y) == (0, 0) || (x, y) == (w - 1, h - 1) {
+                    expected.extend(owner.iter().map(|t| (t.context(), t.value)));
+                }
+            },
+        );
+        let selected = tokenize_ac_group_selected(
+            w,
+            h,
+            |c, y| &ac[c][y * w..][..w],
+            |c, y| &nz[c][y * w..][..w],
+            |c, y| &raw_nz[c][y * w..][..w],
+            &field,
+            &layout,
+            &contexts,
+            None,
+            0,
+            |x, y| (x, y) == (0, 0) || (x, y) == (w - 1, h - 1),
+            |_, _, _| {},
+        );
+        assert!(expected.len() >= 9);
+        assert!(selected.iter().map(|t| (t.context(), t.value)).eq(expected));
+    }
+}
+
 struct SparseCase {
     raw: usize,
     position: usize,
@@ -122,7 +190,7 @@ fn progressive_sparse_ac_tokens_preserve_native_ranked_coefficients() {
         for mode in [
             ProgressiveMode::Single,
             ProgressiveMode::QuantizedAcFullAc,
-            ProgressiveMode::DcVlfLfAc,
+            ProgressiveMode::Quantized3Pass,
         ] {
             let config = ProgressivePassConfig::from_mode(mode);
             for (custom, strict, offset, channel) in [

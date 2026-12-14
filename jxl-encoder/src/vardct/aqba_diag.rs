@@ -36,7 +36,7 @@ pub struct PerBlockRecord {
 }
 
 thread_local! {
-    static TL_PERBLOCK: RefCell<Vec<PerBlockRecord>> = RefCell::new(Vec::new());
+    static TL_PERBLOCK: RefCell<Vec<PerBlockRecord>> = const { RefCell::new(Vec::new()) };
 }
 
 static GLOBAL_PERBLOCK: Mutex<Vec<PerBlockRecord>> = Mutex::new(Vec::new());
@@ -105,7 +105,7 @@ pub struct FiringCounts {
 }
 
 thread_local! {
-    static TL_COUNTS: RefCell<BTreeMap<(u8, u8), FiringCounts>> = RefCell::new(BTreeMap::new());
+    static TL_COUNTS: RefCell<BTreeMap<(u8, u8), FiringCounts>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 static GLOBAL_COUNTS: Mutex<Option<BTreeMap<(u8, u8), FiringCounts>>> = Mutex::new(None);
@@ -263,6 +263,8 @@ fn strategy_label(s: u8) -> &'static str {
         16 => "DCT64X64",
         17 => "DCT64X32",
         18 => "DCT32X64",
+        19 => "DCT32X8",
+        20 => "DCT8X32",
         _ => "unknown",
     }
 }
@@ -328,7 +330,7 @@ pub fn emit_perblock(tag: &str) {
             oq = r.orig_quant,
             nq = r.new_quant,
             h = h,
-            a = (h >> 0) & 1,
+            a = h & 1,
             b = (h >> 1) & 1,
             c = (h >> 2) & 1,
             d = (h >> 3) & 1,

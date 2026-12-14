@@ -13,11 +13,29 @@
 //! noise synthesis, and butteraugli-guided rate control.
 
 pub(crate) mod ac_context;
+mod ac_count_trellis;
+mod ac_entropy_model;
 pub(crate) mod ac_group;
+#[cfg(all(
+    feature = "std",
+    feature = "ssim2-loop",
+    feature = "__internal_recon_hook"
+))]
+mod ac_metadata;
 pub(crate) mod ac_strategy;
+pub(crate) mod ac_strategy_rd;
 mod ac_strategy_search;
+#[cfg(all(
+    feature = "std",
+    feature = "ssim2-loop",
+    feature = "__internal_recon_hook"
+))]
+mod ac_token_plan;
+pub(crate) mod ac_trellis;
 pub(crate) mod adaptive_quant;
 mod afv;
+#[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
+mod layout_frontier;
 // W44-211: `pub(crate)` so `crate::tuning::dc_tree` can re-export
 // `DC_TREE_VARIABLE_TRIAL_MIN_EFFORT` / `_PREDICTOR_FULL_MIN_EFFORT`.
 pub(crate) mod bitstream;
@@ -49,6 +67,8 @@ pub(crate) use perceptual_loop as butteraugli_loop;
 // Hosts `PerceptualBackend` trait + CPU/GPU butteraugli impls + (cvvdp-fork
 // Phase 3, 2026-05-24) routes to the cvvdp impls in `cvvdp_backend`
 // when the caller opts in via `LossyConfig::with_cvvdp_loop`.
+#[cfg(feature = "std")]
+pub(crate) mod adaptive_rdo;
 pub(crate) mod chroma_from_luma;
 /// Chroma subsampling helpers — RGB → YCbCr conversion and
 /// Sharp YUV 4:2:0 chroma downsample via the zenyuv crate.
@@ -61,8 +81,64 @@ pub(crate) mod cluster;
 pub(crate) mod coeff_order;
 pub(crate) mod common;
 pub(crate) mod context_tree;
+#[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
+mod dc_band_search;
+#[cfg(all(
+    feature = "std",
+    feature = "ssim2-loop",
+    feature = "__internal_recon_hook"
+))]
+mod dc_chroma_seed;
+#[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
+mod dc_entropy_refit;
+#[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
+mod dc_haar;
+#[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
+mod dc_lattice;
+#[cfg(all(
+    feature = "std",
+    feature = "ssim2-loop",
+    feature = "__internal_recon_hook"
+))]
+mod dc_leaf_refit;
+#[cfg(all(
+    feature = "std",
+    feature = "ssim2-loop",
+    feature = "__internal_recon_hook"
+))]
+mod dc_pipeline;
+#[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
+mod dc_rate_model;
+#[cfg(all(
+    feature = "std",
+    feature = "ssim2-loop",
+    feature = "__internal_recon_hook"
+))]
+mod dc_tree_rate;
+#[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
+mod dc_x_step;
+pub(crate) mod jxl_psy;
+#[cfg(feature = "__internal_recon_hook")]
+mod local_lf_coding;
+#[cfg(all(
+    feature = "std",
+    feature = "ssim2-loop",
+    feature = "__internal_recon_hook"
+))]
+pub(crate) mod mode2_loop;
 #[cfg(feature = "butteraugli-loop")]
 pub(crate) mod perceptual_backend;
+#[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
+pub(crate) mod rdo_budget;
+#[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
+pub(crate) mod rdo_math;
+#[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
+pub mod rdo_oracle;
+pub(crate) mod ssim2_adjoint;
+pub(crate) mod ssim2_rdo;
+#[cfg(feature = "__internal_recon_hook")]
+mod terminal_rate_research;
+pub(crate) mod tuning_policy;
 // cvvdp-fork Phase 3 (2026-05-24): cvvdp-based `PerceptualBackend`
 // implementations. Gated on the `cvvdp-loop` cargo feature (which
 // itself implies `butteraugli-loop` — the trait surface lives in
@@ -181,6 +257,12 @@ pub(crate) mod quant;
 pub(crate) mod quantize;
 pub(crate) mod quantize_wp;
 pub(crate) mod reconstruct;
+#[cfg(all(
+    feature = "std",
+    feature = "ssim2-loop",
+    feature = "__internal_recon_hook"
+))]
+mod regional_pipeline;
 mod static_codes;
 pub(crate) mod transform;
 #[cfg(feature = "std")]
@@ -286,7 +368,8 @@ pub mod __buttloop_overrides {
     // `perceptual_loop` (only meaningful when the loop runs).
     pub use super::butteraugli_loop::{
         CUR_POW_X1000_HIGH, CUR_POW_X1000_LOW, DISTANCE_SPLIT_X1000, FIXPOINT_STOP,
-        MAX_INCREASE_X1000_HIGH, MAX_INCREASE_X1000_HIGH_SCREENSHOT, MAX_INCREASE_X1000_LOW,
+        LATE_CUR_POW_X1000, MAX_INCREASE_X1000_HIGH, MAX_INCREASE_X1000_HIGH_SCREENSHOT,
+        MAX_INCREASE_X1000_LOW,
     };
     // The production-default constants moved to the always-compiled
     // `perceptual_tuning`; re-export them from there so this `pub use`
@@ -295,7 +378,7 @@ pub mod __buttloop_overrides {
     pub use super::perceptual_tuning::{
         DEFAULT_CUR_POW_HIGH, DEFAULT_CUR_POW_LOW, DEFAULT_DISTANCE_SPLIT,
         DEFAULT_MAX_INCREASE_HIGH, DEFAULT_MAX_INCREASE_HIGH_SCREENSHOT, DEFAULT_MAX_INCREASE_LOW,
-        SCREENSHOT_MEDIAN_THRESHOLD,
+        SCREENSHOT_MEDIAN_THRESHOLD, ZENJXL_CUR_POW, ZENJXL_CUR_POW_FLAT_FCBR,
     };
 }
 

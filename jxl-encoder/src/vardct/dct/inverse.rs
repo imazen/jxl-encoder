@@ -742,3 +742,205 @@ pub fn idct_4x4_full_lj(input: &[f32; 64], output: &mut [f32; 64]) {
     idct_4x4_full(&t, &mut u);
     crate::vardct::common::transpose_block::<8, 8>(&u, output);
 }
+
+/// Compute 32x8 inverse DCT (exactly reverses `dct_32x8`: input 8x32 -> output 32x8).
+pub fn idct_32x8(input: &[f32; 256], output: &mut [f32; 256]) {
+    let mut temp = [0.0f32; 256];
+    let mut row_buf = [0.0f32; 32];
+    for r in 0..8 {
+        row_buf.copy_from_slice(&input[r * 32..r * 32 + 32]);
+        idct1d_32(&mut row_buf);
+        for c in 0..32 {
+            temp[c * 8 + r] = row_buf[c];
+        }
+    }
+    for r in 0..32 {
+        let slice = &mut output[r * 8..r * 8 + 8];
+        slice.copy_from_slice(&temp[r * 8..r * 8 + 8]);
+        idct1d_8(slice);
+    }
+}
+
+/// Compute 8x32 inverse DCT (exactly reverses `dct_8x32`: input 8x32 -> output 8x32).
+pub fn idct_8x32(input: &[f32; 256], output: &mut [f32; 256]) {
+    let mut temp = [0.0f32; 256];
+    let mut col_buf = [0.0f32; 8];
+    for r in 0..32 {
+        for c in 0..8 {
+            col_buf[c] = input[c * 32 + r];
+        }
+        idct1d_8(&mut col_buf);
+        for c in 0..8 {
+            temp[c * 32 + r] = col_buf[c];
+        }
+    }
+    for r in 0..8 {
+        let slice = &mut output[r * 32..r * 32 + 32];
+        slice.copy_from_slice(&temp[r * 32..r * 32 + 32]);
+        idct1d_32(slice);
+    }
+}
+
+/// libjxl-order inverse DCT32x8: `idct_8x32` followed by transpose 8x32 -> 32x8.
+#[inline]
+pub fn idct_32x8_lj(input: &[f32; 256], output: &mut [f32; 256]) {
+    let mut u = [0.0f32; 256];
+    idct_8x32(input, &mut u);
+    crate::vardct::common::transpose_block::<8, 32>(&u, output);
+}
+
+/// libjxl-order inverse DCT8x32: `idct_32x8` followed by transpose 32x8 -> 8x32.
+#[inline]
+pub fn idct_8x32_lj(input: &[f32; 256], output: &mut [f32; 256]) {
+    let mut u = [0.0f32; 256];
+    idct_32x8(input, &mut u);
+    crate::vardct::common::transpose_block::<32, 8>(&u, output);
+}
+
+// =============================================================================
+// DCT128x128, DCT128x64, and DCT64x128 inverse transforms
+// =============================================================================
+
+/// Fast 1D IDCT for N=128 (exactly reverses `dct1d_128`).
+pub fn idct1d_128(mem: &mut [f32]) {
+    for x in mem.iter_mut().take(128) {
+        *x *= 128.0;
+    }
+    idct1d_128_core(mem);
+}
+
+/// Core 1D IDCT for N=128 without the N scaling factor.
+fn idct1d_128_core(mem: &mut [f32]) {
+    let mut tmp = [0.0f32; 128];
+    for i in 0..64 {
+        tmp[i] = mem[2 * i];
+        tmp[64 + i] = mem[2 * i + 1];
+    }
+
+    // Reverse B transform
+    for i in (1..63).rev() {
+        tmp[64 + i] -= tmp[64 + i + 1];
+    }
+    tmp[64] = (tmp[64] - tmp[65]) * INV_SQRT2;
+
+    // IDCT on second half
+    idct1d_64_core(&mut tmp[64..128]);
+
+    // Multiply by reciprocal WcMultipliers<128>
+    for i in 0..64 {
+        tmp[64 + i] *= INV_WC_MULTIPLIERS_128[i];
+    }
+
+    // IDCT on first half
+    idct1d_64_core(&mut tmp[0..64]);
+
+    // Combine
+    for i in 0..64 {
+        mem[i] = (tmp[i] + tmp[64 + i]) * 0.5;
+        mem[127 - i] = (tmp[i] - tmp[64 + i]) * 0.5;
+    }
+}
+
+/// Compute 128x128 inverse DCT (exactly reverses `dct_128x128`).
+pub fn idct_128x128(input: &[f32], output: &mut [f32]) {
+    debug_assert!(input.len() >= 16384);
+    debug_assert!(output.len() >= 16384);
+
+    let mut temp = alloc::vec![0.0f32; 16384];
+    let mut row_buf = [0.0f32; 128];
+    for r in 0..128 {
+        row_buf.copy_from_slice(&input[r * 128..r * 128 + 128]);
+        idct1d_128(&mut row_buf);
+        for c in 0..128 {
+            temp[c * 128 + r] = row_buf[c];
+        }
+    }
+    for r in 0..128 {
+        let slice = &mut output[r * 128..r * 128 + 128];
+        slice.copy_from_slice(&temp[r * 128..r * 128 + 128]);
+        idct1d_128(slice);
+    }
+}
+
+/// Compute 128x64 inverse DCT (exactly reverses `dct_128x64`: input 64x128 -> output 128x64).
+pub fn idct_128x64(input: &[f32], output: &mut [f32]) {
+    debug_assert!(input.len() >= 8192);
+    debug_assert!(output.len() >= 8192);
+
+    let mut temp = alloc::vec![0.0f32; 8192];
+    let mut row_buf = [0.0f32; 128];
+    for r in 0..64 {
+        row_buf.copy_from_slice(&input[r * 128..r * 128 + 128]);
+        idct1d_128(&mut row_buf);
+        for c in 0..128 {
+            temp[c * 64 + r] = row_buf[c];
+        }
+    }
+    for r in 0..128 {
+        let slice = &mut output[r * 64..r * 64 + 64];
+        slice.copy_from_slice(&temp[r * 64..r * 64 + 64]);
+        idct1d_64(slice);
+    }
+}
+
+/// Compute 64x128 inverse DCT (exactly reverses `dct_64x128`: input 64x128 -> output 64x128).
+pub fn idct_64x128(input: &[f32], output: &mut [f32]) {
+    debug_assert!(input.len() >= 8192);
+    debug_assert!(output.len() >= 8192);
+
+    let mut temp = alloc::vec![0.0f32; 8192];
+    let mut col_buf = [0.0f32; 64];
+    for r in 0..128 {
+        for c in 0..64 {
+            col_buf[c] = input[c * 128 + r];
+        }
+        idct1d_64(&mut col_buf);
+        for c in 0..64 {
+            temp[c * 128 + r] = col_buf[c];
+        }
+    }
+    for r in 0..64 {
+        let slice = &mut output[r * 128..r * 128 + 128];
+        slice.copy_from_slice(&temp[r * 128..r * 128 + 128]);
+        idct1d_128(slice);
+    }
+}
+
+/// libjxl-order inverse DCT128x128: transpose-in -> `idct_128x128` -> transpose-out.
+pub fn idct_128x128_lj(input: &[f32], output: &mut [f32]) {
+    let mut t = alloc::vec![0.0f32; 16384];
+    for r in 0..128 {
+        for c in 0..128 {
+            t[c * 128 + r] = input[r * 128 + c];
+        }
+    }
+    let mut u = alloc::vec![0.0f32; 16384];
+    idct_128x128(&t, &mut u);
+    for r in 0..128 {
+        for c in 0..128 {
+            output[c * 128 + r] = u[r * 128 + c];
+        }
+    }
+}
+
+/// libjxl-order inverse DCT128x64: `idct_64x128` followed by transpose 64x128 -> 128x64.
+pub fn idct_128x64_lj(input: &[f32], output: &mut [f32]) {
+    let mut u = alloc::vec![0.0f32; 8192];
+    idct_64x128(input, &mut u);
+    for r in 0..64 {
+        for c in 0..128 {
+            output[c * 64 + r] = u[r * 128 + c];
+        }
+    }
+}
+
+/// libjxl-order inverse DCT64x128: `idct_128x64` followed by transpose 128x64 -> 64x128.
+pub fn idct_64x128_lj(input: &[f32], output: &mut [f32]) {
+    let mut u = alloc::vec![0.0f32; 8192];
+    idct_128x64(input, &mut u);
+    for r in 0..128 {
+        for c in 0..64 {
+            output[c * 128 + r] = u[r * 64 + c];
+        }
+    }
+}

@@ -1421,3 +1421,648 @@ fn psy_auto_policy_steers_published_iqa_families_monotonically_across_distances(
         let _ = decode_jxl_to_linear_planes(&encoded, sw, sh, &format!("{name}-e10-d2"));
     }
 }
+
+#[test]
+fn psy_judge_config_getters_and_invalid_veto_scale_rejected() {
+    use jxl_encoder::{EncodeError, PsyJudgeConfig};
+
+    let cfg = PsyJudgeConfig::new(fast_ssim2::zenpsy::Ssimulacra2);
+    assert_eq!(cfg.score_key(), None);
+    assert_eq!(cfg.shortlist(), 2);
+    assert_eq!(cfg.veto_scale(), 1.0);
+    let _metric_ref: &fast_ssim2::zenpsy::Ssimulacra2 = cfg.metric();
+
+    let cfg = cfg
+        .with_score_key("raw")
+        .with_shortlist(4)
+        .with_veto_scale(1.5);
+    assert_eq!(cfg.score_key(), Some("raw"));
+    assert_eq!(cfg.shortlist(), 4);
+    assert_eq!(cfg.veto_scale(), 1.5);
+
+    // Shortlist clamps to >= 1.
+    assert_eq!(
+        PsyJudgeConfig::new(fast_ssim2::zenpsy::Ssimulacra2)
+            .with_shortlist(0)
+            .shortlist(),
+        1
+    );
+
+    // Non-positive or NaN veto_scale must fail cleanly with InvalidConfig.
+    let px = textured_rgb(32, 32);
+    for bad_scale in [0.0f32, -1.0, f32::NAN, f32::INFINITY] {
+        let err = LossyConfig::new(2.0)
+            .encode_request(32, 32, PixelLayout::Rgb8)
+            .with_rdo_veto_config(
+                PsyJudgeConfig::new(fast_ssim2::zenpsy::Ssimulacra2).with_veto_scale(bad_scale),
+            )
+            .encode(&px)
+            .expect_err("invalid veto_scale must be rejected");
+        assert!(
+            matches!(err.error(), EncodeError::InvalidConfig { .. }),
+            "expected InvalidConfig for veto_scale={bad_scale}, got {err:?}"
+        );
+    }
+}
+
+#[cfg(feature = "adaptive-rdo")]
+mod role5_judge_di_tests {
+    use super::*;
+    use jxl_encoder::{EncodeError, LossyTuning, PsyJudgeConfig};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+    use zenpsy_api::{
+        PatchDecision, PatchSession, PreparePatchSession,
+        zenpixels::{PixelRect, PlanarView},
+    };
+
+    static CUSTOM_SPECS: [ScoreSpec; 2] = [
+        ScoreSpec::new("headline", Direction::Higher).with_perfect(100.0),
+        ScoreSpec::new("raw", Direction::Lower).with_perfect(0.0),
+    ];
+
+    struct CustomPatchEval {
+        raw: f64,
+    }
+
+    impl Evaluation for CustomPatchEval {
+        fn scores(&self) -> impl Iterator<Item = Score<'_>> {
+            [
+                Score::new(&CUSTOM_SPECS[0], 100.0 - self.raw * 10.0),
+                Score::new(&CUSTOM_SPECS[1], self.raw),
+            ]
+            .into_iter()
+        }
+
+        fn maps(&self) -> impl Iterator<Item = MapView<'_>> {
+            core::iter::empty()
+        }
+    }
+
+    #[derive(Clone)]
+    struct CustomRawPatchMetric {
+        probe_calls: Arc<AtomicUsize>,
+        apply_calls: Arc<AtomicUsize>,
+        min_size: Option<(u32, u32)>,
+    }
+
+    impl CustomRawPatchMetric {
+        fn new() -> Self {
+            Self {
+                probe_calls: Arc::new(AtomicUsize::new(0)),
+                apply_calls: Arc::new(AtomicUsize::new(0)),
+                min_size: None,
+            }
+        }
+
+        fn with_min_size(mut self, min_size: (u32, u32)) -> Self {
+            self.min_size = Some(min_size);
+            self
+        }
+    }
+
+    struct PreparedCustomRaw {
+        ref_planes: [Vec<f32>; 3],
+        w: usize,
+        h: usize,
+        probe_calls: Arc<AtomicUsize>,
+        apply_calls: Arc<AtomicUsize>,
+        // Compile-time check that `with_rdo_ranker` / `with_rdo_veto` only
+        // require `M::Prepared: PreparePatchSession + Send` (not `Sync`).
+        _not_sync: core::marker::PhantomData<core::cell::Cell<()>>,
+    }
+
+    struct CustomRawSession<'a> {
+        parent: &'a PreparedCustomRaw,
+        cand_planes: [Vec<f32>; 3],
+        sq_sum: f64,
+    }
+
+    fn extract_planar_tight(view: &FrameView<'_>) -> MetricResult<([Vec<f32>; 3], usize, usize)> {
+        let p: &PlanarView<'_> = planar(view)?;
+        let planes = p.planes();
+        let w = planes[0].width() as usize;
+        let h = planes[0].height() as usize;
+        let out = [
+            copy_plane_tight(&planes[0]),
+            copy_plane_tight(&planes[1]),
+            copy_plane_tight(&planes[2]),
+        ];
+        Ok((out, w, h))
+    }
+
+    impl Metric for CustomRawPatchMetric {
+        type Output = CustomPatchEval;
+
+        fn id(&self) -> MetricId {
+            MetricId::new(
+                "custom-patch-raw",
+                Implementation::new("custom-patch-raw-test", "0.1.0", 1),
+            )
+        }
+
+        fn score_specs(&self) -> &[ScoreSpec] {
+            &CUSTOM_SPECS
+        }
+
+        fn min_size(&self) -> Option<(u32, u32)> {
+            self.min_size
+        }
+
+        fn evaluate(
+            &mut self,
+            _: &FrameView<'_>,
+            _: &FrameView<'_>,
+            _: EvalOpts<'_>,
+        ) -> MetricResult<Self::Output> {
+            fail(MetricError::new(ErrorKind::UnsupportedInput))
+        }
+    }
+
+    impl PrepareReference for CustomRawPatchMetric {
+        type Prepared = PreparedCustomRaw;
+
+        fn warm_reference(
+            &self,
+            reference: &FrameView<'_>,
+            opts: EvalOpts<'_>,
+        ) -> MetricResult<Self::Prepared> {
+            opts.checkpoint()?;
+            let (ref_planes, w, h) = extract_planar_tight(reference)?;
+            if let Some((min_w, min_h)) = self.min_size
+                && (w < min_w as usize || h < min_h as usize)
+            {
+                return fail(MetricError::new(ErrorKind::TooSmall));
+            }
+            Ok(PreparedCustomRaw {
+                ref_planes,
+                w,
+                h,
+                probe_calls: Arc::clone(&self.probe_calls),
+                apply_calls: Arc::clone(&self.apply_calls),
+                _not_sync: core::marker::PhantomData,
+            })
+        }
+    }
+
+    impl WarmReference for PreparedCustomRaw {
+        type Output = CustomPatchEval;
+
+        fn is_deterministic(&self) -> bool {
+            true
+        }
+
+        fn evaluate(
+            &mut self,
+            candidate: &FrameView<'_>,
+            opts: EvalOpts<'_>,
+        ) -> MetricResult<Self::Output> {
+            opts.checkpoint()?;
+            let (cand, w, h) = extract_planar_tight(candidate)?;
+            let mut sum = 0.0f64;
+            for (ref_p, cand_p) in self.ref_planes.iter().zip(&cand) {
+                for (&r, &v) in ref_p.iter().zip(cand_p) {
+                    let d = f64::from(r - v);
+                    sum += d * d;
+                }
+            }
+            let n = (w * h * 3).max(1) as f64;
+            Ok(CustomPatchEval { raw: sum / n })
+        }
+    }
+
+    impl PreparePatchSession for PreparedCustomRaw {
+        type Session<'a>
+            = CustomRawSession<'a>
+        where
+            Self: 'a;
+
+        fn warm_patch_session<'a>(
+            &'a self,
+            baseline: &FrameView<'_>,
+            opts: EvalOpts<'_>,
+        ) -> MetricResult<Self::Session<'a>> {
+            opts.checkpoint()?;
+            let (cand_planes, _, _) = extract_planar_tight(baseline)?;
+            let mut sq_sum = 0.0f64;
+            for (ref_p, cand_p) in self.ref_planes.iter().zip(&cand_planes) {
+                for (&r, &v) in ref_p.iter().zip(cand_p) {
+                    let d = f64::from(r - v);
+                    sq_sum += d * d;
+                }
+            }
+            Ok(CustomRawSession {
+                parent: self,
+                cand_planes,
+                sq_sum,
+            })
+        }
+    }
+
+    impl CustomRawSession<'_> {
+        fn raw_from_sum(&self, sq_sum: f64) -> f64 {
+            let n = (self.parent.w * self.parent.h * 3).max(1) as f64;
+            (sq_sum / n).max(0.0)
+        }
+
+        fn patch_sq_delta(&self, region: PixelRect, patch: &FrameView<'_>) -> MetricResult<f64> {
+            let p = planar(patch)?;
+            let planes = p.planes();
+            let x0 = region.x as usize;
+            let y0 = region.y as usize;
+            let pw = region.width as usize;
+            let ph = region.height as usize;
+            let w = self.parent.w;
+            let mut delta = 0.0f64;
+            for ((ref_p, cur_p), patch_p) in self
+                .parent
+                .ref_planes
+                .iter()
+                .zip(&self.cand_planes)
+                .zip(planes.iter().take(3))
+            {
+                for dy in 0..ph {
+                    let row = patch_p.row_as::<f32>(dy as u32).map_err(|_| {
+                        zenpsy_api::whereat::at(MetricError::new(ErrorKind::Internal))
+                    })?;
+                    let base = (y0 + dy) * w + x0;
+                    for dx in 0..pw {
+                        let r = f64::from(ref_p[base + dx]);
+                        let old_d = r - f64::from(cur_p[base + dx]);
+                        let new_d = r - f64::from(row[dx]);
+                        delta += new_d * new_d - old_d * old_d;
+                    }
+                }
+            }
+            Ok(delta)
+        }
+    }
+
+    impl PatchSession for CustomRawSession<'_> {
+        type Output = CustomPatchEval;
+
+        fn is_deterministic(&self) -> bool {
+            true
+        }
+
+        fn with_current(
+            &self,
+            consumer: &mut dyn FnMut(&zenpsy_api::EvaluationRef<'_>) -> MetricResult<()>,
+        ) -> MetricResult<()> {
+            let eval = CustomPatchEval {
+                raw: self.raw_from_sum(self.sq_sum),
+            };
+            consumer(&zenpsy_api::EvaluationRef::new(&eval))
+        }
+
+        fn reset_candidate(
+            &mut self,
+            baseline: &FrameView<'_>,
+            opts: EvalOpts<'_>,
+        ) -> MetricResult<Self::Output> {
+            opts.checkpoint()?;
+            let (cand_planes, _, _) = extract_planar_tight(baseline)?;
+            let mut sq_sum = 0.0f64;
+            for (ref_p, cand_p) in self.parent.ref_planes.iter().zip(&cand_planes) {
+                for (&r, &v) in ref_p.iter().zip(cand_p) {
+                    let d = f64::from(r - v);
+                    sq_sum += d * d;
+                }
+            }
+            self.cand_planes = cand_planes;
+            self.sq_sum = sq_sum;
+            Ok(CustomPatchEval {
+                raw: self.raw_from_sum(self.sq_sum),
+            })
+        }
+
+        fn probe_patch(
+            &mut self,
+            region: PixelRect,
+            patch: &FrameView<'_>,
+            opts: EvalOpts<'_>,
+        ) -> MetricResult<Self::Output> {
+            opts.checkpoint()?;
+            self.parent.probe_calls.fetch_add(1, Ordering::Relaxed);
+            let delta = self.patch_sq_delta(region, patch)?;
+            Ok(CustomPatchEval {
+                raw: self.raw_from_sum(self.sq_sum + delta),
+            })
+        }
+
+        fn apply_patch(
+            &mut self,
+            region: PixelRect,
+            patch: &FrameView<'_>,
+            opts: EvalOpts<'_>,
+        ) -> MetricResult<Self::Output> {
+            opts.checkpoint()?;
+            self.parent.apply_calls.fetch_add(1, Ordering::Relaxed);
+            let delta = self.patch_sq_delta(region, patch)?;
+            let p = planar(patch)?;
+            let planes = p.planes();
+            let x0 = region.x as usize;
+            let y0 = region.y as usize;
+            let pw = region.width as usize;
+            let ph = region.height as usize;
+            let w = self.parent.w;
+            for (dst_p, patch_p) in self.cand_planes.iter_mut().zip(planes.iter().take(3)) {
+                for dy in 0..ph {
+                    let row = patch_p.row_as::<f32>(dy as u32).map_err(|_| {
+                        zenpsy_api::whereat::at(MetricError::new(ErrorKind::Internal))
+                    })?;
+                    let base = (y0 + dy) * w + x0;
+                    dst_p[base..base + pw].copy_from_slice(&row[..pw]);
+                }
+            }
+            self.sq_sum = (self.sq_sum + delta).max(0.0);
+            Ok(CustomPatchEval {
+                raw: self.raw_from_sum(self.sq_sum),
+            })
+        }
+
+        fn try_patch(
+            &mut self,
+            region: PixelRect,
+            patch: &FrameView<'_>,
+            opts: EvalOpts<'_>,
+            decide: &mut dyn FnMut(&zenpsy_api::EvaluationRef<'_>) -> MetricResult<PatchDecision>,
+        ) -> MetricResult<PatchDecision> {
+            opts.checkpoint()?;
+            let eval = self.probe_patch(region, patch, opts)?;
+            let decision = decide(&zenpsy_api::EvaluationRef::new(&eval))?;
+            if decision == PatchDecision::Commit {
+                let _ = self.apply_patch(region, patch, opts)?;
+            }
+            Ok(decision)
+        }
+    }
+
+    #[test]
+    fn role5_fast_ssim2_ranker_and_cvvdp_veto_and_without_veto_end_to_end() {
+        let (w, h) = (96usize, 96usize);
+        let px = multi_region_rgb(w, h);
+
+        let default_a = LossyConfig::new(2.0)
+            .with_effort(13)
+            .with_lossy_tuning(LossyTuning::AdaptiveRdo)
+            .encode_request(w as u32, h as u32, PixelLayout::Rgb8)
+            .encode(&px)
+            .unwrap();
+        let default_b = LossyConfig::new(2.0)
+            .with_effort(13)
+            .with_lossy_tuning(LossyTuning::AdaptiveRdo)
+            .encode_request(w as u32, h as u32, PixelLayout::Rgb8)
+            .encode(&px)
+            .unwrap();
+        assert_eq!(
+            default_a, default_b,
+            "default AdaptiveRdo must stay deterministic"
+        );
+        let _ = decode_jxl_to_linear_planes(&default_a, w, h, "role5-default");
+
+        // (1) fast-ssim2 via with_rdo_ranker
+        let ssim2_ranker = LossyConfig::new(2.0)
+            .with_effort(13)
+            .with_lossy_tuning(LossyTuning::AdaptiveRdo)
+            .encode_request(w as u32, h as u32, PixelLayout::Rgb8)
+            .with_rdo_ranker(fast_ssim2::zenpsy::Ssimulacra2)
+            .encode(&px)
+            .unwrap();
+        let _ = decode_jxl_to_linear_planes(&ssim2_ranker, w, h, "role5-ssim2-ranker");
+
+        // (2a) cvvdp via with_rdo_veto
+        let cvvdp_veto = LossyConfig::new(2.0)
+            .with_effort(13)
+            .with_lossy_tuning(LossyTuning::AdaptiveRdo)
+            .encode_request(w as u32, h as u32, PixelLayout::Rgb8)
+            .with_rdo_veto(cvvdp::zenpsy::Cvvdp::new(
+                cvvdp::display::DisplayPreset::Standard4k,
+            ))
+            .encode(&px)
+            .unwrap();
+        let _ = decode_jxl_to_linear_planes(&cvvdp_veto, w, h, "role5-cvvdp-veto");
+
+        // (2b) without_rdo_veto cleanly disables the default veto
+        let no_veto = LossyConfig::new(2.0)
+            .with_effort(13)
+            .with_lossy_tuning(LossyTuning::AdaptiveRdo)
+            .encode_request(w as u32, h as u32, PixelLayout::Rgb8)
+            .without_rdo_veto()
+            .encode(&px)
+            .unwrap();
+        let _ = decode_jxl_to_linear_planes(&no_veto, w, h, "role5-no-veto");
+        #[cfg(feature = "adaptive-rdo-cvvdp")]
+        assert_ne!(
+            default_a, no_veto,
+            "without_rdo_veto() must disable default CVVDP veto and alter polished output"
+        );
+    }
+
+    #[test]
+    fn role5_custom_patch_session_raw_key_via_psy_judge_config() {
+        let (w, h) = (96usize, 96usize);
+        let px = multi_region_rgb(w, h);
+
+        let ranker = CustomRawPatchMetric::new();
+        let veto = CustomRawPatchMetric::new();
+        let encoded = LossyConfig::new(2.0)
+            .with_effort(13)
+            .with_lossy_tuning(LossyTuning::AdaptiveRdo)
+            .encode_request(w as u32, h as u32, PixelLayout::Rgb8)
+            .with_rdo_ranker_config(PsyJudgeConfig::new(ranker.clone()).with_score_key("raw"))
+            .with_rdo_veto_config(
+                PsyJudgeConfig::new(veto.clone())
+                    .with_score_key("raw")
+                    .with_shortlist(3)
+                    .with_veto_scale(1.25),
+            )
+            .encode(&px)
+            .unwrap();
+        let _ = decode_jxl_to_linear_planes(&encoded, w, h, "role5-custom-raw");
+        assert!(
+            ranker.probe_calls.load(Ordering::Relaxed) > 0,
+            "custom PatchSession ranker must be exercised during Role-5 polish"
+        );
+        assert!(
+            veto.probe_calls.load(Ordering::Relaxed) > 0,
+            "custom PatchSession veto must be exercised during Role-5 polish"
+        );
+    }
+
+    #[cfg(feature = "parallel")]
+    #[test]
+    fn role5_rdo_judge_di_1t_equals_4t_deterministic() {
+        let (w, h) = (280usize, 280usize);
+        let px = multi_region_rgb(w, h);
+
+        let encode_with_threads = |threads: usize| -> Vec<u8> {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .expect("build rayon pool");
+            pool.install(|| {
+                LossyConfig::new(2.5)
+                    .with_effort(13)
+                    .with_lossy_tuning(LossyTuning::AdaptiveRdo)
+                    .encode_request(w as u32, h as u32, PixelLayout::Rgb8)
+                    .with_rdo_ranker_config(
+                        PsyJudgeConfig::new(CustomRawPatchMetric::new()).with_score_key("raw"),
+                    )
+                    .with_rdo_veto_config(
+                        PsyJudgeConfig::new(CustomRawPatchMetric::new())
+                            .with_score_key("raw")
+                            .with_shortlist(2),
+                    )
+                    .encode(&px)
+                    .expect("deterministic DI encode")
+            })
+        };
+
+        let b1 = encode_with_threads(1);
+        let b4 = encode_with_threads(4);
+        assert_eq!(
+            b1, b4,
+            "1T and 4T Role-5 DI bitstreams must be 0-byte identical"
+        );
+        let _ = decode_jxl_to_linear_planes(&b1, w, h, "role5-det-1v4");
+    }
+
+    #[test]
+    fn role5_rdo_judge_di_stop_cancellation_within_20ms() {
+        struct AtomicStop(Arc<AtomicBool>);
+        impl enough::Stop for AtomicStop {
+            fn check(&self) -> Result<(), enough::StopReason> {
+                if self.0.load(Ordering::Acquire) {
+                    Err(enough::StopReason::Cancelled)
+                } else {
+                    Ok(())
+                }
+            }
+        }
+
+        let (w, h) = (280usize, 280usize);
+        let px = multi_region_rgb(w, h);
+        let flag = Arc::new(AtomicBool::new(false));
+        let trigger_flag = Arc::clone(&flag);
+        let trigger_time = Arc::new(Mutex::new(None::<Instant>));
+        let trigger_time_bg = Arc::clone(&trigger_time);
+
+        let handle = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(25));
+            *trigger_time_bg.lock().unwrap() = Some(Instant::now());
+            trigger_flag.store(true, Ordering::Release);
+        });
+
+        let stop = AtomicStop(Arc::clone(&flag));
+        let result = LossyConfig::new(2.0)
+            .with_effort(13)
+            .with_lossy_tuning(LossyTuning::AdaptiveRdo)
+            .encode_request(w as u32, h as u32, PixelLayout::Rgb8)
+            .with_rdo_ranker(fast_ssim2::zenpsy::Ssimulacra2)
+            .with_rdo_veto(cvvdp::zenpsy::Cvvdp::new(
+                cvvdp::display::DisplayPreset::Standard4k,
+            ))
+            .with_stop(&stop)
+            .encode(&px);
+        let finished_at = Instant::now();
+        handle.join().unwrap();
+
+        let err = result.expect_err("mid-encode cancellation must return Err(Cancelled)");
+        assert!(
+            matches!(err.error(), EncodeError::Cancelled),
+            "expected EncodeError::Cancelled, got {err:?}"
+        );
+        let cancelled_at = trigger_time
+            .lock()
+            .unwrap()
+            .expect("cancellation trigger fired");
+        let latency = finished_at.saturating_duration_since(cancelled_at);
+        assert!(
+            latency <= Duration::from_millis(20),
+            "Role-5 DI cancellation latency exceeded 20 ms: {:.2} ms",
+            latency.as_secs_f64() * 1000.0
+        );
+    }
+
+    #[test]
+    fn role5_edge_group_min_size_expands_inward_on_281x281() {
+        // 281 % 256 = 25 px edge group -> default GROUP_MARGIN (64) yields 89 px,
+        // below min_size = 129 px unless group_window expands inward.
+        let (w, h) = (281usize, 281usize);
+        let px = multi_region_rgb(w, h);
+
+        let ranker = CustomRawPatchMetric::new().with_min_size((129, 129));
+        let ranker_probes = Arc::clone(&ranker.probe_calls);
+        let with_ranker = LossyConfig::new(2.5)
+            .with_effort(13)
+            .with_lossy_tuning(LossyTuning::AdaptiveRdo)
+            .encode_request(w as u32, h as u32, PixelLayout::Rgb8)
+            .with_rdo_ranker_config(PsyJudgeConfig::new(ranker).with_score_key("raw"))
+            .encode_with_stats(&px)
+            .expect("281x281 with min_size=129 ranker must expand edge groups inward");
+        let (ranker_bytes, ranker_stats) = with_ranker.into_parts();
+        assert!(!ranker_bytes.is_empty());
+        assert_eq!(ranker_stats.output_size(), ranker_bytes.len());
+        assert!(
+            ranker_probes.load(Ordering::Relaxed) > 0,
+            "custom min_size=129 ranker must be invoked during Role-5 polish"
+        );
+        let _ = decode_jxl_to_linear_planes(&ranker_bytes, w, h, "role5-minsize129-ranker");
+
+        let veto = CustomRawPatchMetric::new().with_min_size((129, 129));
+        let veto_probes = Arc::clone(&veto.probe_calls);
+        let with_veto = LossyConfig::new(2.5)
+            .with_effort(13)
+            .with_lossy_tuning(LossyTuning::AdaptiveRdo)
+            .encode_request(w as u32, h as u32, PixelLayout::Rgb8)
+            .with_rdo_veto_config(
+                PsyJudgeConfig::new(veto)
+                    .with_score_key("raw")
+                    .with_shortlist(2),
+            )
+            .encode(&px)
+            .expect("281x281 with min_size=129 veto must expand edge groups inward");
+        assert!(!with_veto.is_empty());
+        assert!(
+            veto_probes.load(Ordering::Relaxed) > 0,
+            "custom min_size=129 veto must be invoked during Role-5 polish"
+        );
+        let _ = decode_jxl_to_linear_planes(&with_veto, w, h, "role5-minsize129-veto");
+    }
+
+    #[test]
+    fn adaptive_rdo_with_psy_metric_invokes_outer_loop() {
+        let (w, h) = (128usize, 128usize);
+        let px = multi_region_rgb(w, h);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let result = LossyConfig::new(2.5)
+            .with_effort(12)
+            .with_lossy_tuning(LossyTuning::AdaptiveRdo)
+            .encode_request(w as u32, h as u32, PixelLayout::Rgb8)
+            .with_psy_metric(SubsampledHigherMetric {
+                calls: Arc::clone(&calls),
+            })
+            .encode_with_stats(&px)
+            .expect("AdaptiveRdo + with_psy_metric must succeed");
+        let stats_size = result.stats().output_size();
+        let (bytes, stats) = result.into_parts();
+        assert_eq!(bytes.len(), stats_size);
+        assert_eq!(stats.output_size(), bytes.len());
+        assert!(
+            calls.load(Ordering::SeqCst) > 0,
+            "AdaptiveRdo + with_psy_metric must invoke the injected outer metric (got 0 calls)"
+        );
+        let _ = decode_jxl_to_linear_planes(&bytes, w, h, "adaptive-rdo-psy-outer-loop");
+
+        // Also exercise `EncodeResult::into_stats()` directly.
+        let stats_only = LossyConfig::new(2.5)
+            .with_effort(7)
+            .encode_request(64, 64, PixelLayout::Rgb8)
+            .encode_with_stats(&textured_rgb(64, 64))
+            .expect("encode_with_stats")
+            .into_stats();
+        assert!(stats_only.output_size() > 0);
+    }
+}

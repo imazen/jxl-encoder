@@ -29,7 +29,7 @@ fn progressive_alpha_bands_keep_the_single_pass_final_samples() {
     for progressive in [
         ProgressiveMode::Single,
         ProgressiveMode::QuantizedAcFullAc,
-        ProgressiveMode::DcVlfLfAc,
+        ProgressiveMode::Quantized3Pass,
     ] {
         for (width, height, rows) in [(128, 64, true), (1024, 1024, false), (1025, 1024, true)] {
             cases.push((width, height, rows, progressive));
@@ -85,7 +85,8 @@ fn check_cases(cases: &[(usize, usize, bool, ProgressiveMode)]) {
             .args(match progressive {
                 ProgressiveMode::Single => &[][..],
                 ProgressiveMode::QuantizedAcFullAc => &["--qprogressive_ac"][..],
-                ProgressiveMode::DcVlfLfAc => &["--progressive_ac"][..],
+                ProgressiveMode::Quantized3Pass => &["--progressive_ac"][..],
+                other => panic!("unexpected progressive mode in alpha squeeze test: {other:?}"),
             })
             .output()
             .unwrap();
@@ -208,7 +209,7 @@ fn progressive_without_extras_keeps_single_pass_color_samples() {
         for progressive in [
             ProgressiveMode::Single,
             ProgressiveMode::QuantizedAcFullAc,
-            ProgressiveMode::DcVlfLfAc,
+            ProgressiveMode::Quantized3Pass,
         ] {
             let label = format!("no-extras-{width}x{height}-{progressive:?}");
             let out = root.join(&label);
@@ -258,7 +259,7 @@ fn zz_elongated_alpha_groups_keep_source_samples() {
     for progressive in [
         ProgressiveMode::Single,
         ProgressiveMode::QuantizedAcFullAc,
-        ProgressiveMode::DcVlfLfAc,
+        ProgressiveMode::Quantized3Pass,
     ] {
         for (width, height, rows) in [
             (131073, 17, true),

@@ -6,6 +6,7 @@
 
 use super::ac_strategy::{AcStrategyMap, adjust_quant_field_float_with_distance};
 use super::adaptive_quant::quantize_quant_field;
+use super::bitstream::PreparedVarDctFrame;
 use super::chroma_from_luma::{CflMap, compute_cfl_map};
 use super::common::*;
 use super::frame::{DistanceParams, write_toc, write_toc_with_permutation};
@@ -1988,11 +1989,28 @@ pub struct VarDctEncoder {
     /// ([`crate::EncodeRequest::with_external_metric`]).
     #[cfg(feature = "__external_metric")]
     pub(crate) external_metric: Option<crate::ExternalMetric>,
+    /// Optional lock-free Role-5 primary patch ranker (`psy-loop` feature).
+    #[cfg(feature = "psy-loop")]
+    pub(crate) rdo_ranker:
+        Option<alloc::sync::Arc<dyn crate::loop_metric::ErasedPatchJudge + Send + Sync>>,
+    /// Role-5 cross-metric veto policy (`psy-loop` feature).
+    #[cfg(feature = "psy-loop")]
+    pub(crate) rdo_veto: crate::loop_metric::RdoVetoPolicy,
+    pub(crate) adaptive_rdo: bool,
+    /// Optional per-8x8-block salience weights for opt-in salience focus
+    /// (Roles 1, 3, and 4). `None` when salience focus is disabled.
+    pub(crate) block_salience: Option<crate::api::BlockSalience>,
+    /// Optional saliency-prioritized progressive delivery config.
+    pub(crate) salience_progressive: Option<crate::api::SalienceProgressiveConfig>,
+    /// Precomputed salience progressive pass mask and TOC group orders.
+    pub(crate) salience_prog_plan: Option<crate::api::SalienceProgressivePlan>,
     /// Effort level (1–13). Controls AC strategy gating and search depth.
     /// e10 = libjxl kGlacier superset; e11/e12/e13 extend past libjxl via
     /// longer search budgets (8/16/32 butteraugli iters; `ITER_MAX = 32`).
     /// 2026-08-29 ladder shift (issue #45).
     pub effort: u8,
+    /// Perceptual rate-distortion tuning target (default [`crate::api::LossyTuning::Standard`]).
+    pub(crate) lossy_tuning: crate::api::LossyTuning,
     /// Centralized effort-derived decisions. All effort-gated constants and
     /// thresholds are read from this profile instead of inline `if effort >= N`.
     pub profile: crate::effort::EffortProfile,
@@ -2371,6 +2389,9 @@ pub struct VarDctEncoder {
     pub enable_dot_detection: bool,
     /// Encoder mode: Reference (match libjxl) or Experimental (own improvements).
     pub encoder_mode: crate::api::EncoderMode,
+    /// Strict `EncoderStrategy::Libjxl` compatibility mode: bypasses all perceptual RDO
+    /// objective overrides and Mode 2 loops so libjxl-exact bitstreams never drift.
+    pub(crate) libjxl_compat_exact: bool,
     /// Manual splines to overlay on the image (opt-in, None by default).
     pub splines: Option<Vec<crate::vardct::splines::Spline>>,
     /// Enable automatic spline detection from the input XYB planes.
@@ -2393,7 +2414,7 @@ pub struct VarDctEncoder {
     /// ColorSpace::Gray instead of RGB. VarDCT still operates in XYB (3 channels)
     /// internally — this only affects the output colorspace the decoder targets.
     pub is_grayscale: bool,
-    /// Progressive encoding mode (Single, QuantizedAcFullAc, DcVlfLfAc).
+    /// Progressive encoding mode (`Single`, `Spectral`, `SalienceSpectral`, `QuantizedAcFullAc`, `Quantized3Pass`).
     /// When not Single, AC coefficients are split across multiple passes with
     /// shift-based precision reduction for early preview rendering.
     pub progressive: crate::api::ProgressiveMode,
@@ -2622,7 +2643,16 @@ impl Default for VarDctEncoder {
             loop_trace: None,
             #[cfg(feature = "__external_metric")]
             external_metric: None,
+            #[cfg(feature = "psy-loop")]
+            rdo_ranker: None,
+            #[cfg(feature = "psy-loop")]
+            rdo_veto: crate::loop_metric::RdoVetoPolicy::Default,
+            adaptive_rdo: false,
+            block_salience: None,
+            salience_progressive: None,
+            salience_prog_plan: None,
             effort: 7,
+            lossy_tuning: crate::api::LossyTuning::Standard,
             profile: crate::effort::EffortProfile::lossy(7, crate::api::EncoderMode::Reference),
             optimize_codes: true,
             enhanced_clustering: true, // Profile-driven: e9+ for Best, Fast otherwise
@@ -2722,6 +2752,7 @@ impl Default for VarDctEncoder {
             patches_dispatch: crate::api::PatchesDispatch::default(),
             enable_dot_detection: false, // refs #19; LossyConfig flips this to true by default
             encoder_mode: crate::api::EncoderMode::Reference,
+            libjxl_compat_exact: false,
             splines: None,
             auto_splines: false, // Opt-in (chunk 1 ships stub; default-off keeps hash-locks)
             is_grayscale: false,
@@ -2798,14 +2829,74 @@ impl VarDctEncoder {
     /// Reference GetDcStep(Y) / extra precision, preserving its rounding order.
     pub(crate) fn reference_dc_y_factor(&self, params: &DistanceParams) -> Option<f32> {
         self.resolved_improvements.dc_encode_libjxl_parity.then(|| {
-            (params.inv_scale / params.quant_dc as f32) * super::quant::DC_QUANT[1]
+            (params.inv_scale / params.quant_dc as f32) * (1.0 / params.inv_dc_quant[1])
                 / (1u32 << params.extra_dc_precision) as f32
         })
     }
 
+    #[cfg(feature = "__external_metric")]
+    fn e3_integer_arm(&self, extras_empty: bool, updates: u32) -> Option<&'static str> {
+        if self.effort != 3
+            || self.profile.decoding_speed_tier != 0
+            || self.resolved_improvements.entropy_codes_libjxl_parity
+            || self.profile.use_adaptive_quant
+            || self.ac_strategy_enabled
+            || self.force_strategy.is_some()
+            || self.enable_gaborish
+            || self.needs_metric_reference()
+            || updates != 0
+            || self.progressive != crate::api::ProgressiveMode::Single
+            || self.upsampling != 1
+            || !extras_empty
+            || self.is_grayscale
+            || self.bit_depth_16
+            || self.source_bit_depth.is_some()
+            || self.icc_profile.is_some()
+            || self.source_gamma.is_some()
+            || self.color_encoding.as_ref().is_some_and(|ce| !ce.is_srgb())
+            || self.original_distance.is_some()
+            || self.quant_ac_rescale.is_some()
+            || self.use_lf_frame
+        {
+            return None;
+        }
+        match std::env::var_os("IMAZEN_JXLRDO_INTEGER_AC")
+            .as_deref()?
+            .to_str()?
+        {
+            "opposed-v2" => Some("aligned"),
+            "opposed-reverse-v2" => Some("reversed"),
+            #[cfg(feature = "__env_var_diagnostics")]
+            "flat-proof-v2" => Some("flat"),
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "__external_metric")]
+    fn e3_local_ac_eligible(&self, extras_empty: bool, updates: u32) -> bool {
+        self.effort == 3
+            && self.profile.decoding_speed_tier == 0
+            && !self.resolved_improvements.entropy_codes_libjxl_parity
+            && !self.profile.use_adaptive_quant
+            && !self.ac_strategy_enabled
+            && self.force_strategy.is_none()
+            && !self.enable_gaborish
+            && !self.needs_metric_reference()
+            && updates == 0
+            && !self.has_progressive_ac()
+            && self.upsampling == 1
+            && extras_empty
+            && !self.is_grayscale
+            && !self.bit_depth_16
+            && self.source_bit_depth.is_none()
+            && self.icc_profile.is_none()
+            && self.source_gamma.is_none()
+            && self.color_encoding.as_ref().is_none_or(|ce| ce.is_srgb())
+    }
+
     pub(super) fn needs_metric_reference(&self) -> bool {
         #[allow(unused_mut)]
-        let mut need = false;
+        let mut need = self.lossy_tuning == crate::api::LossyTuning::Ssim2 && self.effort >= 8;
         #[cfg(feature = "butteraugli-loop")]
         {
             need = need || self.butteraugli_iters > 0;
@@ -2833,13 +2924,34 @@ impl VarDctEncoder {
     /// is fixed at the root: the encoder now signals 32-bit modular buffers
     /// whenever the DC overflows i16 (see [`Self::note_dc_modular_width`]), so
     /// the floor is gone (imazen/jxl-encoder#94).
+    #[cfg_attr(not(feature = "adaptive-rdo-polish"), allow(dead_code))]
+    pub(crate) fn has_custom_rdo_judge(&self) -> bool {
+        #[cfg(feature = "psy-loop")]
+        {
+            self.rdo_ranker.is_some() || !self.rdo_veto.is_default()
+        }
+        #[cfg(not(feature = "psy-loop"))]
+        {
+            false
+        }
+    }
+
     pub fn new(distance: f32) -> Self {
         Self {
             distance,
             loop_trace: None,
             #[cfg(feature = "__external_metric")]
             external_metric: None,
+            #[cfg(feature = "psy-loop")]
+            rdo_ranker: None,
+            #[cfg(feature = "psy-loop")]
+            rdo_veto: crate::loop_metric::RdoVetoPolicy::Default,
+            adaptive_rdo: false,
+            block_salience: None,
+            salience_progressive: None,
+            salience_prog_plan: None,
             effort: 7,
+            lossy_tuning: crate::api::LossyTuning::Standard,
             profile: crate::effort::EffortProfile::lossy(7, crate::api::EncoderMode::Reference),
             optimize_codes: true,
             enhanced_clustering: true, // Profile-driven: e9+ for Best, Fast otherwise
@@ -2939,6 +3051,7 @@ impl VarDctEncoder {
             patches_dispatch: crate::api::PatchesDispatch::default(),
             enable_dot_detection: false, // refs #19; LossyConfig flips this to true by default
             encoder_mode: crate::api::EncoderMode::Reference,
+            libjxl_compat_exact: false,
             splines: None,
             auto_splines: false, // Opt-in (chunk 1 ships stub; default-off keeps hash-locks)
             is_grayscale: false,
@@ -3949,13 +4062,24 @@ impl VarDctEncoder {
         let ysize_dc_groups = div_ceil(height, DC_GROUP_DIM);
         let num_groups = xsize_groups * ysize_groups;
         let num_dc_groups = xsize_dc_groups * ysize_dc_groups;
+        let num_sections = 2 + num_dc_groups + num_groups;
 
         // Number of sections: DC global + DC groups + AC global + AC groups
-        let num_sections = 2 + num_dc_groups + num_groups;
 
         // Pad to block boundary dimensions
         let padded_width = xsize_blocks * BLOCK_DIM;
         let padded_height = ysize_blocks * BLOCK_DIM;
+
+        let tuning = super::tuning_policy::resolve_tuning(self, extras);
+        let ac_rdoq_final = tuning.map(|c| c.ac_rdoq_final_pass());
+        // ExtraSlow's provisional orders and rates start from plain rounded
+        // coefficients. The group pass refines them after fitting its prices.
+        #[cfg(feature = "adaptive-rdo")]
+        let ac_rdoq_final = if self.adaptive_rdo {
+            None
+        } else {
+            ac_rdoq_final
+        };
 
         // Validate linear-RGB at intake. The `forward_xyb` SIMD kernel
         // uses `mixed.max(0.0)` per channel, which silently coerces NaN
@@ -4007,6 +4131,7 @@ impl VarDctEncoder {
             padded_width,
             padded_height,
             linear_src.slice(),
+            stop,
         )?;
         let _ms_xyb = _t_xyb.elapsed().as_secs_f64() * 1000.0;
         crate::error::check_stop(stop)?;
@@ -4179,36 +4304,41 @@ impl VarDctEncoder {
         //   * `AlwaysScan`: run scan unconditionally (pre-W36-3
         //     behavior — no discriminator pass).
         //   * `NeverScan`: short-circuit the scan on every image.
+        let skip_patches_for_fast_adaptive = {
+            #[cfg(feature = "adaptive-rdo")]
+            {
+                self.adaptive_rdo
+                    && !super::adaptive_rdo::policy::OperatingPolicy::resolve_adaptive()
+                        .budgets
+                        .chroma_policy
+            }
+            #[cfg(not(feature = "adaptive-rdo"))]
+            {
+                false
+            }
+        };
         let should_scan_patches = self.enable_patches
+            && !skip_patches_for_fast_adaptive
             && match self.patches_dispatch {
                 crate::api::PatchesDispatch::NeverScan => false,
                 crate::api::PatchesDispatch::AlwaysScan => true,
                 crate::api::PatchesDispatch::Auto => {
-                    // The discriminator pass costs one
-                    // `compute_mask1x1` + per-block-mean reduction +
-                    // partial sort — a few ms/MP, well under the
-                    // ~25-30 ms/MP patches scan we save when the gate
-                    // fires. The pass uses the PRE-patches /
-                    // PRE-gaborish XYB just like the later quant-field
-                    // mask1x1, so subsequent subtract_patches /
-                    // subtract_splines mutations don't observe the
-                    // wrong mask. (The late `compute_mask1x1` at the
-                    // quant_field step recomputes on the post-subtract
-                    // XYB.)
-                    //
-                    // `None` from the discriminator (image smaller
-                    // than 8×8 in either dim) falls back to "run scan"
-                    // because that's the safe / byte-identical
-                    // direction.
-                    patches_dispatch_block_mask_median(
-                        &xyb_y,
-                        width,
-                        height,
-                        padded_width,
-                        self.budget.as_ref(),
-                    )?
-                    .map(|m| m > PATCHES_DISPATCH_BLOCK_MASK_THRESHOLD)
-                    .unwrap_or(true)
+                    if self.adaptive_rdo {
+                        // AdaptiveRdo runs an ExtraSlow perceptual loop where the ~2 ms/MP
+                        // seed check is negligible and exits immediately on photos (`num_seeds == 0`),
+                        // while dense UI/text grids can pull the block-mask median below 60.
+                        true
+                    } else {
+                        patches_dispatch_block_mask_median(
+                            &xyb_y,
+                            width,
+                            height,
+                            padded_width,
+                            self.budget.as_ref(),
+                        )?
+                        .map(|m| m > PATCHES_DISPATCH_BLOCK_MASK_THRESHOLD)
+                        .unwrap_or(true)
+                    }
                 }
             };
         #[cfg(feature = "__env_var_diagnostics")]
@@ -4220,16 +4350,29 @@ impl VarDctEncoder {
             );
         }
         let mut patches_data = if should_scan_patches {
-            super::patches::find_and_build_with_per_patch_gate(
-                [&xyb_x, &xyb_y, &xyb_b],
-                width,
-                height,
-                padded_width,
-                min_peak,
-                Some(self.distance),
-                self.use_ans,
-                self.budget.as_ref(),
-            )?
+            if self.adaptive_rdo {
+                super::patches::find_and_build_with_per_patch_gate_adaptive(
+                    [&xyb_x, &xyb_y, &xyb_b],
+                    width,
+                    height,
+                    padded_width,
+                    min_peak,
+                    Some(self.distance),
+                    self.use_ans,
+                    self.budget.as_ref(),
+                )?
+            } else {
+                super::patches::find_and_build_with_per_patch_gate(
+                    [&xyb_x, &xyb_y, &xyb_b],
+                    width,
+                    height,
+                    padded_width,
+                    min_peak,
+                    Some(self.distance),
+                    self.use_ans,
+                    self.budget.as_ref(),
+                )?
+            }
         } else {
             None
         };
@@ -4240,10 +4383,10 @@ impl VarDctEncoder {
                 _t_patches.elapsed().as_secs_f64() * 1000.0
             );
         }
-        // Cost-benefit gating for experimental mode only.
+        // Cost-benefit gating for experimental mode and AdaptiveRdo gradient-tolerant scan.
         // libjxl uses patches unconditionally when detected (no cost check),
         // so reference mode skips this to match.
-        if matches!(self.encoder_mode, crate::api::EncoderMode::Experimental)
+        if (matches!(self.encoder_mode, crate::api::EncoderMode::Experimental) || self.adaptive_rdo)
             && let Some(ref pd) = patches_data
             && !pd.is_cost_effective(self.distance, self.use_ans)
         {
@@ -4289,8 +4432,11 @@ impl VarDctEncoder {
             // Promote the detected dots into a fresh PatchesData. The
             // subsequent quantize_ref_image + subtract_patches block
             // below treats them identically to text-like patches.
+            let dot_gate = tuning.is_some();
             if !dots.is_empty()
+                && (!dot_gate || dots.len() >= 4)
                 && let Some(mut pd) = super::patches::PatchesData::from_dots(&dots)
+                && (!dot_gate || pd.ref_width * pd.ref_height > 16)
             {
                 pd.quantize_ref_image();
                 let mut xyb = [
@@ -4330,7 +4476,7 @@ impl VarDctEncoder {
             // Manual override always wins, even if empty (caller may
             // explicitly disable by passing `vec![]`).
             Some(splines.clone())
-        } else if self.auto_splines && self.effort >= 7 {
+        } else if self.auto_splines && self.effort >= 7 && !skip_patches_for_fast_adaptive {
             // Chunk-5 content discriminator: skip auto-splines detection
             // on screenshot-like content. The bbox-area-linear
             // energy-drop proxy used by the per-spline cost-benefit gate
@@ -4439,7 +4585,8 @@ impl VarDctEncoder {
         let distance_for_iqf = if self.enable_gaborish {
             self.distance
         } else {
-            self.distance * 0.62
+            let nogab_iqf_mul = tuning.map_or(0.62, |c| c.nogab_iqf_mul());
+            self.distance * nogab_iqf_mul
         };
 
         // W44-109: compute mask1x1 EARLY (before quant_field) so the
@@ -4621,7 +4768,28 @@ impl VarDctEncoder {
         // libjxl effort gating (enc_heuristics.cc:1097-1128):
         // - effort < 5 (speed_tier > kHare): flat quant field = q_numerator/distance
         // - effort >= 5 (speed_tier <= kHare): adaptive via InitialQuantField
-        let (mut quant_field_float, masking) = if self.profile.use_adaptive_quant {
+        #[cfg(feature = "__external_metric")]
+        let reverse_local_ac_field =
+            if self.e3_local_ac_eligible(extras.is_empty(), effective_buttloop_iters) {
+                match std::env::var_os("IMAZEN_JXLRDO_QUALITY")
+                    .as_deref()
+                    .and_then(|s| s.to_str())
+                {
+                    Some("e3-local-ac-v1") => Some(false),
+                    Some("e3-local-ac-reversed-control") => Some(true),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+        #[cfg(feature = "std")]
+        let adaptive_rdo = self.adaptive_rdo;
+        #[cfg(not(feature = "std"))]
+        let adaptive_rdo = false;
+        #[cfg(feature = "std")]
+        let adaptive_policy =
+            adaptive_rdo.then(super::adaptive_rdo::policy::OperatingPolicy::resolve_adaptive);
+        let (mut quant_field_float, masking) = if self.profile.use_adaptive_quant && !adaptive_rdo {
             super::adaptive_quant::compute_quant_field_float_with_budget(
                 &xyb_x,
                 &xyb_y,
@@ -4655,6 +4823,20 @@ impl VarDctEncoder {
             let q = self.profile.initial_q_numerator / self.distance;
             let mut flat_qf = crate::budget::vec_with_capacity_fallible(fallible, nblocks)?;
             flat_qf.resize(nblocks, q);
+            #[cfg(feature = "__external_metric")]
+            if let Some(reverse) = reverse_local_ac_field {
+                super::adaptive_quant::e3_local_ac_field(
+                    [&xyb_x, &xyb_y, &xyb_b],
+                    padded_width,
+                    (xsize_blocks, ysize_blocks),
+                    distance_for_iqf,
+                    q,
+                    &mut flat_qf,
+                )?;
+                if reverse {
+                    flat_qf.reverse();
+                }
+            }
             let masking_val = 1.0 / (q + 0.001);
             let mut flat_masking = crate::budget::vec_with_capacity_fallible(fallible, nblocks)?;
             flat_masking.resize(nblocks, masking_val);
@@ -4687,6 +4869,50 @@ impl VarDctEncoder {
         // Gated at effort >= 7 (speed_tier <= kSquirrel) matching libjxl
         if self.profile.chromacity_adjustment {
             params.apply_chromacity_adjustment(chromacity_x, chromacity_b);
+        }
+        super::tuning_policy::apply_dc_and_epf_params(self, tuning, &mut params)?;
+
+        #[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
+        let dc_lattice_trial = (!self.libjxl_compat_exact
+            && self.effort >= 12
+            && self.lossy_tuning == crate::api::LossyTuning::Ssim2
+            && !self.is_grayscale
+            && !self.bit_depth_16
+            && !self.use_lf_frame
+            && self.upsampling == 1
+            && self.source_gamma.is_none()
+            && self.icc_profile.is_none()
+            && self.color_encoding.as_ref().is_none_or(|c| c.is_srgb())
+            && extras.is_empty())
+        .then(super::dc_lattice::Trial::from_env)
+        .flatten();
+        #[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
+        if let Some(trial) = dc_lattice_trial {
+            super::dc_lattice::seed(&mut params, trial)?;
+        }
+
+        #[cfg(feature = "std")]
+        if self.adaptive_rdo {
+            super::adaptive_rdo::install(self.distance, &mut params)?;
+        }
+
+        #[cfg(feature = "std")]
+        let adaptive_initial = if adaptive_rdo {
+            use super::adaptive_rdo::{InitialQuantization, Opsin};
+            let input = Opsin::new([&xyb_x, &xyb_y, &xyb_b], width, height, padded_width);
+            Some(InitialQuantization::prepare(input, &mut params, stop)?)
+        } else {
+            None
+        };
+        // Role 4 (Salience Focus): protect skin/portrait blue-chroma fidelity
+        // when faces or a prominent foreground person are present (`b_qm_scale`
+        // multiplies precision by `1.25^(scale - 2)`, so higher = finer).
+        if self
+            .block_salience
+            .as_ref()
+            .is_some_and(|s| s.protect_chroma)
+        {
+            params.b_qm_scale = params.b_qm_scale.max(3);
         }
 
         debug_rect!(
@@ -4804,7 +5030,7 @@ impl VarDctEncoder {
                 // qac (~7-9), NOT bimodal. cjxl's bimodal qac only
                 // emerges at e8+ post-buttloop. Therefore the right
                 // mechanism for the e5-e7 bytes overhead is NOT per-block
-                // mimicry of cjxl's e8+ bimodal structure (cjxl isn't
+                // emulation of cjxl's e8+ bimodal structure (cjxl isn't
                 // bimodal at e5-e7) but rather a LOWER uniform scale
                 // (W44-144 Candidate 1: shrink the 2.0/3.0 constants).
                 //
@@ -4823,8 +5049,57 @@ impl VarDctEncoder {
             }
         }
 
-        // Step 3: Quantize float quant field to raw u8 with adaptive inv_scale
+        // Step 3: Quantize the initial field only once.
+        #[cfg(feature = "std")]
+        let (mut quant_field, masking) = if let Some(initial) = adaptive_initial {
+            use super::adaptive_rdo::Opsin;
+            let input = Opsin::new([&xyb_x, &xyb_y, &xyb_b], width, height, padded_width);
+            let mut masking = masking;
+            let quant = initial.apply(
+                input,
+                &params,
+                &mut quant_field_float,
+                &mut masking,
+                self.budget.as_ref(),
+                stop,
+            )?;
+            (quant, masking)
+        } else {
+            (
+                quantize_quant_field(&quant_field_float, params.inv_scale),
+                masking,
+            )
+        };
+        #[cfg(not(feature = "std"))]
         let mut quant_field = quantize_quant_field(&quant_field_float, params.inv_scale);
+        // Role 1 (Salience Focus, standard path): apply geometric-mean-preserving
+        // initial quant_field modulation so salient subjects receive finer steps
+        // while keeping frame-average quantization calibrated. On `AdaptiveRdo`,
+        // owner-consistent Role 1 modulation runs right after `apply_layout_quant`
+        // so `qf_refine` does not strip the salient ROI back down.
+        if !adaptive_rdo
+            && let Some(ref sal) = self.block_salience
+            && sal.qf_gain.len() == quant_field_float.len()
+        {
+            for (q, &g) in quant_field_float.iter_mut().zip(&sal.qf_gain) {
+                *q *= g;
+            }
+            quant_field = quantize_quant_field(&quant_field_float, params.inv_scale);
+        }
+        #[cfg(all(feature = "__external_metric", feature = "__env_var_diagnostics"))]
+        if let Some(reversed) = reverse_local_ac_field
+            && std::env::var_os("IMAZEN_JXLRDO_QUALITY_TRACE").as_deref()
+                == Some(std::ffi::OsStr::new("1"))
+        {
+            let flat = self.profile.initial_q_numerator / self.distance;
+            let base = quantize_quant_field(&[flat], params.inv_scale)[0];
+            let finer = quant_field.iter().filter(|&&q| q > base).count();
+            let coarser = quant_field.iter().filter(|&&q| q < base).count();
+            eprintln!(
+                "e3-local-ac reversed={reversed} blocks={} flat={base} finer={finer} coarser={coarser}",
+                quant_field.len()
+            );
+        }
 
         // Compute per-pixel mask on PRE-GABORISH image (matches libjxl:
         // initial_quant_masking1x1 is computed in InitialQuantField before GaborishInverse)
@@ -4997,38 +5272,59 @@ impl VarDctEncoder {
         // below that). At e5/6 under Libjxl pass-2 (`refine_cfl_map`)
         // refills every tile anyway, so skipping pass-1 there is
         // byte-identical as well as parity-faithful.
-        let mut cfl_map = if self.cfl_enabled && self.profile.cfl_pass1 {
-            compute_cfl_map(
-                &xyb_x,
-                &xyb_y,
-                &xyb_b,
-                padded_width,
-                padded_height,
-                xsize_blocks,
-                ysize_blocks,
-                pass1_use_newton,
-                self.profile.cfl_newton_eps,
-                self.profile.cfl_newton_max_iters,
-                // W44-195 / W44-AUDIT-5 Phase 3: the `_effective` value
-                // composes the profile field with the per-image route
-                // (Phase 3 elevates screenshot-class images to the
-                // libjxl-bit-exact `x=0` path). When false, Pass-1 runs
-                // LS and this bool is ignored.
-                cfl_newton_libjxl_parity_effective,
-                // W44-AUDIT-5 Phase 2 (Mode C): when `pass1_use_newton` is
-                // true AND `libjxl_parity_effective` is false, this drives
-                // Pass-1 Newton with libjxl math (eps=100, iters=20)
-                // starting from the LS warm-start. Mutually-exclusive with
-                // Phase 3 (Phase 3 path takes priority since it forces
-                // `libjxl_parity = true`).
-                self.profile.cfl_newton_libjxl_math_with_ls_warm_start,
-            )
-        } else {
-            CflMap::zeros(
-                div_ceil(xsize_blocks, TILE_DIM_IN_BLOCKS),
-                div_ceil(ysize_blocks, TILE_DIM_IN_BLOCKS),
-            )
+        let legacy_cfl = || {
+            if self.cfl_enabled && self.profile.cfl_pass1 {
+                compute_cfl_map(
+                    &xyb_x,
+                    &xyb_y,
+                    &xyb_b,
+                    padded_width,
+                    padded_height,
+                    xsize_blocks,
+                    ysize_blocks,
+                    pass1_use_newton,
+                    self.profile.cfl_newton_eps,
+                    self.profile.cfl_newton_max_iters,
+                    // W44-195 / W44-AUDIT-5 Phase 3: the `_effective` value
+                    // composes the profile field with the per-image route
+                    // (Phase 3 elevates screenshot-class images to the
+                    // libjxl-bit-exact `x=0` path). When false, Pass-1 runs
+                    // LS and this bool is ignored.
+                    cfl_newton_libjxl_parity_effective,
+                    // W44-AUDIT-5 Phase 2 (Mode C): when `pass1_use_newton` is
+                    // true AND `libjxl_parity_effective` is false, this drives
+                    // Pass-1 Newton with libjxl math (eps=100, iters=20)
+                    // starting from the LS warm-start. Mutually-exclusive with
+                    // Phase 3 (Phase 3 path takes priority since it forces
+                    // `libjxl_parity = true`).
+                    self.profile.cfl_newton_libjxl_math_with_ls_warm_start,
+                )
+            } else {
+                CflMap::zeros(
+                    div_ceil(xsize_blocks, TILE_DIM_IN_BLOCKS),
+                    div_ceil(ysize_blocks, TILE_DIM_IN_BLOCKS),
+                )
+            }
         };
+        #[cfg(feature = "std")]
+        let mut cfl_map = if adaptive_rdo && self.cfl_enabled {
+            if adaptive_policy
+                .is_some_and(|p| !p.candidates.layout_crossing && !p.budgets.chroma_policy)
+            {
+                CflMap::zeros(
+                    div_ceil(xsize_blocks, TILE_DIM_IN_BLOCKS),
+                    div_ceil(ysize_blocks, TILE_DIM_IN_BLOCKS),
+                )
+            } else {
+                use super::adaptive_rdo::{Opsin, initial_cfl};
+                let input = Opsin::new([&xyb_x, &xyb_y, &xyb_b], width, height, padded_width);
+                initial_cfl(input, &quant_field, &params, self.budget.as_ref(), stop)?
+            }
+        } else {
+            legacy_cfl()
+        };
+        #[cfg(not(feature = "std"))]
+        let mut cfl_map = legacy_cfl();
 
         debug_rect!(
             "enc/config",
@@ -5687,7 +5983,33 @@ impl VarDctEncoder {
         } else {
             None
         };
-        let active_profile_for_search = profile_for_search.as_ref().unwrap_or(&self.profile);
+        let tuning_profile_override = tuning.and_then(|cfg| {
+            if cfg.tuning == crate::api::LossyTuning::Ssim2 {
+                let mut p = profile_for_search.as_ref().unwrap_or(&self.profile).clone();
+                let k = super::tuning_policy::ssim2_knobs();
+                super::tuning_policy::apply_ssim2_ac_table(&mut p.entropy_mul_table);
+                if k.disable_dct64 {
+                    p.try_dct64 = false;
+                }
+                if k.disable_dct32 {
+                    p.try_dct32 = false;
+                }
+                if k.ac_no_avoid_small {
+                    p.k_avoid_transforms_base = 0.0;
+                }
+                Some(p)
+            } else if cfg.use_xform_large_strong(self.distance, width * height) {
+                let mut p = profile_for_search.as_ref().unwrap_or(&self.profile).clone();
+                super::tuning_policy::apply_entropy_mul(&mut p.entropy_mul_table);
+                Some(p)
+            } else {
+                None
+            }
+        });
+        let active_profile_for_search = tuning_profile_override
+            .as_ref()
+            .or(profile_for_search.as_ref())
+            .unwrap_or(&self.profile);
 
         // W44-AUDIT-9 / SA-G Fix C: when the active profile says so
         // (`EncoderStrategy::Libjxl` only at the default), substitute a
@@ -5738,14 +6060,90 @@ impl VarDctEncoder {
             }
         }
 
+        let ssim2_ac_distance =
+            if tuning.is_some_and(|t| t.tuning == crate::api::LossyTuning::Ssim2) {
+                let k = super::tuning_policy::ssim2_knobs();
+                if (k.pre_ac_qf_pow - 1.0).abs() > 1e-4 && !quant_field_float.is_empty() {
+                    let mut tmp = quant_field_float.clone();
+                    tmp.sort_by(|a, b| a.partial_cmp(b).unwrap_or(core::cmp::Ordering::Equal));
+                    let med = tmp[tmp.len() / 2].max(1e-4);
+                    for v in quant_field_float.iter_mut() {
+                        let r = (*v / med).clamp(0.1, 10.0);
+                        *v = (med * r.powf(k.pre_ac_qf_pow)).clamp(1e-5, 256.0);
+                    }
+                }
+                (self.distance * k.ac_dist_scale).max(0.1)
+            } else {
+                self.distance
+            };
+
+        // The mirrored coefficient pass builds transform ownership before
+        // the native writer and optional regional RDO consume it.
+        #[cfg(all(
+            feature = "std",
+            feature = "ssim2-loop",
+            feature = "__internal_recon_hook"
+        ))]
+        let mut adaptive_trials = Vec::new();
+        #[cfg(feature = "std")]
+        let adaptive_layout =
+            if adaptive_rdo && self.force_strategy.is_none() && self.ac_strategy_enabled {
+                let input = super::adaptive_rdo::Opsin::new(
+                    [&xyb_x, &xyb_y, &xyb_b],
+                    width,
+                    height,
+                    padded_width,
+                );
+                #[cfg(all(feature = "ssim2-loop", feature = "__internal_recon_hook"))]
+                let trials = adaptive_policy
+                    .filter(|policy| policy.budgets.closed_loop_layout)
+                    .and_then(|_| {
+                        super::regional_pipeline::Policy::for_encoder(self)
+                            .filter(|policy| policy.uses_native_tiles())
+                            .map(|_| &mut adaptive_trials)
+                    });
+                #[cfg(not(all(feature = "ssim2-loop", feature = "__internal_recon_hook")))]
+                let trials = None;
+                let seed = super::adaptive_rdo::layout::SeedField {
+                    quant: &mut quant_field,
+                    floats: &mut quant_field_float,
+                    x_heavy: adaptive_initial
+                        .is_some_and(super::adaptive_rdo::InitialQuantization::x_heavy),
+                };
+                let layout_policy = adaptive_policy.expect("adaptive_rdo implies adaptive_policy");
+                Some(super::adaptive_rdo::layout::select_with_policy(
+                    input,
+                    seed,
+                    &params,
+                    &cfl_map,
+                    &layout_policy,
+                    self.budget.as_ref(),
+                    trials,
+                    stop,
+                )?)
+            } else {
+                None
+            };
+        #[cfg(not(feature = "std"))]
+        let adaptive_layout: Option<AcStrategyMap> = None;
+
         #[allow(unused_mut)]
         let mut ac_strategy = if let Some(forced) = self.force_strategy {
             // Force a specific strategy for all blocks that fit
             force_strategy_map(xsize_blocks, ysize_blocks, forced)
         } else if !self.ac_strategy_enabled {
             AcStrategyMap::new_dct8(xsize_blocks, ysize_blocks)
+        } else if let Some(layout) = adaptive_layout {
+            layout
         } else {
-            super::ac_strategy::compute_ac_strategy_stop(
+            let (ssim2_no_x_pen, ac_loss_norm_pow) =
+                if tuning.is_some_and(|t| t.tuning == crate::api::LossyTuning::Ssim2) {
+                    let k = super::tuning_policy::ssim2_knobs();
+                    (k.ssim2_ac_no_x_pen, k.ac_loss_norm_pow)
+                } else {
+                    (false, 8)
+                };
+            super::ac_strategy::compute_ac_strategy_stop_with_custom(
                 &xyb_x,
                 &xyb_y,
                 &xyb_b,
@@ -5753,13 +6151,16 @@ impl VarDctEncoder {
                 padded_height,
                 xsize_blocks,
                 ysize_blocks,
-                self.distance,
+                ssim2_ac_distance,
                 &quant_field_float,
                 &masking,
                 cfl_map_for_search,
                 mask1x1.as_deref(),
                 padded_width,
                 active_profile_for_search,
+                params.custom_dequant.clone(),
+                ssim2_no_x_pen,
+                ac_loss_norm_pow,
                 stop,
             )
         };
@@ -5795,25 +6196,30 @@ impl VarDctEncoder {
             // Format top strategies
             // Names indexed by RAW_STRATEGY_* internal codes (NOT bitstream order)
             let names = [
-                "DCT8",     // 0 = RAW_STRATEGY_DCT8
-                "DCT16x8",  // 1 = RAW_STRATEGY_DCT16X8
-                "DCT8x16",  // 2 = RAW_STRATEGY_DCT8X16
-                "DCT16x16", // 3 = RAW_STRATEGY_DCT16X16
-                "DCT32x32", // 4 = RAW_STRATEGY_DCT32X32
-                "DCT4x8",   // 5 = RAW_STRATEGY_DCT4X8
-                "DCT8x4",   // 6 = RAW_STRATEGY_DCT8X4
-                "DCT4x4",   // 7 = RAW_STRATEGY_DCT4X4
-                "IDENTITY", // 8 = RAW_STRATEGY_IDENTITY
-                "DCT2x2",   // 9 = RAW_STRATEGY_DCT2X2
-                "DCT32x16", // 10 = RAW_STRATEGY_DCT32X16
-                "DCT16x32", // 11 = RAW_STRATEGY_DCT16X32
-                "AFV0",     // 12 = RAW_STRATEGY_AFV0
-                "AFV1",     // 13 = RAW_STRATEGY_AFV1
-                "AFV2",     // 14 = RAW_STRATEGY_AFV2
-                "AFV3",     // 15 = RAW_STRATEGY_AFV3
-                "DCT64x64", // 16 = RAW_STRATEGY_DCT64X64
-                "DCT64x32", // 17 = RAW_STRATEGY_DCT64X32
-                "DCT32x64", // 18 = RAW_STRATEGY_DCT32X64
+                "DCT8",       // 0 = RAW_STRATEGY_DCT8
+                "DCT16x8",    // 1 = RAW_STRATEGY_DCT16X8
+                "DCT8x16",    // 2 = RAW_STRATEGY_DCT8X16
+                "DCT16x16",   // 3 = RAW_STRATEGY_DCT16X16
+                "DCT32x32",   // 4 = RAW_STRATEGY_DCT32X32
+                "DCT4x8",     // 5 = RAW_STRATEGY_DCT4X8
+                "DCT8x4",     // 6 = RAW_STRATEGY_DCT8X4
+                "DCT4x4",     // 7 = RAW_STRATEGY_DCT4X4
+                "IDENTITY",   // 8 = RAW_STRATEGY_IDENTITY
+                "DCT2x2",     // 9 = RAW_STRATEGY_DCT2X2
+                "DCT32x16",   // 10 = RAW_STRATEGY_DCT32X16
+                "DCT16x32",   // 11 = RAW_STRATEGY_DCT16X32
+                "AFV0",       // 12 = RAW_STRATEGY_AFV0
+                "AFV1",       // 13 = RAW_STRATEGY_AFV1
+                "AFV2",       // 14 = RAW_STRATEGY_AFV2
+                "AFV3",       // 15 = RAW_STRATEGY_AFV3
+                "DCT64x64",   // 16 = RAW_STRATEGY_DCT64X64
+                "DCT64x32",   // 17 = RAW_STRATEGY_DCT64X32
+                "DCT32x64",   // 18 = RAW_STRATEGY_DCT32X64
+                "DCT32x8",    // 19 = RAW_STRATEGY_DCT32X8
+                "DCT8x32",    // 20 = RAW_STRATEGY_DCT8X32
+                "DCT128x128", // 21 = RAW_STRATEGY_DCT128X128
+                "DCT128x64",  // 22 = RAW_STRATEGY_DCT128X64
+                "DCT64x128",  // 23 = RAW_STRATEGY_DCT64X128
             ];
             let mut parts = alloc::string::String::new();
             for (i, &c) in counts.iter().enumerate() {
@@ -5841,8 +6247,17 @@ impl VarDctEncoder {
         let _ms_acstrat = _t_acstrat.elapsed().as_secs_f64() * 1000.0;
         crate::error::check_stop(stop)?;
         let _t_cfl2 = crate::clock::Instant::now();
-        // Free masking — no longer needed after AC strategy selection.
-        drop(masking);
+        // Keep masking only if SSIM2 two-pass AC strategy re-search is requested.
+        let keep_masking_for_pass2 = tuning.is_some_and(|t| {
+            t.tuning == crate::api::LossyTuning::Ssim2
+                && super::tuning_policy::ssim2_knobs_for_effort(self.effort).rdo_two_pass_ac
+        });
+        let masking_pass2 = if keep_masking_for_pass2 {
+            Some(masking)
+        } else {
+            drop(masking);
+            None
+        };
 
         // Adjust quant field for multi-block transforms.
         // At low distances uses max, at high distances blends toward mean for better quality.
@@ -5851,13 +6266,68 @@ impl VarDctEncoder {
         // re-integerize the covered cells from it — the previous independent
         // u8-space adjust double-rounded and flipped raw quant ±1 on 10-20 %
         // of large blocks (mechanism-2 root cause, 2026-08-21).
-        adjust_quant_field_float_with_distance(&ac_strategy, &mut quant_field_float, self.distance);
-        super::ac_strategy::requantize_multiblock_from_float(
-            &ac_strategy,
-            &quant_field_float,
-            &mut quant_field,
-            params.inv_scale,
-        );
+        #[cfg(feature = "std")]
+        if adaptive_rdo {
+            super::adaptive_rdo::apply_layout_quant(
+                &ac_strategy,
+                &mut quant_field,
+                &mut quant_field_float,
+                &params,
+            );
+            // Role 1 (Salience Focus, AdaptiveRdo path): apply owner-consistent
+            // geometric-mean-preserving quant_field modulation after layout +
+            // qf_refine so multi-block transforms stay uniform and salient ROIs
+            // are preserved into closed-loop RDO.
+            if let Some(ref sal) = self.block_salience
+                && sal.qf_gain.len() == quant_field.len()
+            {
+                for by in 0..ysize_blocks {
+                    for bx in 0..xsize_blocks {
+                        if !ac_strategy.is_first(bx, by) {
+                            continue;
+                        }
+                        let cx = ac_strategy.covered_blocks_x(bx, by);
+                        let cy = ac_strategy.covered_blocks_y(bx, by);
+                        let mut gain_sum = 0.0f32;
+                        let mut count = 0usize;
+                        for dy in 0..cy {
+                            let row = (by + dy) * xsize_blocks;
+                            for dx in 0..cx {
+                                gain_sum += sal.qf_gain[row + bx + dx];
+                                count += 1;
+                            }
+                        }
+                        let gain = if count > 0 {
+                            gain_sum / count as f32
+                        } else {
+                            1.0
+                        };
+                        let base_f = quant_field_float[by * xsize_blocks + bx] * gain;
+                        let q = ((base_f * params.inv_scale + 0.5) as i32).clamp(1, 255) as u8;
+                        let q_f = f32::from(q) * params.scale;
+                        for dy in 0..cy {
+                            let span = ((by + dy) * xsize_blocks + bx)
+                                ..((by + dy) * xsize_blocks + bx + cx);
+                            quant_field[span.clone()].fill(q);
+                            quant_field_float[span].fill(q_f);
+                        }
+                    }
+                }
+            }
+        }
+        if !adaptive_rdo {
+            adjust_quant_field_float_with_distance(
+                &ac_strategy,
+                &mut quant_field_float,
+                self.distance,
+            );
+            super::ac_strategy::requantize_multiblock_from_float(
+                &ac_strategy,
+                &quant_field_float,
+                &mut quant_field,
+                params.inv_scale,
+            );
+        }
 
         // CfL pass 2: recompute CfL map using actual AC strategies and per-block
         // quantization weighting. Uses the same FindBestMultiplier as pass 1 but
@@ -5896,44 +6366,55 @@ impl VarDctEncoder {
         // `fast=true`. When the standard cfl_two_pass gate fires
         // (effort >= 7), use the existing Newton path (cfl_newton).
         let pass2_use_newton = self.profile.cfl_two_pass && self.profile.cfl_newton;
-        if pass2_fires && self.cfl_enabled {
-            super::chroma_from_luma::refine_cfl_map(
-                &mut cfl_map,
-                &xyb_x,
-                &xyb_y,
-                &xyb_b,
-                padded_width,
-                xsize_blocks,
-                ysize_blocks,
-                &ac_strategy,
-                &quant_field,
-                params.scale,
-                pass2_use_newton,
-                self.profile.cfl_newton_eps,
-                self.profile.cfl_newton_max_iters,
-                // W44-184 / W44-AUDIT-5 Phase 3: Pass-2 mirrors the Pass-1
-                // dispatch — the `_effective` value composes the profile
-                // field with the per-image Phase-3 route (M3>=80 →
-                // libjxl_parity ON for this image). Ignored when
-                // `pass2_use_newton == false` (LS path doesn't read it).
-                cfl_newton_libjxl_parity_effective,
-                // W44-AUDIT-5 Phase 2 (Mode C): when this is `true` AND
-                // `libjxl_parity_effective` is false, Pass-2 Newton runs
-                // libjxl math (eps=100, iters=20) starting from `ls_x`
-                // warm-start with LS fallback. Designed to close the
-                // codec_wiki SSIM2 deficit without regressing the
-                // photo cost-model. Mutually-exclusive with the Phase 3
-                // route (Phase 3 forces `libjxl_parity = true`, taking
-                // priority inside the SIMD kernel).
-                self.profile.cfl_newton_libjxl_math_with_ls_warm_start,
-                // #74 task #10: keep-best Pass-2 guard (ON for Zenjxl /
-                // Aggressive at e>=7, OFF on Libjxl for byte parity).
-                self.profile.cfl_keep_best,
-                // W45-RECON part 15: libjxl `ComputeScaledDCT` pass
-                // order for the per-strategy coefficient evaluation.
-                self.profile.dct_pass_order_libjxl,
-                stop,
-            );
+        if pass2_fires && self.cfl_enabled && !adaptive_rdo {
+            if tuning.is_some() {
+                let x_qm_mul = super::tuning_policy::qm_scale_mul(params.x_qm_scale);
+                let b_qm_mul = super::tuning_policy::qm_scale_mul(params.b_qm_scale);
+                super::chroma_from_luma::refine_cfl_map_with_qm_scale(
+                    &mut cfl_map,
+                    &xyb_x,
+                    &xyb_y,
+                    &xyb_b,
+                    padded_width,
+                    xsize_blocks,
+                    ysize_blocks,
+                    &ac_strategy,
+                    &quant_field,
+                    params.scale,
+                    pass2_use_newton,
+                    self.profile.cfl_newton_eps,
+                    self.profile.cfl_newton_max_iters,
+                    cfl_newton_libjxl_parity_effective,
+                    self.profile.cfl_newton_libjxl_math_with_ls_warm_start,
+                    self.profile.cfl_keep_best,
+                    self.profile.dct_pass_order_libjxl,
+                    stop,
+                    x_qm_mul,
+                    b_qm_mul,
+                    params.custom_dequant.as_deref(),
+                );
+            } else {
+                super::chroma_from_luma::refine_cfl_map(
+                    &mut cfl_map,
+                    &xyb_x,
+                    &xyb_y,
+                    &xyb_b,
+                    padded_width,
+                    xsize_blocks,
+                    ysize_blocks,
+                    &ac_strategy,
+                    &quant_field,
+                    params.scale,
+                    pass2_use_newton,
+                    self.profile.cfl_newton_eps,
+                    self.profile.cfl_newton_max_iters,
+                    cfl_newton_libjxl_parity_effective,
+                    self.profile.cfl_newton_libjxl_math_with_ls_warm_start,
+                    self.profile.cfl_keep_best,
+                    self.profile.dct_pass_order_libjxl,
+                    stop,
+                );
+            }
         }
 
         let _ms_cfl2 = _t_cfl2.elapsed().as_secs_f64() * 1000.0;
@@ -5950,8 +6431,758 @@ impl VarDctEncoder {
         // content. Mode A (Baseline, default) preserves the original
         // gate semantics because `effective_buttloop_iters ==
         // self.butteraugli_iters`.
+        // Native Lagrangian SSIMULACRA2 RDO loop for LossyTuning::Ssim2
+        // (zero external deps; skipped if caller explicitly overrode the loop metric).
+        let mut ssim2_block_d_prime: Vec<f32> = Vec::new();
+        let mut ssim2_global_lambda: f64 = 0.0;
+        let mut ssim2_block_sens = super::ssim2_rdo::Ssim2BlockSens::default();
+        #[cfg(all(feature = "__external_metric", feature = "__internal_recon_hook"))]
+        let mut external_visibility =
+            if let Some(signal) = super::ssim2_rdo::ExternalVisibility::signal() {
+                if self.effort != 12
+                    || !tuning.is_some_and(|p| p.tuning == crate::api::LossyTuning::Ssim2)
+                    || self.cvvdp_loop
+                    || self.zensim_loop
+                    || !matches!(
+                        self.hdr_loss.resolve(None),
+                        super::hdr_metrics::HdrLoss::Butteraugli
+                    )
+                    || self.source_gamma.is_some()
+                    || self.icc_profile.is_some()
+                    || self.color_encoding.as_ref().is_some_and(|c| !c.is_srgb())
+                    || !extras.is_empty()
+                    || super::tuning_policy::ssim2_knobs().rdo_ba_blend <= 0.0
+                {
+                    return Err(Error::InvalidInput(
+                        "SSIM2 external visibility requires the E12 opaque SDR blend".into(),
+                    ));
+                }
+                Some(super::ssim2_rdo::ExternalVisibility::prepare(
+                    self,
+                    signal,
+                    linear_src.slice(),
+                    (width, height),
+                    stop.unwrap_or(&enough::Unstoppable),
+                )?)
+            } else {
+                None
+            };
+        #[cfg(all(
+            feature = "std",
+            feature = "ssim2-loop",
+            feature = "__internal_recon_hook"
+        ))]
+        let staged_rdo_core = tuning.is_some_and(|t| t.use_wire_trials())
+            && self.effort >= 12
+            && self.use_ans
+            && !self.libjxl_compat_exact
+            && !self.profile.entropy_codes_libjxl_parity
+            && !self.use_lf_frame
+            && !self.is_grayscale
+            && !self.bit_depth_16
+            && self.upsampling == 1
+            && (self.adaptive_rdo || !self.has_progressive_ac())
+            && extras.is_empty()
+            && noise_params.is_none()
+            && !super::perceptual_loop::recon_hook::capture_enabled();
+        #[cfg(all(
+            feature = "std",
+            feature = "ssim2-loop",
+            feature = "__internal_recon_hook"
+        ))]
+        let staged_rdo_frame = staged_rdo_core && patches_data.is_none() && splines_data.is_none();
+        #[cfg(all(
+            feature = "std",
+            feature = "ssim2-loop",
+            feature = "__internal_recon_hook"
+        ))]
+        let patch_group_policy = if patches_data.is_some() && splines_data.is_none() {
+            super::regional_pipeline::admitted(self, tuning, staged_rdo_core, (width, height))
+                .filter(|policy| policy.keeps_patch_overlay())
+        } else {
+            None
+        };
+        #[cfg(all(
+            feature = "std",
+            feature = "ssim2-loop",
+            feature = "__internal_recon_hook"
+        ))]
+        let large_layout = staged_rdo_frame
+            .then(super::mode2_loop::late_layout::Trial::from_env)
+            .flatten()
+            .filter(|_| {
+                let knobs = super::tuning_policy::ssim2_knobs_for_effort(self.effort);
+                self.optimize_codes
+                    && self.lossy_tuning == crate::api::LossyTuning::Ssim2
+                    && self.ac_strategy_enabled
+                    && self.force_strategy.is_none()
+                    && xsize_blocks >= 16
+                    && ysize_blocks >= 16
+                    && knobs.rd_acs_enable
+                    && knobs.rd_acs_allow_128
+                    && !knobs.disable_dct64
+                    && !knobs.rd_acs_upgrade_large
+                    && self.distance <= knobs.rd_acs_max_d
+                    && super::rdo_oracle::current_rdo_objective().is_some_and(|obj| {
+                        let obj = obj
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        obj.mode2_enable && obj.mode2_dct128_loop && obj.constraints.allow_dct128
+                    })
+            });
+        let mut initial_luma_bands = super::ac_trellis::luma_band::Plan::default();
+        #[cfg(all(
+            feature = "std",
+            feature = "ssim2-loop",
+            feature = "__internal_recon_hook"
+        ))]
+        let mut retained_layout = (large_layout
+            == Some(super::mode2_loop::late_layout::Trial::FrameRetainedRateSplit))
+        .then(super::ac_strategy_rd::retained::Plan::default);
+        #[cfg(all(
+            feature = "std",
+            feature = "ssim2-loop",
+            feature = "__internal_recon_hook"
+        ))]
+        let allow_banded_merges = staged_rdo_frame;
+        #[cfg(not(all(
+            feature = "std",
+            feature = "ssim2-loop",
+            feature = "__internal_recon_hook"
+        )))]
+        let allow_banded_merges = false;
+        #[cfg(all(
+            feature = "std",
+            feature = "ssim2-loop",
+            feature = "__internal_recon_hook"
+        ))]
+        let adaptive_overlay = adaptive_rdo
+            && patch_group_policy.is_some()
+            && (cfg!(feature = "adaptive-rdo")
+                || std::env::var_os("IMAZEN_JXLRDO_ADAPTIVE_PATCHES")
+                    .is_some_and(|arm| arm == "retained-v1"));
+        #[cfg(all(
+            feature = "std",
+            feature = "ssim2-loop",
+            feature = "__internal_recon_hook"
+        ))]
+        let regional_policy =
+            super::regional_pipeline::admitted(self, tuning, staged_rdo_frame, (width, height))
+                .or_else(|| adaptive_overlay.then_some(patch_group_policy).flatten());
+        #[cfg(all(
+            feature = "std",
+            feature = "ssim2-loop",
+            feature = "__internal_recon_hook"
+        ))]
+        let regional_applied = if let Some(policy) = regional_policy {
+            use super::regional_pipeline::{self, Geometry, LayoutInput, LayoutState};
+            let geometry = Geometry {
+                visible: (width, height),
+                padded: (padded_width, padded_height),
+                blocks: (xsize_blocks, ysize_blocks),
+            };
+            let decision = regional_pipeline::select_layout(
+                self,
+                LayoutInput {
+                    geometry,
+                    linear_rgb: linear_src.slice(),
+                    xyb: [&xyb_x, &xyb_y, &xyb_b],
+                    cfl: &cfl_map,
+                    patches: patches_data.as_ref(),
+                    tuning: tuning.expect("regional admission requires SSIMULACRA2 tuning"),
+                },
+                LayoutState {
+                    params: &mut params,
+                    quant: &mut quant_field,
+                    quant_float: &mut quant_field_float,
+                    layout: &mut ac_strategy,
+                },
+                policy,
+                stop,
+            )?;
+            ssim2_global_lambda = decision.lambda;
+            ssim2_block_d_prime = decision.block_gradient;
+            ssim2_block_sens = decision.sensitivity;
+            initial_luma_bands = decision.bands;
+            if regional_pipeline::trace_enabled() {
+                eprintln!(
+                    "regional_pipeline layout blocks={}x{} lambda={:.9e} spatial_rdo={} strategies={:?}",
+                    xsize_blocks,
+                    ysize_blocks,
+                    ssim2_global_lambda,
+                    policy.uses_spatial_rdo(),
+                    ac_strategy.strategy_histogram(),
+                );
+            }
+            true
+        } else {
+            false
+        };
+        #[cfg(not(all(
+            feature = "std",
+            feature = "ssim2-loop",
+            feature = "__internal_recon_hook"
+        )))]
+        let regional_applied = false;
+        #[cfg(feature = "std")]
+        if adaptive_rdo
+            && self.cfl_enabled
+            && adaptive_policy.is_none_or(|policy| policy.budgets.chroma_policy)
+        {
+            use super::adaptive_rdo::{Opsin, refit_cfl};
+            let input = Opsin::new([&xyb_x, &xyb_y, &xyb_b], width, height, padded_width);
+            cfl_map = refit_cfl(
+                input,
+                &quant_field,
+                &params,
+                &ac_strategy,
+                cfl_map,
+                self.budget.as_ref(),
+                stop,
+            )?;
+        }
+        let external_metric_active = {
+            #[cfg(feature = "__external_metric")]
+            {
+                self.external_metric.is_some()
+            }
+            #[cfg(not(feature = "__external_metric"))]
+            {
+                false
+            }
+        };
+        let ran_native_ssim2_rdo = if regional_applied || (adaptive_rdo && !external_metric_active)
+        {
+            drop(masking_pass2);
+            true
+        } else if let Some(tp) = tuning
+            && tp.tuning == crate::api::LossyTuning::Ssim2
+            && !{
+                #[cfg(feature = "butteraugli-loop")]
+                {
+                    self.cvvdp_loop
+                        || self.zensim_loop
+                        || !matches!(
+                            self.hdr_loss.resolve(None),
+                            super::hdr_metrics::HdrLoss::Butteraugli
+                        )
+                }
+                #[cfg(not(feature = "butteraugli-loop"))]
+                {
+                    false
+                }
+            }
+            && !{
+                #[cfg(feature = "__external_metric")]
+                {
+                    let use_external_visibility = {
+                        #[cfg(feature = "__internal_recon_hook")]
+                        {
+                            external_visibility.is_some()
+                        }
+                        #[cfg(not(feature = "__internal_recon_hook"))]
+                        {
+                            false
+                        }
+                    };
+                    self.external_metric.is_some() && !use_external_visibility
+                }
+                #[cfg(not(feature = "__external_metric"))]
+                {
+                    false
+                }
+            }
+        {
+            let knobs = super::tuning_policy::ssim2_knobs_for_effort(self.effort);
+            if knobs.rdo_two_pass_ac
+                && self.force_strategy.is_none()
+                && self.ac_strategy_enabled
+                && let Some(ref m2) = masking_pass2
+            {
+                // Pass 1: fast 4-iter SSIM2 RDO to replace Butteraugli AQ with SSIM2 AQ.
+                params = self.ssim2_rdo_refine_quant_field(
+                    linear_src.slice(),
+                    width,
+                    height,
+                    &xyb_x,
+                    &xyb_y,
+                    &xyb_b,
+                    padded_width,
+                    padded_height,
+                    xsize_blocks,
+                    ysize_blocks,
+                    &params,
+                    &mut quant_field,
+                    &mut quant_field_float,
+                    &cfl_map,
+                    &mut ac_strategy,
+                    patches_data.as_ref(),
+                    splines_data.as_ref(),
+                    tp,
+                    super::ssim2_rdo::QuantizerSchedule::Fixed(4),
+                    false,
+                    false,
+                    &mut ssim2_block_d_prime,
+                    &mut ssim2_global_lambda,
+                    &mut ssim2_block_sens,
+                    #[cfg(all(feature = "__external_metric", feature = "__internal_recon_hook"))]
+                    external_visibility.as_mut(),
+                    stop,
+                )?;
+                // Recompute AC strategy + CfL2 using the SSIM2-refined quant_field!
+                ac_strategy = super::ac_strategy::compute_ac_strategy_stop_with_custom(
+                    &xyb_x,
+                    &xyb_y,
+                    &xyb_b,
+                    padded_width,
+                    padded_height,
+                    xsize_blocks,
+                    ysize_blocks,
+                    ssim2_ac_distance,
+                    &quant_field_float,
+                    m2,
+                    &cfl_map,
+                    mask1x1.as_deref(),
+                    padded_width,
+                    active_profile_for_search,
+                    params.custom_dequant.clone(),
+                    knobs.ssim2_ac_no_x_pen,
+                    knobs.ac_loss_norm_pow,
+                    stop,
+                );
+                adjust_quant_field_float_with_distance(
+                    &ac_strategy,
+                    &mut quant_field_float,
+                    self.distance,
+                );
+                params = params.with_quant_field(&quant_field_float);
+                super::ac_strategy::requantize_multiblock_from_float(
+                    &ac_strategy,
+                    &quant_field_float,
+                    &mut quant_field,
+                    params.inv_scale,
+                );
+                if pass2_fires && self.cfl_enabled {
+                    let x_qm_mul = super::tuning_policy::qm_scale_mul(params.x_qm_scale);
+                    let b_qm_mul = super::tuning_policy::qm_scale_mul(params.b_qm_scale);
+                    super::chroma_from_luma::refine_cfl_map_with_qm_scale(
+                        &mut cfl_map,
+                        &xyb_x,
+                        &xyb_y,
+                        &xyb_b,
+                        padded_width,
+                        xsize_blocks,
+                        ysize_blocks,
+                        &ac_strategy,
+                        &quant_field,
+                        params.scale,
+                        pass2_use_newton,
+                        self.profile.cfl_newton_eps,
+                        self.profile.cfl_newton_max_iters,
+                        cfl_newton_libjxl_parity_effective,
+                        self.profile.cfl_newton_libjxl_math_with_ls_warm_start,
+                        self.profile.cfl_keep_best,
+                        self.profile.dct_pass_order_libjxl,
+                        stop,
+                        x_qm_mul,
+                        b_qm_mul,
+                        params.custom_dequant.as_deref(),
+                    );
+                }
+            }
+            drop(masking_pass2);
+            // When post-trellis EPF pick is explicitly enabled, defer EPF pick until after trellis + WP DC!
+            let pick_epf_in_loop = !knobs.rdo_post_trellis_epf;
+            let run_rd_acs_full = knobs.rd_acs_enable
+                && self.distance <= knobs.rd_acs_max_d
+                && self.force_strategy.is_none()
+                && self.ac_strategy_enabled;
+            let run_rd_acs_large = knobs.rd_acs_upgrade_large
+                && self.distance >= knobs.rd_acs_large_min_d
+                && self.force_strategy.is_none()
+                && self.ac_strategy_enabled
+                && xsize_blocks >= 8
+                && ysize_blocks >= 8;
+            let run_rd_acs = run_rd_acs_full || run_rd_acs_large;
+            let qm_fopt_min_d = if knobs.frame_opt_qm_min_d >= 0.0 {
+                knobs.frame_opt_qm_min_d
+            } else {
+                knobs.frame_opt_min_d
+            };
+            let dc_fopt_min_d = if knobs.frame_opt_dc_min_d >= 0.0 {
+                knobs.frame_opt_dc_min_d
+            } else {
+                knobs.frame_opt_min_d
+            };
+            let run_frame_opt_ac = (self.distance >= qm_fopt_min_d && knobs.frame_opt_qm)
+                || (self.distance >= knobs.frame_opt_min_d && knobs.frame_opt_mode6 > 0);
+            let run_frame_opt =
+                run_frame_opt_ac || (self.distance >= dc_fopt_min_d && knobs.frame_opt_dc);
+            #[cfg(all(
+                feature = "std",
+                feature = "ssim2-loop",
+                feature = "__internal_recon_hook"
+            ))]
+            if staged_rdo_frame && run_rd_acs_full && !run_frame_opt {
+                #[cfg(feature = "__external_metric")]
+                let native = self.external_metric.is_none();
+                #[cfg(not(feature = "__external_metric"))]
+                let native = true;
+                if native {
+                    super::quant::luma64_matrix::install(&mut params, self.budget.as_ref())?;
+                }
+            }
+            let pass1_iters = if run_rd_acs || run_frame_opt {
+                Some(knobs.rdo_pass1_iters.max(4))
+            } else {
+                None
+            };
+            // When running `frame_opt`, optionally pick EPF at the end of Pass 1 so `optimize_frame_spectral_ssim2`
+            // evaluates Ssim2Ref + EPF against the true winning restoration filter.
+            // Never pick EPF prematurely BEFORE `select_ac_strategy_rd` runs (`!run_rd_acs`).
+            let pass1_pick_epf = (pick_epf_in_loop && pass1_iters.is_none())
+                || (run_frame_opt && knobs.frame_opt_pass1_epf && !run_rd_acs);
+            params = self.ssim2_rdo_refine_quant_field(
+                linear_src.slice(),
+                width,
+                height,
+                &xyb_x,
+                &xyb_y,
+                &xyb_b,
+                padded_width,
+                padded_height,
+                xsize_blocks,
+                ysize_blocks,
+                &params,
+                &mut quant_field,
+                &mut quant_field_float,
+                &cfl_map,
+                &mut ac_strategy,
+                patches_data.as_ref(),
+                splines_data.as_ref(),
+                tp,
+                pass1_iters.map_or(
+                    super::ssim2_rdo::QuantizerSchedule::Automatic,
+                    super::ssim2_rdo::QuantizerSchedule::Fixed,
+                ),
+                pass1_pick_epf,
+                false,
+                &mut ssim2_block_d_prime,
+                &mut ssim2_global_lambda,
+                &mut ssim2_block_sens,
+                #[cfg(all(feature = "__external_metric", feature = "__internal_recon_hook"))]
+                external_visibility.as_mut(),
+                stop,
+            )?;
+            if run_rd_acs {
+                let mut acs_changed = false;
+                if run_rd_acs_full {
+                    let mut pass1_out = super::transform::TransformOutput::new(
+                        xsize_blocks,
+                        ysize_blocks,
+                        self.budget.as_ref(),
+                    )?;
+                    let mut qf_p1 = quant_field.clone();
+                    self.transform_and_quantize_into_rdoq(
+                        &xyb_x,
+                        &xyb_y,
+                        &xyb_b,
+                        padded_width,
+                        xsize_blocks,
+                        ysize_blocks,
+                        &params,
+                        &mut qf_p1,
+                        &cfl_map,
+                        &ac_strategy,
+                        &mut pass1_out,
+                        None,
+                        stop,
+                    );
+                    #[cfg(all(
+                        feature = "std",
+                        feature = "ssim2-loop",
+                        feature = "__internal_recon_hook"
+                    ))]
+                    let knobs = super::tuning_policy::Ssim2TuneKnobs {
+                        rd_acs_allow_128: knobs.rd_acs_allow_128
+                            && large_layout.is_none_or(
+                                super::mode2_loop::late_layout::Trial::keeps_initial_128,
+                            ),
+                        ..knobs
+                    };
+                    initial_luma_bands = self.select_ac_strategy_rd(
+                        linear_src.slice(),
+                        width,
+                        height,
+                        &xyb_x,
+                        &xyb_y,
+                        &xyb_b,
+                        padded_width,
+                        xsize_blocks,
+                        ysize_blocks,
+                        &params,
+                        &mut quant_field,
+                        &mut quant_field_float,
+                        &cfl_map,
+                        &mut ac_strategy,
+                        &pass1_out,
+                        ssim2_global_lambda,
+                        &knobs,
+                        allow_banded_merges,
+                        #[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
+                        None,
+                        #[cfg(all(
+                            feature = "std",
+                            feature = "ssim2-loop",
+                            feature = "__internal_recon_hook"
+                        ))]
+                        retained_layout.as_mut(),
+                        stop,
+                    )?;
+                    drop(pass1_out);
+                    acs_changed = true;
+                }
+                if run_rd_acs_large {
+                    let mut pass_lg = super::transform::TransformOutput::new(
+                        xsize_blocks,
+                        ysize_blocks,
+                        self.budget.as_ref(),
+                    )?;
+                    let mut qf_lg = quant_field.clone();
+                    self.transform_and_quantize_into_rdoq(
+                        &xyb_x,
+                        &xyb_y,
+                        &xyb_b,
+                        padded_width,
+                        xsize_blocks,
+                        ysize_blocks,
+                        &params,
+                        &mut qf_lg,
+                        &cfl_map,
+                        &ac_strategy,
+                        &mut pass_lg,
+                        None,
+                        stop,
+                    );
+                    let n_up = self.upgrade_ac_strategy_64_128_rd(
+                        linear_src.slice(),
+                        width,
+                        height,
+                        &xyb_x,
+                        &xyb_y,
+                        &xyb_b,
+                        padded_width,
+                        xsize_blocks,
+                        ysize_blocks,
+                        &params,
+                        &mut quant_field,
+                        &mut quant_field_float,
+                        &cfl_map,
+                        &mut ac_strategy,
+                        &pass_lg,
+                        ssim2_global_lambda,
+                        &knobs,
+                        stop,
+                    )?;
+                    drop(pass_lg);
+                    if n_up > 0 {
+                        acs_changed = true;
+                    }
+                }
+                if acs_changed {
+                    params = params.with_quant_field(&quant_field_float);
+                    super::ac_strategy::requantize_multiblock_from_float(
+                        &ac_strategy,
+                        &quant_field_float,
+                        &mut quant_field,
+                        params.inv_scale,
+                    );
+                    if pass2_fires && self.cfl_enabled {
+                        let x_qm_mul = super::tuning_policy::qm_scale_mul(params.x_qm_scale);
+                        let b_qm_mul = super::tuning_policy::qm_scale_mul(params.b_qm_scale);
+                        super::chroma_from_luma::refine_cfl_map_with_qm_scale(
+                            &mut cfl_map,
+                            &xyb_x,
+                            &xyb_y,
+                            &xyb_b,
+                            padded_width,
+                            xsize_blocks,
+                            ysize_blocks,
+                            &ac_strategy,
+                            &quant_field,
+                            params.scale,
+                            pass2_use_newton,
+                            self.profile.cfl_newton_eps,
+                            self.profile.cfl_newton_max_iters,
+                            cfl_newton_libjxl_parity_effective,
+                            self.profile.cfl_newton_libjxl_math_with_ls_warm_start,
+                            self.profile.cfl_keep_best,
+                            self.profile.dct_pass_order_libjxl,
+                            stop,
+                            x_qm_mul,
+                            b_qm_mul,
+                            params.custom_dequant.as_deref(),
+                        );
+                    }
+                }
+                if (acs_changed || run_rd_acs_full)
+                    && knobs.rd_acs_refine_iters > 0
+                    && (!run_frame_opt || knobs.frame_opt_pass1_epf)
+                {
+                    let post_rd_pick_epf = if run_frame_opt {
+                        knobs.frame_opt_pass1_epf
+                    } else {
+                        pick_epf_in_loop
+                    };
+                    params = self.ssim2_rdo_refine_quant_field(
+                        linear_src.slice(),
+                        width,
+                        height,
+                        &xyb_x,
+                        &xyb_y,
+                        &xyb_b,
+                        padded_width,
+                        padded_height,
+                        xsize_blocks,
+                        ysize_blocks,
+                        &params,
+                        &mut quant_field,
+                        &mut quant_field_float,
+                        &cfl_map,
+                        &mut ac_strategy,
+                        patches_data.as_ref(),
+                        splines_data.as_ref(),
+                        tp,
+                        super::ssim2_rdo::QuantizerSchedule::Fixed(knobs.rd_acs_refine_iters),
+                        post_rd_pick_epf,
+                        true,
+                        &mut ssim2_block_d_prime,
+                        &mut ssim2_global_lambda,
+                        &mut ssim2_block_sens,
+                        #[cfg(all(
+                            feature = "__external_metric",
+                            feature = "__internal_recon_hook"
+                        ))]
+                        external_visibility.as_mut(),
+                        stop,
+                    )?;
+                }
+            }
+            if run_frame_opt {
+                let prev_xqm = params.x_qm_scale;
+                let prev_bqm = params.b_qm_scale;
+                self.optimize_frame_spectral_ssim2(
+                    linear_src.slice(),
+                    width,
+                    height,
+                    &xyb_x,
+                    &xyb_y,
+                    &xyb_b,
+                    padded_width,
+                    padded_height,
+                    xsize_blocks,
+                    ysize_blocks,
+                    &mut params,
+                    &quant_field,
+                    &cfl_map,
+                    &ac_strategy,
+                    patches_data.as_ref(),
+                    splines_data.as_ref(),
+                    tp,
+                    &knobs,
+                    stop,
+                )?;
+                if pass2_fires
+                    && self.cfl_enabled
+                    && run_frame_opt_ac
+                    && (params.x_qm_scale != prev_xqm
+                        || params.b_qm_scale != prev_bqm
+                        || knobs.frame_opt_mode6 > 0)
+                {
+                    let x_qm_mul = super::tuning_policy::qm_scale_mul(params.x_qm_scale);
+                    let b_qm_mul = super::tuning_policy::qm_scale_mul(params.b_qm_scale);
+                    super::chroma_from_luma::refine_cfl_map_with_qm_scale(
+                        &mut cfl_map,
+                        &xyb_x,
+                        &xyb_y,
+                        &xyb_b,
+                        padded_width,
+                        xsize_blocks,
+                        ysize_blocks,
+                        &ac_strategy,
+                        &quant_field,
+                        params.scale,
+                        pass2_use_newton,
+                        self.profile.cfl_newton_eps,
+                        self.profile.cfl_newton_max_iters,
+                        cfl_newton_libjxl_parity_effective,
+                        self.profile.cfl_newton_libjxl_math_with_ls_warm_start,
+                        self.profile.cfl_keep_best,
+                        self.profile.dct_pass_order_libjxl,
+                        stop,
+                        x_qm_mul,
+                        b_qm_mul,
+                        params.custom_dequant.as_deref(),
+                    );
+                }
+                let polish_it = knobs.frame_opt_polish_iters.max(if run_rd_acs {
+                    knobs.rd_acs_refine_iters
+                } else {
+                    0
+                });
+                if polish_it > 0 {
+                    params = self.ssim2_rdo_refine_quant_field(
+                        linear_src.slice(),
+                        width,
+                        height,
+                        &xyb_x,
+                        &xyb_y,
+                        &xyb_b,
+                        padded_width,
+                        padded_height,
+                        xsize_blocks,
+                        ysize_blocks,
+                        &params,
+                        &mut quant_field,
+                        &mut quant_field_float,
+                        &cfl_map,
+                        &mut ac_strategy,
+                        patches_data.as_ref(),
+                        splines_data.as_ref(),
+                        tp,
+                        super::ssim2_rdo::QuantizerSchedule::Fixed(polish_it),
+                        pick_epf_in_loop,
+                        true,
+                        &mut ssim2_block_d_prime,
+                        &mut ssim2_global_lambda,
+                        &mut ssim2_block_sens,
+                        #[cfg(all(
+                            feature = "__external_metric",
+                            feature = "__internal_recon_hook"
+                        ))]
+                        external_visibility.as_mut(),
+                        stop,
+                    )?;
+                }
+            }
+            true
+        } else {
+            drop(masking_pass2);
+            false
+        };
+        #[cfg(all(feature = "__external_metric", feature = "__internal_recon_hook"))]
+        if let Some(visibility) = &external_visibility {
+            let comparisons = visibility.comparisons();
+            if comparisons == 0 {
+                return Err(Error::InvalidInput(
+                    "SSIM2 external visibility was unused".into(),
+                ));
+            }
+            eprintln!("ssim2 external visibility comparisons={comparisons}");
+        }
+
         #[cfg(feature = "butteraugli-loop")]
-        if effective_buttloop_iters > 0 {
+        if !ran_native_ssim2_rdo && effective_buttloop_iters > 0 {
             let initial_qf_float = quant_field_float.clone();
             // W43-3 chunk 1: HdrLoss::Ssim2 dispatch.
             //
@@ -6078,7 +7309,7 @@ impl VarDctEncoder {
                 // scale on photos, AC-strategy lift on
                 // mask_p25-high content). Bench artifacts:
                 // `benchmarks/w44_150_mask_p25_admission_2026-05-21.{tsv,meta}`.
-                params = self.butteraugli_refine_quant_field(
+                params = self.butteraugli_refine_quant_field_with_tune(
                     linear_src.slice(),
                     width,
                     height,
@@ -6210,6 +7441,7 @@ impl VarDctEncoder {
                     // resolves to `self.butteraugli_iters`, byte-
                     // identical to pre-W44-168.
                     Some(effective_buttloop_iters),
+                    tuning,
                     stop,
                 )?;
             }
@@ -6268,8 +7500,196 @@ impl VarDctEncoder {
             )?;
         }
 
-        // Free float quant field — no longer needed after loop refinement.
-        drop(quant_field_float);
+        // At ordinary E3 the layout is DCT8 and the loops are inactive. Reuse
+        // the finished float-field allocation and edit only the final raw field.
+        #[cfg(feature = "__external_metric")]
+        if let Some(arm) = self.e3_integer_arm(extras.is_empty(), effective_buttloop_iters)
+            && patches_data.is_none()
+            && splines_data.is_none()
+            && noise_params.is_none()
+            && !self.enable_denoise
+        {
+            #[cfg(feature = "__env_var_diagnostics")]
+            let flat = quant_field[0];
+            if arm != "flat" {
+                super::adaptive_quant::e3_integer_ac(
+                    [&xyb_x, &xyb_y, &xyb_b],
+                    padded_width,
+                    (xsize_blocks, ysize_blocks),
+                    distance_for_iqf,
+                    &mut quant_field_float,
+                    &mut quant_field,
+                    arm == "reversed",
+                )?;
+            }
+            #[cfg(feature = "__env_var_diagnostics")]
+            if std::env::var_os("IMAZEN_JXLRDO_INTEGER_TRACE").as_deref()
+                == Some(std::ffi::OsStr::new("1"))
+            {
+                let sum: u64 = quant_field.iter().map(|&q| u64::from(q)).sum();
+                let finer = quant_field.iter().filter(|&&q| q > flat).count();
+                let coarser = quant_field.iter().filter(|&&q| q < flat).count();
+                eprintln!(
+                    "e3-integer {arm} blocks={} flat={flat} global={} dc={} sum={sum} finer={finer} coarser={coarser}",
+                    quant_field.len(),
+                    params.global_scale,
+                    params.quant_dc
+                );
+                if quant_field.len() <= 256 {
+                    eprintln!("e3-integer-map {arm} {:?}", quant_field);
+                }
+            }
+        }
+
+        // Clean-room qf_med-adaptive DC quantization for LossyTuning::Ssim2:
+        // scales dc_quant smoothly against converged AC quantizer so busy textured images
+        // relax over-funded DC in proportion to AC masking while smooth images stay crisp.
+        if ran_native_ssim2_rdo && !adaptive_rdo {
+            let knobs_dc = super::tuning_policy::ssim2_knobs();
+            if knobs_dc.dc_qf_adapt > 0.0 && !quant_field_float.is_empty() {
+                let mut qf_s = quant_field_float.clone();
+                qf_s.sort_by(|a, b| a.partial_cmp(b).unwrap_or(core::cmp::Ordering::Equal));
+                let q_eff_med = qf_s[qf_s.len() / 2].max(1e-5);
+                let nominal_q = (0.58 / self.distance.max(0.25)).max(1e-5);
+                let ratio = (q_eff_med / nominal_q).clamp(0.45, 1.80);
+                let adapt_mul = ratio.powf(-knobs_dc.dc_qf_adapt);
+                let dc_mul = (1u32 << params.extra_dc_precision) as f32;
+                let base_dq = params.dc_quant_custom.unwrap_or([
+                    super::quant::DC_QUANT[0] * dc_mul,
+                    super::quant::DC_QUANT[1] * dc_mul,
+                    super::quant::DC_QUANT[2] * dc_mul,
+                ]);
+                let mut new_dq = base_dq;
+                let mut new_inv = params.inv_dc_quant;
+                let mut ok = true;
+                for c in 0..3 {
+                    let scaled = base_dq[c] * adapt_mul * 128.0;
+                    if !scaled.is_finite() || !(1e-3..=65000.0).contains(&scaled) {
+                        ok = false;
+                        break;
+                    }
+                    match crate::f16::f16_roundtrip(scaled) {
+                        Ok(rt_s) if rt_s.is_finite() && rt_s > 0.0 => {
+                            let rt_dq = rt_s / 128.0;
+                            new_dq[c] = rt_dq;
+                            new_inv[c] = 1.0 / rt_dq;
+                        }
+                        _ => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if ok {
+                    params.dc_quant_custom = Some(new_dq);
+                    params.inv_dc_quant = new_inv;
+                }
+            }
+        }
+
+        // Weapon 22A-2: Pre-trellis 1D-raster `ACM` `quant_field` denoising: snap ±1 raster ripples
+        // to `prev_qf` when continuous `quant_field_float` is within `rdo_qf_1d_snap_tol`, letting
+        // `trellis_qf_comp_pow` compensate the step difference inside AC trellis!
+        if ran_native_ssim2_rdo {
+            let tol = super::tuning_policy::ssim2_knobs().rdo_qf_1d_snap_tol;
+            if tol > 0.0 && quant_field_float.len() == xsize_blocks * ysize_blocks {
+                let dc_w = super::common::DC_GROUP_DIM_IN_BLOCKS;
+                let x_dc_g = super::common::div_ceil(xsize_blocks, dc_w);
+                let y_dc_g = super::common::div_ceil(ysize_blocks, dc_w);
+                for dgy in 0..y_dc_g {
+                    let sy0 = dgy * dc_w;
+                    let sy1 = (sy0 + dc_w).min(ysize_blocks);
+                    for dgx in 0..x_dc_g {
+                        let sx0 = dgx * dc_w;
+                        let sx1 = (sx0 + dc_w).min(xsize_blocks);
+                        let mut prev_qf: Option<u8> = None;
+                        for by in sy0..sy1 {
+                            for bx in sx0..sx1 {
+                                if !ac_strategy.is_first(bx, by) {
+                                    continue;
+                                }
+                                let orig_qf = quant_field[by * xsize_blocks + bx];
+                                let mut new_qf = orig_qf;
+                                if let Some(pq) = prev_qf
+                                    && pq != orig_qf
+                                    && pq.abs_diff(orig_qf) <= 2
+                                {
+                                    let qf_f = quant_field_float[by * xsize_blocks + bx].max(1e-6);
+                                    let cand_q = pq as f32 * params.scale;
+                                    let ratio = (cand_q / qf_f).max(qf_f / cand_q);
+                                    if ratio <= 1.0 + tol {
+                                        new_qf = pq;
+                                    }
+                                }
+                                if new_qf != orig_qf {
+                                    let cx = ac_strategy.covered_blocks_x(bx, by);
+                                    let cy = ac_strategy.covered_blocks_y(bx, by);
+                                    for dy in 0..cy {
+                                        let row = (by + dy) * xsize_blocks + bx;
+                                        for dx in 0..cx {
+                                            quant_field[row + dx] = new_qf;
+                                        }
+                                    }
+                                }
+                                prev_qf = Some(new_qf);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        #[cfg(feature = "__internal_recon_hook")]
+        super::terminal_rate_research::apply_from_env(
+            (width, height),
+            self.effort == 12 && extras.is_empty() && self.upsampling == 1,
+            &ac_strategy,
+            &mut quant_field,
+            &mut quant_field_float,
+            &mut params,
+        )?;
+
+        // Keep `quant_field_float` alive for `trellis_qf_comp_pow` when SSIM2 tuning is active; drop otherwise.
+        let qf_float_for_trellis = if ran_native_ssim2_rdo {
+            Some(quant_field_float)
+        } else {
+            drop(quant_field_float);
+            None
+        };
+
+        // Post-RDO exact quantized-residual CfL re-optimization for LossyTuning::Ssim2
+        // (uses converged quant_field + exact quantized Y AC; eliminates deadzone under-firing on ytox/ytob).
+        let k_cfl_pre = super::tuning_policy::ssim2_knobs_for_effort(self.effort);
+        if ran_native_ssim2_rdo
+            && self.cfl_enabled
+            && k_cfl_pre.cfl_exact_rdo
+            && !k_cfl_pre.cfl_post_y
+        {
+            let k_cfl = k_cfl_pre;
+            let x_qm_mul = super::tuning_policy::qm_scale_mul(params.x_qm_scale);
+            let b_qm_mul = super::tuning_policy::qm_scale_mul(params.b_qm_scale);
+            let _ = super::chroma_from_luma::refine_cfl_map_exact_rate(
+                &mut cfl_map,
+                &xyb_x,
+                &xyb_y,
+                &xyb_b,
+                padded_width,
+                xsize_blocks,
+                ysize_blocks,
+                &ac_strategy,
+                &quant_field,
+                params.scale,
+                self.profile.dct_pass_order_libjxl,
+                stop,
+                x_qm_mul,
+                b_qm_mul,
+                params.custom_dequant.as_deref(),
+                k_cfl.cfl_rd_lambda,
+                None,
+                k_cfl.cfl_spatial_smooth,
+                k_cfl.cfl_ytox_only,
+                k_cfl.cfl_ytob_lf,
+            );
+        }
 
         // Log quant field statistics after all adjustments
         {
@@ -6364,7 +7784,7 @@ impl VarDctEncoder {
         // boundaries). The trait routes through `xyb_full()` for the
         // whole-image source; output is byte-identical to the direct
         // call.
-        let mut transform_out = self.transform_and_quantize_with_source(
+        let mut transform_out = self.transform_and_quantize_with_source_rdoq(
             &xyb_source,
             xsize_blocks,
             ysize_blocks,
@@ -6372,8 +7792,305 @@ impl VarDctEncoder {
             &mut quant_field,
             &cfl_map,
             &ac_strategy,
+            ac_rdoq_final,
+            initial_luma_bands.as_active(),
             stop,
         )?;
+
+        #[cfg(feature = "std")]
+        let adaptive_dc = adaptive_policy.and_then(|policy| policy.metric.dc_policy);
+        // ExtraSlow quantizes the B correlation and fixes the Y/B steps
+        // from the retained initial DC before its spatial AC loop.
+        #[cfg(feature = "std")]
+        let early_adaptive_lattice = self.optimize_codes
+            && !single_pass_entropy_content_gate
+            && !self.use_lf_frame
+            && adaptive_dc.is_some_and(super::adaptive_rdo::dc_policy::Policy::early_lattice);
+        #[cfg(feature = "std")]
+        if early_adaptive_lattice {
+            let blocks = (xsize_blocks, ysize_blocks);
+            let budget = self.budget.as_ref();
+            super::adaptive_rdo::dc_correlation::refine(
+                &mut transform_out,
+                &mut params,
+                blocks,
+                2,
+                budget,
+                stop,
+            )?;
+            super::adaptive_rdo::dc_lattice::refine(
+                &mut transform_out,
+                &mut params,
+                blocks,
+                budget,
+                stop,
+            )?;
+        }
+
+        #[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
+        if dc_lattice_trial == Some(super::dc_lattice::Trial::Coupled) {
+            super::dc_lattice::refine(
+                &transform_out.float_dc,
+                &mut transform_out.quant_dc,
+                &mut params,
+                xsize_blocks,
+                ysize_blocks,
+                self.budget.as_ref(),
+                stop,
+            )?;
+        }
+
+        #[cfg(all(
+            feature = "std",
+            feature = "ssim2-loop",
+            feature = "__internal_recon_hook"
+        ))]
+        macro_rules! regional_coefficients {
+            () => {{
+                let (x, y, b) = super::region_source::XybRegionSource::xyb_full(&xyb_source);
+                let blocks = (xsize_blocks, ysize_blocks);
+                super::regional_pipeline::CoefficientInput {
+                    geometry: super::regional_pipeline::Geometry {
+                        visible: (width, height),
+                        padded: (padded_width, padded_height),
+                        blocks,
+                    },
+                    xyb: [x, y, b],
+                    params: &params,
+                    quant: &quant_field,
+                    quant_float: qf_float_for_trellis.as_deref(),
+                    cfl: &cfl_map,
+                    layout: &ac_strategy,
+                    lambda: ssim2_global_lambda,
+                    block_gradient: &ssim2_block_d_prime,
+                    sensitivity: (ssim2_block_sens.num_blocks == blocks.0 * blocks.1)
+                        .then_some(&ssim2_block_sens),
+                    bands: initial_luma_bands.as_active(),
+                }
+            }};
+        }
+        #[cfg(all(
+            feature = "std",
+            feature = "ssim2-loop",
+            feature = "__internal_recon_hook"
+        ))]
+        if regional_applied
+            && !regional_policy.is_some_and(super::regional_pipeline::Policy::guards_coefficients)
+        {
+            use super::regional_pipeline;
+            regional_pipeline::decide_coefficients(
+                self,
+                regional_coefficients!(),
+                &mut transform_out,
+                stop,
+            )?;
+            if regional_pipeline::trace_enabled() {
+                eprintln!(
+                    "regional_pipeline coefficients entropy=writer-ac objective=local-ssim2 trellis_passes=1"
+                );
+            }
+        }
+
+        // Two-pass exact-ANS-histogram frequency-weighted AC Trellis RDOQ for LossyTuning::Ssim2.
+        if tuning.is_some_and(|t| t.tuning == crate::api::LossyTuning::Ssim2) {
+            let knobs = super::tuning_policy::ssim2_knobs_for_effort(self.effort);
+            if !regional_applied
+                && !adaptive_rdo
+                && (knobs.trellis_lambda > 0.0 || knobs.trellis_ssim2_exact)
+            {
+                let (sx, sy, sb) = super::region_source::XybRegionSource::xyb_full(&xyb_source);
+                let sens_opt = if knobs.trellis_ssim2_exact
+                    && ssim2_block_sens.num_blocks == xsize_blocks * ysize_blocks
+                {
+                    Some(&ssim2_block_sens)
+                } else {
+                    None
+                };
+                self.optimize_ac_trellis_two_pass(
+                    sx,
+                    sy,
+                    sb,
+                    padded_width,
+                    xsize_blocks,
+                    ysize_blocks,
+                    &params,
+                    &quant_field,
+                    qf_float_for_trellis.as_deref(),
+                    &cfl_map,
+                    &ac_strategy,
+                    &mut transform_out,
+                    &ssim2_block_d_prime,
+                    ssim2_global_lambda,
+                    sens_opt,
+                    &knobs,
+                    initial_luma_bands.as_active(),
+                    stop,
+                )?;
+                // Post-Y-trellis exact CfL optimization: uses 100% bit-exact post-trellis
+                // dequantized Y AC so CfL matches what the decoder actually subtracts!
+                if ran_native_ssim2_rdo
+                    && self.cfl_enabled
+                    && knobs.cfl_exact_rdo
+                    && knobs.cfl_post_y
+                {
+                    let x_qm_mul = super::tuning_policy::qm_scale_mul(params.x_qm_scale);
+                    let b_qm_mul = super::tuning_policy::qm_scale_mul(params.b_qm_scale);
+                    let eff_ytox_only = knobs.cfl_ytox_only
+                        || (knobs.cfl_dist_opt && params.distance > knobs.cfl_dist_max_d);
+                    let eff_ytob_lf = knobs.cfl_ytob_lf
+                        || (params.distance >= knobs.cfl_ytob_lf_min_d && !eff_ytox_only);
+                    let changed = super::chroma_from_luma::refine_cfl_map_exact_rate(
+                        &mut cfl_map,
+                        sx,
+                        sy,
+                        sb,
+                        padded_width,
+                        xsize_blocks,
+                        ysize_blocks,
+                        &ac_strategy,
+                        &quant_field,
+                        params.scale,
+                        self.profile.dct_pass_order_libjxl,
+                        stop,
+                        x_qm_mul,
+                        b_qm_mul,
+                        params.custom_dequant.as_deref(),
+                        knobs.cfl_rd_lambda,
+                        Some(&transform_out.quant_ac[1]),
+                        knobs.cfl_spatial_smooth,
+                        eff_ytox_only,
+                        eff_ytob_lf,
+                    );
+                    if changed {
+                        self.optimize_ac_trellis_two_pass(
+                            sx,
+                            sy,
+                            sb,
+                            padded_width,
+                            xsize_blocks,
+                            ysize_blocks,
+                            &params,
+                            &quant_field,
+                            qf_float_for_trellis.as_deref(),
+                            &cfl_map,
+                            &ac_strategy,
+                            &mut transform_out,
+                            &ssim2_block_d_prime,
+                            ssim2_global_lambda,
+                            sens_opt,
+                            &knobs,
+                            initial_luma_bands.as_active(),
+                            stop,
+                        )?;
+                    }
+                }
+            }
+            // Weapon 21A: 1D-raster `ACMetadata` zero-AC `quant_field` snapping.
+            // Any transform with 0 quantized AC coefficients across all 3 channels has zero AC
+            // dequantization dependence on `quant_field` (0 * q == 0); snapping its `qf` toward
+            // the preceding raster first-block turns `ACMetadata` ch2 Row 1 into zero-residual runs!
+            if knobs.rdo_zero_qf_snap > 0 && ran_native_ssim2_rdo {
+                let dc_w = super::common::DC_GROUP_DIM_IN_BLOCKS;
+                let x_dc_g = super::common::div_ceil(xsize_blocks, dc_w);
+                let y_dc_g = super::common::div_ceil(ysize_blocks, dc_w);
+                for dgy in 0..y_dc_g {
+                    let sy0 = dgy * dc_w;
+                    let sy1 = (sy0 + dc_w).min(ysize_blocks);
+                    for dgx in 0..x_dc_g {
+                        let sx0 = dgx * dc_w;
+                        let sx1 = (sx0 + dc_w).min(xsize_blocks);
+                        let mut prev_qf: Option<u8> = None;
+                        for by in sy0..sy1 {
+                            for bx in sx0..sx1 {
+                                if !ac_strategy.is_first(bx, by) {
+                                    continue;
+                                }
+                                let orig_qf = quant_field[by * xsize_blocks + bx];
+                                let all_zero = transform_out.raw_nzeros[0][by][bx] == 0
+                                    && transform_out.raw_nzeros[1][by][bx] == 0
+                                    && transform_out.raw_nzeros[2][by][bx] == 0;
+                                let new_qf = if all_zero {
+                                    if let Some(pq) = prev_qf {
+                                        if params.epf_iters == 0 || knobs.rdo_zero_qf_snap >= 2 {
+                                            pq
+                                        } else {
+                                            let tol = (orig_qf / 3).max(2);
+                                            pq.clamp(
+                                                orig_qf.saturating_sub(tol).max(1),
+                                                orig_qf.saturating_add(tol),
+                                            )
+                                        }
+                                    } else {
+                                        orig_qf
+                                    }
+                                } else {
+                                    orig_qf
+                                };
+                                if new_qf != orig_qf {
+                                    let cx = ac_strategy.covered_blocks_x(bx, by);
+                                    let cy = ac_strategy.covered_blocks_y(bx, by);
+                                    for dy in 0..cy {
+                                        let row = (by + dy) * xsize_blocks + bx;
+                                        for dx in 0..cx {
+                                            quant_field[row + dx] = new_qf;
+                                        }
+                                    }
+                                }
+                                prev_qf = Some(new_qf);
+                            }
+                        }
+                    }
+                }
+            }
+            // Weapon 5A + 5B: Per-frame LfChannelCorrelation (ytox_lf/ytob_lf) +
+            // Exact-RD DC quantizer step optimization on float_dc (before WP pricing & EPF!).
+            let mut dc_changed = false;
+            #[cfg(feature = "adaptive-rdo")]
+            let skip_fast_adaptive_dc_opt =
+                adaptive_policy.is_some_and(|p| !p.budgets.chroma_policy);
+            #[cfg(not(feature = "adaptive-rdo"))]
+            let skip_fast_adaptive_dc_opt = false;
+            if knobs.dc_lf_cfl_opt && !skip_fast_adaptive_dc_opt {
+                super::quantize_wp::optimize_dc_cfl_lf(
+                    &transform_out.float_dc,
+                    xsize_blocks,
+                    ysize_blocks,
+                    &mut params,
+                );
+                dc_changed = true;
+            }
+            if knobs.dc_rd_opt_lambda > 0.0 && !skip_fast_adaptive_dc_opt {
+                self.optimize_dc_steps_rd(
+                    linear_src.slice(),
+                    width,
+                    height,
+                    &transform_out.float_dc,
+                    xsize_blocks,
+                    ysize_blocks,
+                    &mut params,
+                    ssim2_global_lambda,
+                    knobs.dc_rd_opt_lambda,
+                );
+                if knobs.dc_lf_cfl_opt {
+                    super::quantize_wp::optimize_dc_cfl_lf(
+                        &transform_out.float_dc,
+                        xsize_blocks,
+                        ysize_blocks,
+                        &mut params,
+                    );
+                }
+                dc_changed = true;
+            }
+            if dc_changed {
+                super::quantize_wp::requantize_dc_from_float(
+                    &mut transform_out.quant_dc,
+                    &transform_out.float_dc,
+                    xsize_blocks,
+                    ysize_blocks,
+                    &params,
+                );
+            }
+        }
 
         // W44-AUDIT-8 Phase 6: apply libjxl QuantizeWP shape to DC
         // values when the gate fires (`nl_dc = speed_tier < kFalcon` =
@@ -6389,7 +8106,23 @@ impl VarDctEncoder {
         // for the Phase 6 bisect bench + diagnostic A/B at low effort.
         let phase6_env_on = std::env::var_os("JXL_W44_AUDIT_8_P6_FORCE_QUANTIZE_WP").is_some()
             && self.profile.effort <= 7;
-        if self.profile.use_libjxl_wp_dc_quant || phase6_env_on {
+        let ssim2_dc_nl_wp = tuning.is_some_and(|cfg| cfg.tuning == crate::api::LossyTuning::Ssim2)
+            && super::tuning_policy::ssim2_knobs().dc_nl_wp;
+        if ssim2_dc_nl_wp {
+            let k = super::tuning_policy::ssim2_knobs();
+            super::quantize_wp::requantize_dc_group_custom_wp(
+                &mut transform_out.quant_dc,
+                &transform_out.float_dc,
+                xsize_blocks,
+                ysize_blocks,
+                params.inv_dc_quant,
+                params.dc_cfl_factors(),
+                params.scale_dc,
+                params.extra_dc_precision,
+                k.dc_nl_wp_dz,
+                k.dc_nl_wp_snap,
+            );
+        } else if self.profile.use_libjxl_wp_dc_quant || phase6_env_on {
             super::quantize_wp::requantize_dc_group(
                 &mut transform_out.quant_dc,
                 &transform_out.float_dc,
@@ -6403,6 +8136,323 @@ impl VarDctEncoder {
                 self.uses_gradient_dc_quantization(),
                 self.reference_dc_y_factor(&params),
             );
+        }
+        if tuning.is_some_and(|cfg| cfg.use_chroma_price())
+            && !ssim2_dc_nl_wp
+            && !self.profile.use_libjxl_wp_dc_quant
+            && !self.uses_gradient_dc_quantization()
+        {
+            let (dc_y_lam, dc_c_lam) =
+                if tuning.is_some_and(|cfg| cfg.tuning == crate::api::LossyTuning::Ssim2) {
+                    let k = super::tuning_policy::ssim2_knobs();
+                    (k.dc_y_price_lambda, k.dc_chroma_price_lambda)
+                } else {
+                    (0.0, 0.0)
+                };
+            let dc_cfl = params.dc_cfl_factors();
+            if dc_y_lam > 0.0 || dc_c_lam > 0.0 {
+                super::quantize_wp::price_all_dc_group(
+                    &mut transform_out.quant_dc,
+                    &transform_out.float_dc,
+                    xsize_blocks,
+                    ysize_blocks,
+                    params.inv_dc_quant,
+                    dc_cfl,
+                    params.scale_dc,
+                    params.extra_dc_precision,
+                    dc_y_lam,
+                    dc_c_lam,
+                );
+            } else {
+                super::quantize_wp::price_chroma_dc_group(
+                    &mut transform_out.quant_dc,
+                    &transform_out.float_dc,
+                    xsize_blocks,
+                    ysize_blocks,
+                    params.inv_dc_quant,
+                    dc_cfl,
+                    params.scale_dc,
+                    params.extra_dc_precision,
+                );
+            }
+        }
+        // Post-trellis free per-image SSIMULACRA2 EPF picker + optional per-block sharpness map
+        // (sees exact final quant_ac + quant_dc!).
+        let mut ssim2_epf_sharpness: Option<Vec<u8>> = if ran_native_ssim2_rdo
+            && let Some(tp) = tuning
+            && super::tuning_policy::ssim2_knobs_for_effort(self.effort).rdo_post_trellis_epf
+        {
+            self.ssim2_pick_best_epf_for_transform(
+                linear_src.slice(),
+                width,
+                height,
+                padded_width,
+                padded_height,
+                xsize_blocks,
+                ysize_blocks,
+                &mut params,
+                &quant_field,
+                &cfl_map,
+                &ac_strategy,
+                &transform_out,
+                patches_data.as_ref(),
+                splines_data.as_ref(),
+                ssim2_global_lambda,
+                tp,
+            )?
+        } else {
+            None
+        };
+        // Breakthrough #1: Multi-pass Exact Adjoint-Gradient SSIMULACRA2 Coefficient RDOQ (AC + DC)
+        // operating on the exact finalized EPF/sharpness/CfL/QM reconstruction pipeline!
+        // When Mode 2 closed-loop is enabled, skip pre-Mode-2 adjoint here and run it inside
+        // Mode 2 (Stage 2.5c, after layout/QF/QM/trellis/polish) verified by `IqaObjective`!
+        #[cfg(all(
+            feature = "std",
+            feature = "ssim2-loop",
+            feature = "__internal_recon_hook"
+        ))]
+        let mode2_active = !self.libjxl_compat_exact
+            && super::rdo_oracle::current_rdo_objective().is_some_and(|arc| {
+                arc.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .mode2_enable
+            });
+        #[cfg(not(all(
+            feature = "std",
+            feature = "ssim2-loop",
+            feature = "__internal_recon_hook"
+        )))]
+        let mode2_active = false;
+        let run_ssim2_adj = !mode2_active
+            && (ran_native_ssim2_rdo
+                || tuning.is_some_and(|t| t.tuning == crate::api::LossyTuning::Ssim2));
+        if run_ssim2_adj {
+            let knobs_adj = super::tuning_policy::ssim2_knobs_for_effort(self.effort);
+            if knobs_adj.adj_iters > 0 {
+                self.optimize_coeffs_ssim2_adjoint(
+                    linear_src.slice(),
+                    width,
+                    height,
+                    padded_width,
+                    padded_height,
+                    xsize_blocks,
+                    ysize_blocks,
+                    &params,
+                    &quant_field,
+                    &mut cfl_map,
+                    &ac_strategy,
+                    ssim2_epf_sharpness.as_deref(),
+                    patches_data.as_ref(),
+                    splines_data.as_ref(),
+                    &mut transform_out,
+                    ssim2_global_lambda,
+                    &knobs_adj,
+                    stop,
+                )?;
+                // Post-adjoint 1D-raster zero-AC `quant_field` snapping: newly all-zero blocks
+                // from adjoint pruning snap their `qf` to their raster neighbor for free ACMetadata bits!
+                if knobs_adj.adj_post_qf_snap {
+                    let dc_w = super::common::DC_GROUP_DIM_IN_BLOCKS;
+                    let x_dc_g = super::common::div_ceil(xsize_blocks, dc_w);
+                    let y_dc_g = super::common::div_ceil(ysize_blocks, dc_w);
+                    for dgy in 0..y_dc_g {
+                        let sy0 = dgy * dc_w;
+                        let sy1 = (sy0 + dc_w).min(ysize_blocks);
+                        for dgx in 0..x_dc_g {
+                            let sx0 = dgx * dc_w;
+                            let sx1 = (sx0 + dc_w).min(xsize_blocks);
+                            let mut prev_qf: Option<u8> = None;
+                            for by in sy0..sy1 {
+                                for bx in sx0..sx1 {
+                                    if !ac_strategy.is_first(bx, by) {
+                                        continue;
+                                    }
+                                    let orig_qf = quant_field[by * xsize_blocks + bx];
+                                    let all_zero = transform_out.raw_nzeros[0][by][bx] == 0
+                                        && transform_out.raw_nzeros[1][by][bx] == 0
+                                        && transform_out.raw_nzeros[2][by][bx] == 0;
+                                    let new_qf = if all_zero {
+                                        prev_qf.unwrap_or(orig_qf)
+                                    } else {
+                                        orig_qf
+                                    };
+                                    if new_qf != orig_qf {
+                                        let cx = ac_strategy.covered_blocks_x(bx, by);
+                                        let cy = ac_strategy.covered_blocks_y(bx, by);
+                                        for dy in 0..cy {
+                                            let row = (by + dy) * xsize_blocks + bx;
+                                            for dx in 0..cx {
+                                                quant_field[row + dx] = new_qf;
+                                            }
+                                        }
+                                    }
+                                    prev_qf = Some(new_qf);
+                                }
+                            }
+                        }
+                    }
+                }
+                // Optional post-adjoint EPF re-selection on the finalized post-adjoint coefficients!
+                if knobs_adj.adj_post_epf
+                    && let Some(tp) = tuning
+                {
+                    ssim2_epf_sharpness = self.ssim2_pick_best_epf_for_transform(
+                        linear_src.slice(),
+                        width,
+                        height,
+                        padded_width,
+                        padded_height,
+                        xsize_blocks,
+                        ysize_blocks,
+                        &mut params,
+                        &quant_field,
+                        &cfl_map,
+                        &ac_strategy,
+                        &transform_out,
+                        patches_data.as_ref(),
+                        splines_data.as_ref(),
+                        ssim2_global_lambda,
+                        tp,
+                    )?;
+                }
+            }
+        }
+        #[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
+        let dc_band_trial = (!self.libjxl_compat_exact
+            && self.effort >= 12
+            && self.lossy_tuning == crate::api::LossyTuning::Ssim2
+            && !self.is_grayscale
+            && !self.bit_depth_16
+            && !self.use_lf_frame
+            && self.upsampling == 1
+            && extras.is_empty()
+            && splines_data.is_none())
+        .then(super::dc_band_search::Trial::from_env)
+        .flatten()
+        .filter(|trial| patches_data.is_none() || trial.after_tiles());
+        #[cfg(all(
+            feature = "std",
+            feature = "ssim2-loop",
+            feature = "__internal_recon_hook"
+        ))]
+        let dc_pipeline = if staged_rdo_frame {
+            adaptive_dc
+                .map(super::dc_pipeline::Trial::from_adaptive)
+                .or_else(super::dc_pipeline::Trial::from_env)
+        } else if adaptive_overlay {
+            // Fixed-tree rounding retains the Modular patch frame and HF
+            // sections. Spatial DC polish needs a separate overlay proof.
+            adaptive_dc
+                .filter(|trial| !trial.polish())
+                .map(super::dc_pipeline::Trial::from_adaptive)
+        } else {
+            None
+        };
+        #[cfg(all(
+            feature = "std",
+            feature = "ssim2-loop",
+            feature = "__internal_recon_hook"
+        ))]
+        let ac_feedback = staged_rdo_frame
+            .then(super::mode2_loop::ac_feedback::Trial::from_env)
+            .flatten();
+        #[cfg(all(
+            feature = "std",
+            feature = "ssim2-loop",
+            feature = "__internal_recon_hook"
+        ))]
+        let spatial_qf = regional_policy
+            .is_some_and(super::regional_pipeline::Policy::uses_spatial_rdo)
+            || (!regional_applied && staged_rdo_frame && super::mode2_loop::spatial_qf::enabled());
+        #[cfg(all(
+            feature = "std",
+            feature = "ssim2-loop",
+            feature = "__internal_recon_hook"
+        ))]
+        let chroma_qm = staged_rdo_frame
+            && self.lossy_tuning == crate::api::LossyTuning::Ssim2
+            && super::mode2_loop::chroma_qm::enabled();
+        #[cfg(all(
+            feature = "std",
+            feature = "ssim2-loop",
+            feature = "__internal_recon_hook"
+        ))]
+        let quant_feedback = staged_rdo_frame
+            .then(super::mode2_loop::quant_feedback::Trial::from_env)
+            .flatten();
+        #[cfg(all(
+            feature = "std",
+            feature = "ssim2-loop",
+            feature = "__internal_recon_hook"
+        ))]
+        let mut rdo_finalists = Vec::new();
+        #[cfg(all(
+            feature = "std",
+            feature = "ssim2-loop",
+            feature = "__internal_recon_hook"
+        ))]
+        if !self.libjxl_compat_exact
+            && patch_group_policy.is_none()
+            && (!regional_applied || spatial_qf)
+            && let Some(obj_arc) = super::rdo_oracle::current_rdo_objective().filter(|arc| {
+                arc.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .mode2_enable
+            })
+        {
+            let (xyb_x_m2, xyb_y_m2, xyb_b_m2) =
+                super::region_source::XybRegionSource::xyb_full(&xyb_source);
+            let knobs_m2 = super::tuning_policy::ssim2_knobs_for_effort(self.effort);
+            rdo_finalists = self.run_mode2_closed_loop(
+                linear_src.slice(),
+                width,
+                height,
+                xyb_x_m2,
+                xyb_y_m2,
+                xyb_b_m2,
+                padded_width,
+                padded_height,
+                xsize_blocks,
+                ysize_blocks,
+                &mut params,
+                &mut quant_field,
+                &mut cfl_map,
+                &mut ac_strategy,
+                &mut transform_out,
+                &mut ssim2_epf_sharpness,
+                patches_data.as_ref(),
+                splines_data.as_ref(),
+                ssim2_global_lambda,
+                obj_arc,
+                &knobs_m2,
+                dc_band_trial.filter(|trial| trial.use_mode2()),
+                dc_pipeline.is_some(),
+                ac_feedback,
+                spatial_qf,
+                chroma_qm,
+                large_layout.filter(|_| ran_native_ssim2_rdo),
+                retained_layout.as_ref(),
+                quant_feedback,
+                stop,
+            )?;
+        }
+        // Chroma band refinement consumes the final luma/CfL and the source
+        // DC of the final layout. Reconstruction hooks and the writer below
+        // see the same selected levels and signaled quantizers.
+        #[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
+        if let Some(trial) =
+            dc_band_trial.filter(|trial| !trial.use_mode2() && !trial.after_tiles())
+        {
+            super::dc_band_search::refine_chroma(
+                &mut transform_out,
+                &mut params,
+                xsize_blocks,
+                ysize_blocks,
+                trial,
+                self.budget.as_ref(),
+                stop,
+            )?;
         }
         // W45-RECON part 20 probe: dump post-WP quant_dc.
         if std::env::var_os("JXL_P20_DUMP_POSTWP").is_some() {
@@ -6425,8 +8475,6 @@ impl VarDctEncoder {
         // signals 32-bit modular buffers (must run before write_file_header_and_pad).
         Self::note_dc_modular_width(&self.force_modular_32bit, quant_dc);
         let quant_ac = &transform_out.quant_ac;
-        let nzeros = &transform_out.nzeros;
-        let raw_nzeros = &transform_out.raw_nzeros;
 
         // Chunk-8b drop seam (no-op on whole-image source): walk
         // every DC group + hint the source it can release that
@@ -6463,8 +8511,20 @@ impl VarDctEncoder {
         // per-DC-group storage before the compute_epf_sharpness call
         // (which only needs the resolved mask plus the original-XYB
         // borrows).
-        let sharpness_map =
-            if params.epf_iters > 0 && self.distance >= 0.5 && self.profile.epf_dynamic_sharpness {
+        #[allow(unused_mut)] // mutable when the experimental group search is built
+        let mut sharpness_map = if let Some(sm) = ssim2_epf_sharpness {
+            if params.epf_iters > 0 { Some(sm) } else { None }
+        } else if params.epf_iters > 0 && self.distance >= 0.5 && self.profile.epf_dynamic_sharpness
+        {
+            if let Some(tp) = tuning
+                && super::tuning_policy::use_uniform_epf_for(tp.tuning, self.distance)
+            {
+                Some(super::epf::uniform_sharpness_map(
+                    xsize_blocks,
+                    ysize_blocks,
+                    7,
+                ))
+            } else {
                 match self.epf_dispatch {
                     crate::api::EpfDispatch::AlwaysDefault => {
                         // W36-2: skip per-block search, write uniform default sharpness.
@@ -6511,16 +8571,474 @@ impl VarDctEncoder {
                                 xsize_blocks,
                                 ysize_blocks,
                                 self.budget.as_ref(),
-                                self.resolved_improvements.dc_adaptive_smoothing,
+                                params.dc_adaptive_smoothing(
+                                    self.resolved_improvements.dc_adaptive_smoothing,
+                                ),
                                 self.profile.quant_weights_libjxl,
                                 self.profile.dct_pass_order_libjxl,
                             )?)
                         }
                     }
                 }
-            } else {
-                None
+            }
+        } else {
+            None
+        };
+
+        // W44-87 single-pass-entropy dispatch — safety predicate +
+        // override. The streaming/one-pass static-Huffman path cannot
+        // serialize any of the features below; if any are present the
+        // dispatch silently falls back to the two-pass plumbing. Order
+        // matters only inasmuch as `single_pass_entropy_content_gate`
+        // was decided earlier (effort, distance, mask1x1_median); the
+        // SAFETY portion runs here because `patches_data`,
+        // `splines_data`, `sharpness_map`, `noise_params`, and the
+        // extras slice are all in scope.
+        // The single-pass path writes with static prefix codes whose
+        // alphabet has ALPHABET_SIZE symbols. Very fine quantization (e.g.
+        // d0.1 on HDR content) can need larger symbols; the writer then
+        // refused the encode. Only scan when single pass is possible.
+        // Small images always build dynamic codes: the static tables cost
+        // ~820 bytes and ~0.5 ms of setup per file, so below 128x128 the
+        // single-pass path is larger (3-15x at 32x32-64x64, 28-83 % at
+        // 128x128) and at most 0.73 ms faster (measured 2026-10-26 on photo,
+        // terminal, windows and graph crops; libjxl has no static path).
+        let small_image = width * height <= DYNAMIC_CODES_MAX_PIXELS;
+        let single_pass_possible =
+            !small_image && (!self.optimize_codes || single_pass_entropy_content_gate);
+        let static_codes_cover = !single_pass_possible
+            || static_codes_cover_values(&transform_out.quant_dc, &transform_out.quant_ac);
+        let single_pass_representable = static_codes_cover
+            && !self.has_progressive_ac()
+            && extras.is_empty()
+            && patches_data.is_none()
+            && splines_data.is_none()
+            && sharpness_map.is_none()
+            && noise_params.is_none()
+            && !self.use_lf_frame
+            && !self.dc_tree_learning;
+        let single_pass_entropy_safe = !small_image
+            && self.optimize_codes
+            && single_pass_entropy_content_gate
+            && single_pass_representable;
+        // Without `optimize_codes` (effort <= 2) the single-pass path is the
+        // default, so the same representability check applies: a frame it
+        // cannot serialize takes the two-pass path instead. It used to write
+        // the file header without extras, silently dropping alpha.
+        let optimize_codes_effective = if single_pass_entropy_safe {
+            false
+        } else {
+            self.optimize_codes || small_image || !single_pass_representable
+        };
+
+        #[cfg(all(
+            feature = "std",
+            feature = "ssim2-loop",
+            feature = "__internal_recon_hook"
+        ))]
+        let guarded_coefficients = if optimize_codes_effective
+            && let Some(policy) =
+                patch_group_policy.or(regional_policy.filter(|policy| policy.guards_coefficients()))
+        {
+            super::mode2_loop::ac_feedback::apply_native_rdo(
+                self,
+                super::mode2_loop::ac_feedback::NativeFrame {
+                    geometry: super::regional_pipeline::Geometry {
+                        visible: (width, height),
+                        padded: (padded_width, padded_height),
+                        blocks: (xsize_blocks, ysize_blocks),
+                    },
+                    linear_rgb: linear_src.slice(),
+                    xyb: [xyb_x_ref, xyb_y_ref, xyb_b_ref],
+                    params: &mut params,
+                    quant: &mut quant_field,
+                    cfl: &mut cfl_map,
+                    layout: &mut ac_strategy,
+                    transform: &mut transform_out,
+                    sharpness: &mut sharpness_map,
+                    lambda: ssim2_global_lambda,
+                    patches: patches_data.as_ref(),
+                    adaptive_trials: &adaptive_trials,
+                },
+                policy,
+                stop,
+            )?
+        } else {
+            false
+        };
+
+        #[cfg(all(
+            feature = "std",
+            feature = "ssim2-loop",
+            feature = "__internal_recon_hook"
+        ))]
+        if optimize_codes_effective
+            && patch_group_policy
+                .or(regional_policy)
+                .is_some_and(super::regional_pipeline::Policy::uses_native_tiles)
+        {
+            if super::dc_band_search::cfl::enabled() {
+                super::dc_band_search::cfl::refine_blue(
+                    &mut transform_out,
+                    &mut params,
+                    (xsize_blocks, ysize_blocks),
+                    self.budget.as_ref(),
+                    stop,
+                )?;
+            }
+            if super::dc_band_search::flat::enabled() {
+                super::dc_band_search::flat::apply(
+                    [xyb_x_ref, xyb_y_ref, xyb_b_ref],
+                    padded_width,
+                    (width, height),
+                    &mut transform_out.quant_dc,
+                    &params,
+                    None,
+                    self.budget.as_ref(),
+                    stop,
+                )?;
+            }
+            if let Some(trial) = dc_band_trial.filter(|trial| trial.after_tiles()) {
+                // The native AC search is complete. The writer consumes these
+                // chroma levels and signaled steps with the existing AC tiles.
+                super::dc_band_search::refine_chroma(
+                    &mut transform_out,
+                    &mut params,
+                    xsize_blocks,
+                    ysize_blocks,
+                    trial,
+                    self.budget.as_ref(),
+                    stop,
+                )?;
+                if super::regional_pipeline::trace_enabled() {
+                    eprintln!("dc-band after-native-tiles");
+                }
+            }
+        }
+
+        // The ExtraSlow DC lattice races on the selected transform's
+        // source DC. No AC group is recoded for a different wire step.
+        #[cfg(feature = "std")]
+        if adaptive_rdo && adaptive_dc.is_some() && optimize_codes_effective && !self.use_lf_frame {
+            let correlations = adaptive_dc.is_some_and(|policy| policy.correlations());
+            if !early_adaptive_lattice {
+                if correlations {
+                    super::adaptive_rdo::dc_correlation::refine(
+                        &mut transform_out,
+                        &mut params,
+                        (xsize_blocks, ysize_blocks),
+                        2,
+                        self.budget.as_ref(),
+                        stop,
+                    )?;
+                }
+                super::adaptive_rdo::dc_lattice::refine(
+                    &mut transform_out,
+                    &mut params,
+                    (xsize_blocks, ysize_blocks),
+                    self.budget.as_ref(),
+                    stop,
+                )?;
+            }
+            if correlations {
+                super::adaptive_rdo::dc_correlation::refine(
+                    &mut transform_out,
+                    &mut params,
+                    (xsize_blocks, ysize_blocks),
+                    0,
+                    self.budget.as_ref(),
+                    stop,
+                )?;
+            }
+            if adaptive_dc.is_some_and(|policy| policy.x_step()) {
+                super::adaptive_rdo::x_dc::refine(
+                    &mut transform_out,
+                    &mut params,
+                    (xsize_blocks, ysize_blocks),
+                    self.budget.as_ref(),
+                    stop,
+                )?;
+            }
+            #[cfg(feature = "__internal_recon_hook")]
+            if adaptive_dc.is_some_and(|policy| policy.chroma_bands()) {
+                #[cfg(feature = "ssim2-loop")]
+                if early_adaptive_lattice || adaptive_dc.is_some_and(|policy| policy.flatten()) {
+                    super::dc_band_search::flat::apply(
+                        [xyb_x_ref, xyb_y_ref, xyb_b_ref],
+                        padded_width,
+                        (width, height),
+                        &mut transform_out.quant_dc,
+                        &params,
+                        Some(&transform_out.float_dc),
+                        self.budget.as_ref(),
+                        stop,
+                    )?;
+                }
+                super::dc_band_search::refine_chroma(
+                    &mut transform_out,
+                    &mut params,
+                    xsize_blocks,
+                    ysize_blocks,
+                    if early_adaptive_lattice
+                        || adaptive_dc.is_some_and(|policy| policy.source_bands())
+                    {
+                        super::dc_band_search::Trial::AfterTilesSource
+                    } else {
+                        super::dc_band_search::Trial::AfterTilesLumaCoupled
+                    },
+                    self.budget.as_ref(),
+                    stop,
+                )?;
+            }
+            #[cfg(feature = "adaptive-rdo")]
+            if let Some(policy) = adaptive_dc.filter(|policy| policy.learned()) {
+                super::adaptive_rdo::dc_rounding::refine(
+                    &mut transform_out,
+                    &params,
+                    (xsize_blocks, ysize_blocks),
+                    policy.chroma_bands(),
+                    self.budget.as_ref(),
+                    stop,
+                )?;
+            }
+            if adaptive_dc.is_some_and(|policy| policy.smoothing()) {
+                params.dc_adaptive_smoothing_override =
+                    Some(super::adaptive_rdo::dc_smoothing::select(
+                        xyb_y_ref,
+                        padded_width,
+                        (xsize_blocks, ysize_blocks),
+                        &transform_out.quant_dc,
+                        &params,
+                        self.budget.as_ref(),
+                        stop,
+                    )?);
+            }
+        }
+
+        #[cfg(feature = "adaptive-rdo")]
+        if adaptive_rdo
+            && adaptive_policy.is_none_or(|policy| policy.budgets.epf_fit)
+            && self.epf_level_override.is_none()
+            && !self.use_lf_frame
+            && patches_data.is_none()
+            && splines_data.is_none()
+            && let Some(sharpness) = (super::adaptive_rdo::epf_fit::Frame {
+                visible: (width, height),
+                blocks: (xsize_blocks, ysize_blocks),
+                source_y: xyb_y_ref,
+                layout: &ac_strategy,
+                cfl: &cfl_map,
+                quant: &quant_field,
+                transform: &transform_out,
+            })
+            .apply(self, &mut params, stop)?
+        {
+            sharpness_map = Some(sharpness);
+        }
+
+        let quant_dc = &transform_out.quant_dc;
+        let quant_ac = &transform_out.quant_ac;
+        let nzeros = &transform_out.nzeros;
+        let raw_nzeros = &transform_out.raw_nzeros;
+
+        #[cfg(feature = "adaptive-rdo-polish")]
+        let xyb_source = transform_out.dc_polish.as_ref().map(|_| xyb_source);
+
+        let prepared_frame = PreparedVarDctFrame {
+            width,
+            height,
+            xsize_blocks,
+            ysize_blocks,
+            xsize_groups,
+            ysize_groups,
+            xsize_dc_groups,
+            num_groups,
+            num_dc_groups,
+            params: &params,
+            quant_dc,
+            quant_ac,
+            nzeros,
+            raw_nzeros,
+            quant_field: &quant_field,
+            cfl_map: &cfl_map,
+            ac_strategy: &ac_strategy,
+            noise_params: &noise_params,
+            sharpness_map: sharpness_map.as_deref(),
+            #[cfg(all(
+                feature = "std",
+                feature = "ssim2-loop",
+                feature = "__internal_recon_hook"
+            ))]
+            linear_rgb: Some(linear_src.slice().as_chunks::<3>().0),
+            #[cfg(all(
+                feature = "std",
+                feature = "ssim2-loop",
+                feature = "__internal_recon_hook"
+            ))]
+            dc_pipeline,
+            #[cfg(feature = "adaptive-rdo-polish")]
+            dc_polish_source: transform_out
+                .dc_polish
+                .as_ref()
+                .zip(xyb_source.as_ref())
+                .map(|(ac, xyb)| {
+                    let (x, y, b) = super::region_source::XybRegionSource::xyb_full(xyb);
+                    super::mode2_loop::dc_spatial::source::Input {
+                        ac,
+                        source_xyb: [x, y, b],
+                        stride: padded_width,
+                    }
+                }),
+        };
+
+        #[cfg(feature = "__internal_recon_hook")]
+        if ran_native_ssim2_rdo
+            && super::perceptual_loop::recon_hook::capture_enabled()
+            && !self.use_lf_frame
+            && noise_params.is_none()
+            && patches_data.is_none()
+            && splines_data.is_none()
+        {
+            use super::perceptual_loop::recon_hook::{self, InternalRecon};
+
+            let mut planes = super::reconstruct::reconstruct_xyb(
+                prepared_frame.quant_dc,
+                prepared_frame.quant_ac,
+                prepared_frame.params,
+                prepared_frame.quant_field,
+                prepared_frame.cfl_map,
+                prepared_frame.ac_strategy,
+                xsize_blocks,
+                ysize_blocks,
+                prepared_frame
+                    .params
+                    .dc_adaptive_smoothing(self.resolved_improvements.dc_adaptive_smoothing),
+                self.profile.quant_weights_libjxl,
+                self.profile.dct_pass_order_libjxl,
+            );
+            if self.enable_gaborish {
+                super::reconstruct::gab_smooth_visible(
+                    &mut planes,
+                    padded_width,
+                    padded_height,
+                    width,
+                    height,
+                );
+            }
+            if prepared_frame.params.epf_iters != 0 {
+                let default_sharpness;
+                let sharpness = match prepared_frame.sharpness_map {
+                    Some(map) => map,
+                    None => {
+                        default_sharpness = vec![4; xsize_blocks * ysize_blocks];
+                        &default_sharpness
+                    }
+                };
+                super::epf::apply_epf_with_sigma(
+                    &mut planes,
+                    prepared_frame.quant_field,
+                    sharpness,
+                    prepared_frame.params.scale,
+                    prepared_frame.params.epf_iters,
+                    xsize_blocks,
+                    ysize_blocks,
+                    padded_width,
+                    padded_height,
+                    prepared_frame.ac_strategy,
+                    (width, height),
+                    self.budget.as_ref(),
+                    prepared_frame.params.epf_sigma,
+                )?;
+            }
+            let [x, y, b] = planes;
+            let metric = super::ssim2_rdo::Ssim2Ref::new_interleaved(
+                linear_src.slice(),
+                width,
+                height,
+                self.intensity_target,
+            );
+            if let Some(metric) = metric {
+                use super::ssim2_adjoint::{MultiScaleCurv, Ssim2AdjointScratch};
+
+                let n_scales = metric.scales.len();
+                let mut scratch = Ssim2AdjointScratch::for_reference(&metric);
+                let mut curv = MultiScaleCurv::new(width, height, n_scales);
+                let (score, wsum) = metric.eval_and_xyb_grad(
+                    [&x, &y, &b],
+                    padded_width,
+                    padded_height,
+                    self.intensity_target,
+                    false,
+                    [&mut [], &mut [], &mut []],
+                    &mut curv,
+                    &mut scratch,
+                );
+                std::eprintln!("final_adjoint_replay score={score:.8} wsum={wsum:.8}");
+            }
+            let visible = |plane: &[f32]| -> Vec<f32> {
+                plane
+                    .chunks_exact(padded_width)
+                    .take(height)
+                    .flat_map(|row| row[..width].iter().copied())
+                    .collect()
             };
+            let n = width * height;
+            let mut r = vec![0.0; n];
+            let mut g = vec![0.0; n];
+            let mut b_rgb = vec![0.0; n];
+            super::reconstruct::xyb_to_linear_rgb_planar(
+                &visible(&x),
+                &visible(&y),
+                &visible(&b),
+                &mut r,
+                &mut g,
+                &mut b_rgb,
+                n,
+            );
+            super::reconstruct::normalize_metric_rgb(
+                [&mut r, &mut g, &mut b_rgb],
+                width,
+                height,
+                width,
+                self.intensity_target,
+            );
+            #[cfg(feature = "ssim2-loop")]
+            {
+                let (reference, tail) = linear_src.slice().as_chunks::<3>();
+                assert!(tail.is_empty());
+                assert_eq!(reference.len(), n);
+                let rgb: Vec<[f32; 3]> = (0..n).map(|i| [r[i], g[i], b_rgb[i]]).collect();
+                let reference_view =
+                    super::ssim2_input::linear_rgbf32_view(reference, width, height).unwrap();
+                let rgb_view = super::ssim2_input::linear_rgbf32_view(&rgb, width, height).unwrap();
+                let score = fast_ssim2::compute_ssimulacra2(&reference_view, &rgb_view).unwrap();
+                std::eprintln!("final_fast_same_source score={score:.8}");
+            }
+            recon_hook::store(InternalRecon {
+                width,
+                height,
+                r,
+                g,
+                b: b_rgb,
+                iter: 0,
+                iters: 0,
+                xsize_blocks,
+                ysize_blocks,
+                raw_strategy: (0..ysize_blocks)
+                    .flat_map(|by| (0..xsize_blocks).map(move |bx| (bx, by)))
+                    .map(|(bx, by)| ac_strategy.raw_strategy(bx, by))
+                    .collect(),
+                is_first_block: Vec::new(),
+                quant_field_u8: quant_field.clone(),
+                xsize_tiles: cfl_map.xsize_tiles,
+                ysize_tiles: cfl_map.ysize_tiles,
+                cfl_ytox: cfl_map.ytox.clone(),
+                cfl_ytob: cfl_map.ytob.clone(),
+                final_global_scale: params.global_scale,
+                final_scale: params.scale,
+                final_inv_scale: params.inv_scale,
+            });
+        }
 
         // W45-RECON part 10 diagnostic: dump the shipped DC plane + AC
         // metadata value grids for byte-level diffing against
@@ -6594,6 +9112,7 @@ impl VarDctEncoder {
         // (3 channels × padded_pixels × f32) for the whole-image
         // source; the chunk-8c streaming source will have already
         // dropped most of it via per-region release hints.
+        #[cfg(not(feature = "adaptive-rdo-polish"))]
         drop(xyb_source);
         // Free mask1x1 — up to ~115 MB at 4K (padded_pixels × f32).
         drop(mask1x1);
@@ -6602,85 +9121,65 @@ impl VarDctEncoder {
         crate::error::check_stop(stop)?;
         let _t_entropy = crate::clock::Instant::now();
 
-        // W44-87 single-pass-entropy dispatch — safety predicate +
-        // override. The streaming/one-pass static-Huffman path cannot
-        // serialize any of the features below; if any are present the
-        // dispatch silently falls back to the two-pass plumbing. Order
-        // matters only inasmuch as `single_pass_entropy_content_gate`
-        // was decided earlier (effort, distance, mask1x1_median); the
-        // SAFETY portion runs here because `patches_data`,
-        // `splines_data`, `sharpness_map`, `noise_params`, and the
-        // extras slice are all in scope.
-        // The single-pass path writes with static prefix codes whose
-        // alphabet has ALPHABET_SIZE symbols. Very fine quantization (e.g.
-        // d0.1 on HDR content) can need larger symbols; the writer then
-        // refused the encode. Only scan when single pass is possible.
-        // Small images always build dynamic codes: the static tables cost
-        // ~820 bytes and ~0.5 ms of setup per file, so below 128x128 the
-        // single-pass path is larger (3-15x at 32x32-64x64, 28-83 % at
-        // 128x128) and at most 0.73 ms faster (measured 2026-10-26 on photo,
-        // terminal, windows and graph crops; libjxl has no static path).
-        let small_image = width * height <= DYNAMIC_CODES_MAX_PIXELS;
-        let single_pass_possible =
-            !small_image && (!self.optimize_codes || single_pass_entropy_content_gate);
-        let static_codes_cover = !single_pass_possible
-            || static_codes_cover_values(&transform_out.quant_dc, &transform_out.quant_ac);
-        let single_pass_representable = static_codes_cover
-            && self.progressive == crate::api::ProgressiveMode::Single
-            && extras.is_empty()
-            && patches_data.is_none()
-            && splines_data.is_none()
-            && sharpness_map.is_none()
-            && noise_params.is_none()
-            && !self.use_lf_frame
-            && !self.dc_tree_learning;
-        let single_pass_entropy_safe = !small_image
-            && self.optimize_codes
-            && single_pass_entropy_content_gate
-            && single_pass_representable;
-        // Without `optimize_codes` (effort <= 2) the single-pass path is the
-        // default, so the same representability check applies: a frame it
-        // cannot serialize takes the two-pass path instead. It used to write
-        // the file header without extras, silently dropping alpha.
-        let optimize_codes_effective = if single_pass_entropy_safe {
-            false
-        } else {
-            self.optimize_codes || small_image || !single_pass_representable
-        };
-
         // Two-pass mode: collect tokens, build optimal codes, write bitstream
         if optimize_codes_effective {
             let strategy_counts = ac_strategy.strategy_histogram();
-            let data = self.encode_two_pass(
-                width,
-                height,
-                &params,
-                xsize_blocks,
-                ysize_blocks,
-                xsize_groups,
-                ysize_groups,
-                xsize_dc_groups,
-                ysize_dc_groups,
-                num_groups,
-                num_dc_groups,
-                num_sections,
-                quant_dc,
-                quant_ac,
-                nzeros,
-                raw_nzeros,
-                &quant_field,
-                &cfl_map,
-                &ac_strategy,
-                &noise_params,
-                sharpness_map.as_deref(),
-                extras,
-                patches_data.as_ref(),
-                splines_data.as_ref(),
-                if self.use_lf_frame {
-                    Some(&transform_out.float_dc)
-                } else {
-                    None
-                },
+            let encode_baseline = || {
+                self.encode_two_pass(
+                    &prepared_frame,
+                    extras,
+                    patches_data.as_ref(),
+                    splines_data.as_ref(),
+                    Some(&transform_out.float_dc),
+                    stop,
+                )
+            };
+            #[cfg(all(
+                feature = "std",
+                feature = "ssim2-loop",
+                feature = "__internal_recon_hook"
+            ))]
+            let (data, strategy_counts) = if guarded_coefficients {
+                if super::regional_pipeline::trace_enabled() {
+                    eprintln!("regional_pipeline writer single-selected-frame");
+                }
+                (encode_baseline()?, strategy_counts)
+            } else if rdo_finalists.is_empty()
+                && !(regional_applied && super::regional_pipeline::trace_enabled())
+            {
+                (encode_baseline()?, strategy_counts)
+            } else {
+                let (data, counts) = super::mode2_loop::wire_trial::encode(
+                    self,
+                    &prepared_frame,
+                    &transform_out.float_dc,
+                    rdo_finalists,
+                    regional_applied,
+                    stop,
+                )?;
+                (data, counts.unwrap_or(strategy_counts))
+            };
+            #[cfg(not(all(
+                feature = "std",
+                feature = "ssim2-loop",
+                feature = "__internal_recon_hook"
+            )))]
+            let data = encode_baseline()?;
+            #[cfg(feature = "__internal_recon_hook")]
+            super::terminal_rate_research::emit_prepared_dc_trials(
+                self,
+                ran_native_ssim2_rdo
+                    && self.effort == 12
+                    && self.lossy_tuning == crate::api::LossyTuning::Ssim2
+                    && !self.has_progressive_ac()
+                    && !self.use_lf_frame
+                    && !self.profile.entropy_codes_libjxl_parity
+                    && extras.is_empty()
+                    && patches_data.is_none()
+                    && splines_data.is_none()
+                    && noise_params.is_none(),
+                &prepared_frame,
+                &transform_out.float_dc,
                 stop,
             )?;
             let _ms_entropy = _t_entropy.elapsed().as_secs_f64() * 1000.0;
@@ -6752,11 +9251,16 @@ impl VarDctEncoder {
             fh.x_qm_scale = params.x_qm_scale;
             fh.b_qm_scale = params.b_qm_scale;
             fh.epf_iters = params.epf_iters;
+            fh.epf_sigma = if params.epf_iters > 0 {
+                params.epf_sigma.map(|sig| sig.to_array())
+            } else {
+                None
+            };
             fh.gaborish = self.enable_gaborish;
             fh.upsampling = self.upsampling;
             // T4: see the same clear on the non-streaming path in
             // `vardct/bitstream.rs`.
-            if self.resolved_improvements.dc_adaptive_smoothing {
+            if params.dc_adaptive_smoothing(self.resolved_improvements.dc_adaptive_smoothing) {
                 fh.flags &= !crate::headers::frame_header::SKIP_ADAPTIVE_LF_SMOOTHING;
             }
             // T4: libjxl's one-bit frame header. Only reachable once the
@@ -6798,10 +9302,11 @@ impl VarDctEncoder {
                 None, // No learned tree in single-pass mode
                 None, // No patches in streaming mode
                 0,
-                None, // No splines in streaming mode
-                None, // No custom dc_quant in single-pass mode
+                None,                   // No splines in streaming mode
+                params.dc_quant_custom, // Custom dc_quant (None when neutral)
                 &mut dc_global,
                 stop,
+                false,
             )?;
 
             // Get borrowed Huffman codes for streaming token writing
@@ -6949,10 +9454,11 @@ impl VarDctEncoder {
                 None, // No learned tree in single-pass mode
                 None, // No patches in streaming mode
                 0,
-                None, // No splines in streaming mode
-                None, // No custom dc_quant in single-pass mode
+                None,                   // No splines in streaming mode
+                params.dc_quant_custom, // Custom dc_quant (None when neutral)
                 &mut dc_global,
                 stop,
+                false,
             )?;
             dc_global.zero_pad_to_byte();
             sections.push(dc_global.finish());
@@ -7025,20 +9531,26 @@ impl VarDctEncoder {
                 sections.push(ac_group_writer.finish());
             }
 
-            // Center-first AC group reordering (closes #14). Identity
-            // prefix for [DC global, DC groups..., AC global], then
-            // AC groups permuted by concentric-square distance from
-            // image center. libjxl-faithful PermuteGroups algorithm.
-            //
-            // Single-pass only — multi-pass progressive interaction
-            // is a future extension. num_groups <= 1 → no-op (nothing
-            // to reorder).
-            if self.center_first && num_groups > 1 {
+            // Saliency-first (Tier 1) or center-first AC group reordering.
+            // Identity prefix for [LfGlobal, LfGroups..., HfGlobal] (or
+            // salience-ordered LfGroups on >2048 px images, always keeping
+            // HfGlobal ahead of all HfGroups).
+            let toc_orders: Option<(Option<&[u32]>, Vec<u32>)> = if let Some((dc_ord, ac_ord)) =
+                self.salience_prog_plan.as_ref().and_then(|plan| {
+                    plan.ac_group_order
+                        .as_ref()
+                        .filter(|ac| ac.len() == num_groups)
+                        .map(|ac| {
+                            let dc = plan
+                                .dc_group_order
+                                .as_deref()
+                                .filter(|d| d.len() == num_dc_groups);
+                            (dc, ac.clone())
+                        })
+                }) {
+                Some((dc_ord, ac_ord))
+            } else if self.center_first && num_groups > 1 {
                 use crate::vardct::coeff_order::compute_center_first_ac_permutation;
-                // Caller-supplied center_x / center_y (libjxl
-                // `cparams.center_x` / `center_y`); fall back to image
-                // centre when unset, matching libjxl's
-                // `size_t(-1) → width/2` behaviour at enc_frame.cc.
                 let cx = self
                     .center_x
                     .map(|x| x.min(width.saturating_sub(1) as u32))
@@ -7047,17 +9559,29 @@ impl VarDctEncoder {
                     .center_y
                     .map(|y| y.min(height.saturating_sub(1) as u32))
                     .unwrap_or((height as u32) / 2);
-                let ac_group_order =
-                    compute_center_first_ac_permutation(xsize_groups, ysize_groups, cx, cy);
-                // Shared with the other TOC-permuting site; the identity prefix
-                // keeping HfGlobal ahead of the AC groups is a decoder-visible
-                // contract (docs/STREAMING_CONTAINER_CONSTRAINTS.md Finding 3),
-                // pinned by `toc_permutation_contract`.
-                let permutation = crate::vardct::coeff_order::build_center_first_toc_permutation(
+                Some((
+                    None,
+                    compute_center_first_ac_permutation(xsize_groups, ysize_groups, cx, cy),
+                ))
+            } else {
+                None
+            };
+
+            let permutation = toc_orders.and_then(|(dc_ord, ac_ord)| {
+                let perm = crate::vardct::coeff_order::build_multi_pass_toc_permutation(
                     num_dc_groups,
                     num_groups,
-                    &ac_group_order,
+                    1,
+                    dc_ord,
+                    &ac_ord,
                 );
+                perm.iter()
+                    .enumerate()
+                    .any(|(i, &p)| p as usize != i)
+                    .then_some(perm)
+            });
+
+            if let Some(permutation) = permutation {
                 let total = permutation.len();
                 // Reorder sections: new[permutation[i]] = sections[i].
                 let mut new_sections: Vec<Vec<u8>> = (0..total).map(|_| Vec::new()).collect();
@@ -7446,7 +9970,6 @@ impl VarDctEncoder {
         let ysize_dc_groups = div_ceil(height, DC_GROUP_DIM);
         let num_groups = xsize_groups * ysize_groups;
         let num_dc_groups = xsize_dc_groups * ysize_dc_groups;
-        let num_sections = 2 + num_dc_groups + num_groups;
 
         // Copy and adjust quant field for multi-block transforms
         let mut quant_field = quant_field.to_vec();
@@ -7790,7 +10313,9 @@ impl VarDctEncoder {
                                 xsize_blocks,
                                 ysize_blocks,
                                 self.budget.as_ref(),
-                                self.resolved_improvements.dc_adaptive_smoothing,
+                                params.dc_adaptive_smoothing(
+                                    self.resolved_improvements.dc_adaptive_smoothing,
+                                ),
                                 self.profile.quant_weights_libjxl,
                                 self.profile.dct_pass_order_libjxl,
                             )?)
@@ -7805,27 +10330,41 @@ impl VarDctEncoder {
         // Use two-pass mode for rate control (required for ANS)
         let _t_two = crate::clock::Instant::now();
         let res = self.encode_two_pass(
-            width,
-            height,
-            &params,
-            xsize_blocks,
-            ysize_blocks,
-            xsize_groups,
-            ysize_groups,
-            xsize_dc_groups,
-            ysize_dc_groups,
-            num_groups,
-            num_dc_groups,
-            num_sections,
-            quant_dc,
-            quant_ac,
-            nzeros,
-            raw_nzeros,
-            &quant_field,
-            cfl_map_for_encode,
-            &precomputed.ac_strategy,
-            &precomputed.noise_params,
-            sharpness_map.as_deref(),
+            &PreparedVarDctFrame {
+                width,
+                height,
+                xsize_blocks,
+                ysize_blocks,
+                xsize_groups,
+                ysize_groups,
+                xsize_dc_groups,
+                num_groups,
+                num_dc_groups,
+                params: &params,
+                quant_dc,
+                quant_ac,
+                nzeros,
+                raw_nzeros,
+                quant_field: &quant_field,
+                cfl_map: cfl_map_for_encode,
+                ac_strategy: &precomputed.ac_strategy,
+                noise_params: &precomputed.noise_params,
+                sharpness_map: sharpness_map.as_deref(),
+                #[cfg(all(
+                    feature = "std",
+                    feature = "ssim2-loop",
+                    feature = "__internal_recon_hook"
+                ))]
+                linear_rgb: None,
+                #[cfg(all(
+                    feature = "std",
+                    feature = "ssim2-loop",
+                    feature = "__internal_recon_hook"
+                ))]
+                dc_pipeline: None,
+                #[cfg(feature = "adaptive-rdo-polish")]
+                dc_polish_source: None,
+            },
             extras,
             patches_data.as_ref(),
             None,                          // splines
@@ -7994,7 +10533,6 @@ impl VarDctEncoder {
         let ysize_dc_groups = div_ceil(height, DC_GROUP_DIM);
         let num_groups = xsize_groups * ysize_groups;
         let num_dc_groups = xsize_dc_groups * ysize_dc_groups;
-        let num_sections = 2 + num_dc_groups + num_groups;
 
         // Apply multi-block quant field adjustment. Same step
         // `transform_and_quantize` would have applied internally before
@@ -8031,27 +10569,41 @@ impl VarDctEncoder {
 
         Self::note_dc_modular_width(&self.force_modular_32bit, quant_dc);
         self.encode_two_pass(
-            width,
-            height,
-            &params,
-            precomputed.xsize_blocks,
-            precomputed.ysize_blocks,
-            xsize_groups,
-            ysize_groups,
-            xsize_dc_groups,
-            ysize_dc_groups,
-            num_groups,
-            num_dc_groups,
-            num_sections,
-            quant_dc,
-            quant_ac,
-            nzeros,
-            raw_nzeros,
-            &quant_field,
-            &precomputed.cfl_map,
-            &precomputed.ac_strategy,
-            &precomputed.noise_params,
-            None,
+            &PreparedVarDctFrame {
+                width,
+                height,
+                xsize_groups,
+                ysize_groups,
+                xsize_dc_groups,
+                num_groups,
+                num_dc_groups,
+                xsize_blocks: precomputed.xsize_blocks,
+                ysize_blocks: precomputed.ysize_blocks,
+                params: &params,
+                quant_dc,
+                quant_ac,
+                nzeros,
+                raw_nzeros,
+                quant_field: &quant_field,
+                cfl_map: &precomputed.cfl_map,
+                ac_strategy: &precomputed.ac_strategy,
+                noise_params: &precomputed.noise_params,
+                sharpness_map: None,
+                #[cfg(all(
+                    feature = "std",
+                    feature = "ssim2-loop",
+                    feature = "__internal_recon_hook"
+                ))]
+                linear_rgb: None,
+                #[cfg(all(
+                    feature = "std",
+                    feature = "ssim2-loop",
+                    feature = "__internal_recon_hook"
+                ))]
+                dc_pipeline: None,
+                #[cfg(feature = "adaptive-rdo-polish")]
+                dc_polish_source: None,
+            },
             &extras_views,
             precomputed.patches_data.as_ref(),
             None,
@@ -8870,7 +11422,7 @@ mod tests {
         // Gray pixel (1x1 image -> padded to 8x8)
         let linear_rgb = vec![0.5, 0.5, 0.5];
         let (x, y, b) = encoder
-            .convert_to_xyb_padded(1, 1, 8, 8, &linear_rgb)
+            .convert_to_xyb_padded(1, 1, 8, 8, &linear_rgb, None)
             .unwrap();
 
         // Padded to 8x8 = 64 pixels

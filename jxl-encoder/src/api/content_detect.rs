@@ -33,6 +33,7 @@ use super::*;
 ///     .with_dim_shift(1)];
 /// ```
 #[must_use]
+#[doc(hidden)]
 pub fn downsample_channel_u8(src: &[u8], width: usize, height: usize, factor: u32) -> Vec<u8> {
     if factor == 0 {
         return Vec::new();

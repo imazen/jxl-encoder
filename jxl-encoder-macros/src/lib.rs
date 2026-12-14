@@ -614,7 +614,8 @@ fn expand(input: StrategyDefInput) -> TokenStream2 {
         // Local enums (re-emitted verbatim).
         #(#enum_emits)*
 
-        // Public custom-improvements struct.
+        // Public custom-improvements struct (hidden internal W44 ablation type).
+        #[doc(hidden)]
         #[derive(Clone, Debug, PartialEq)]
         pub struct #custom_struct {
             #(#custom_fields)*

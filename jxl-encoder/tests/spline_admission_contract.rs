@@ -577,7 +577,7 @@ fn all_offered_spline_precision_and_group_edges() {
                     (1, ProgressiveMode::Single),
                     (3, ProgressiveMode::Single),
                     (4, ProgressiveMode::QuantizedAcFullAc),
-                    (7, ProgressiveMode::DcVlfLfAc),
+                    (7, ProgressiveMode::Quantized3Pass),
                 ];
                 #[cfg(feature = "butteraugli-loop")]
                 let scenarios = scenarios

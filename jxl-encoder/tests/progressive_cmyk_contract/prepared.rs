@@ -89,7 +89,7 @@ fn prepared_black_engines_preserve_progressive_color_and_black() {
                     for progressive in [
                         ProgressiveMode::Single,
                         ProgressiveMode::QuantizedAcFullAc,
-                        ProgressiveMode::DcVlfLfAc,
+                        ProgressiveMode::Quantized3Pass,
                     ] {
                         enc.progressive = progressive;
                         let raw = if entry == "precomputed" {

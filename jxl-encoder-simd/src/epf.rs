@@ -423,7 +423,8 @@ pub fn epf_step2_avx2(
             sum_b = w.mul_add_relaxed(nb, sum_b);
 
             // Normalize and store
-            let inv_tw = total_w.recip();
+            // Match the scalar normalization on both native SIMD backends.
+            let inv_tw = one / total_w;
             let out_arr_x: &mut [f32; 8] = (&mut orow_x[x..x + 8]).try_into().unwrap();
             let out_arr_y: &mut [f32; 8] = (&mut orow_y[x..x + 8]).try_into().unwrap();
             let out_arr_b: &mut [f32; 8] = (&mut orow_b[x..x + 8]).try_into().unwrap();
@@ -941,7 +942,7 @@ pub fn epf_step1_avx2(
             }
 
             // Normalize and store
-            let inv_tw = total_w.recip();
+            let inv_tw = one / total_w;
             let out_arr_x: &mut [f32; 8] = (&mut orow_x[x..x + 8]).try_into().unwrap();
             let out_arr_y: &mut [f32; 8] = (&mut orow_y[x..x + 8]).try_into().unwrap();
             let out_arr_b: &mut [f32; 8] = (&mut orow_b[x..x + 8]).try_into().unwrap();
@@ -1107,7 +1108,7 @@ pub fn epf_step2_neon(
                 sum_y = w.mul_add_relaxed(ny, sum_y);
                 sum_b = w.mul_add_relaxed(nb, sum_b);
 
-                let inv_tw = total_w.recip();
+                let inv_tw = one / total_w;
                 let out_arr_x: &mut [f32; 4] = (&mut orow_x[hx..hx + 4]).try_into().unwrap();
                 let out_arr_y: &mut [f32; 4] = (&mut orow_y[hx..hx + 4]).try_into().unwrap();
                 let out_arr_b: &mut [f32; 4] = (&mut orow_b[hx..hx + 4]).try_into().unwrap();
@@ -1397,7 +1398,7 @@ pub fn epf_step1_neon(
                 }
 
                 // Normalize and store
-                let inv_tw = total_w.recip();
+                let inv_tw = one / total_w;
                 let out_arr_x: &mut [f32; 4] = (&mut orow_x[hx..hx + 4]).try_into().unwrap();
                 let out_arr_y: &mut [f32; 4] = (&mut orow_y[hx..hx + 4]).try_into().unwrap();
                 let out_arr_b: &mut [f32; 4] = (&mut orow_b[hx..hx + 4]).try_into().unwrap();
@@ -2415,7 +2416,7 @@ mod expanded_coverage {
         }
     }
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     #[test]
     fn epf_scalar_bit_exact_with_dispatch() {
         use alloc::vec;
@@ -2522,27 +2523,10 @@ mod expanded_coverage {
                     2.0 / 3.0,
                 );
             }
-            // AVX2 `total_w.recip()` uses fast reciprocal + Newton-Raphson (<= 1 ULP vs scalar `1.0 / total_w`),
-            // while neighbor ordering and FMA accumulation now match bit-for-bit.
             for i in 0..w * h {
-                assert!(
-                    sx[i].to_bits().abs_diff(dx[i].to_bits()) <= 1,
-                    "epf_step{step} x[{i}]: scalar={} dispatch={}",
-                    sx[i].to_bits(),
-                    dx[i].to_bits()
-                );
-                assert!(
-                    sy[i].to_bits().abs_diff(dy[i].to_bits()) <= 1,
-                    "epf_step{step} y[{i}]: scalar={} dispatch={}",
-                    sy[i].to_bits(),
-                    dy[i].to_bits()
-                );
-                assert!(
-                    sb[i].to_bits().abs_diff(db[i].to_bits()) <= 1,
-                    "epf_step{step} b[{i}]: scalar={} dispatch={}",
-                    sb[i].to_bits(),
-                    db[i].to_bits()
-                );
+                assert_eq!(sx[i].to_bits(), dx[i].to_bits(), "epf_step{step} x[{i}]");
+                assert_eq!(sy[i].to_bits(), dy[i].to_bits(), "epf_step{step} y[{i}]");
+                assert_eq!(sb[i].to_bits(), db[i].to_bits(), "epf_step{step} b[{i}]");
             }
         }
     }

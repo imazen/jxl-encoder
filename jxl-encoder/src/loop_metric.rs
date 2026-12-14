@@ -22,6 +22,14 @@ use std::sync::Mutex;
 mod psy;
 #[cfg(feature = "psy-loop")]
 pub use psy::{PsyLoopMetric, PsySteeringPolicy};
+#[cfg(feature = "psy-loop")]
+mod psy_judge;
+#[cfg(feature = "psy-loop")]
+pub use psy_judge::PsyJudgeConfig;
+#[cfg(all(feature = "psy-loop", feature = "adaptive-rdo"))]
+pub(crate) use psy_judge::{ErasedLocalRanker, ErasedLocalVeto, ErasedPreparedGroup, PatchRegion};
+#[cfg(feature = "psy-loop")]
+pub(crate) use psy_judge::{ErasedPatchJudge, RdoVetoPolicy, erase_patch_judge};
 
 /// A perceptual metric the quantization loop can score with.
 pub trait ExternalLoopMetric: Send {

@@ -51,3 +51,5 @@ Upstream code from [libjxl/libjxl](https://github.com/libjxl/libjxl) is licensed
 Our additions and improvements are dual-licensed (AGPL-3.0 or commercial) as above.
 
 Algorithms and constants derived from [libjxl](https://github.com/libjxl/libjxl) (BSD-3-Clause).
+
+Use of `moxcms` (`awxkee/moxcms`, copyright (c) Radzivon Bartoshyk) is covered by the BSD-3-Clause terms in `LICENSE-BSD3-THIRD-PARTY`.

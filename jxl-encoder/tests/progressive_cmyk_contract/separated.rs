@@ -65,7 +65,7 @@ fn separated_black_and_alpha_keep_progressive_final_samples() {
                 for progressive in [
                     ProgressiveMode::Single,
                     ProgressiveMode::QuantizedAcFullAc,
-                    ProgressiveMode::DcVlfLfAc,
+                    ProgressiveMode::Quantized3Pass,
                 ] {
                     let label = format!("{policy}-{w}x{h}-{layout:?}-{progressive:?}");
                     let config = LossyConfig::new(0.01)

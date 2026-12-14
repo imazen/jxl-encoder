@@ -1168,37 +1168,43 @@ fn find_best_split_variable_incremental(
         (best_cost, best_pred)
     };
 
-    type Candidate = (usize, i32, Vec<usize>, Vec<usize>, u32, u32, f64);
+    // Pack per-sample tokens across active predictors into a contiguous
+    // `[dense_i * p + pred_slot]` slab once per node so the 14 property sweeps
+    // read one cache line per sample instead of `p` strided indirect gathers.
+    let n = indices.len();
+    let mut packed_tokens = vec![0u16; n * p];
+    debug_assert!(true_max_token <= u16::MAX as u32);
+    for (pred_slot, &pred_id) in pred_indices.iter().enumerate() {
+        let tokens = &samples.residual_tokens_per_predictor[pred_id as usize];
+        for (dense_i, &idx) in indices.iter().enumerate() {
+            packed_tokens[dense_i * p + pred_slot] = tokens[idx] as u16;
+        }
+    }
+
+    type PropBest = (usize, i32, u32, u32, f64);
 
     // ─── Step 2: per-property incremental scan ───
-    //
-    // Each property gets its own bucket allocation (small for Variable mode:
-    // 14 properties × P predictors × S tokens × |unique values| u32s — the
-    // largest term is the bucket grid, but it's sized to the property's
-    // actual distinct-value count plus indices, not to N).
     //
     // The parallelism shape matches the prior `scan_property`-by-prop_rank
     // pattern so the tiebreaker stays identical (first property in
     // `SPLIT_PROPERTIES_VARIABLE` order wins on equal net_gain).
-    let scan_property = |prop_rank: usize| -> Option<Candidate> {
+    // Defer `indices` partitioning until after the winning property is chosen
+    // so we allocate `left`/`right` only once per tree node instead of on every
+    // improving quantile across all 14 properties.
+    let scan_property = |prop_rank: usize| -> Option<PropBest> {
         let prop_idx = SPLIT_PROPERTIES_VARIABLE[prop_rank];
         let props = &samples.props[prop_idx];
 
-        // Sort INDICES by property value (libjxl sorts samples themselves
-        // via `SplitTreeSamples`; we keep `indices` immutable and build a
-        // parallel sort permutation so the partition step at the end can
-        // produce the exact left/right vectors the sequential path produced).
-        //
-        // Stable sort: preserves original `indices` order on ties — matches
-        // the sequential partition's stability (Vec::partition preserves
-        // element order within each side).
-        let mut sorted: Vec<usize> = indices.to_vec();
-        sorted.sort_by_key(|&i| props[i]);
+        let mut sorted: Vec<(i32, u32)> = indices
+            .iter()
+            .enumerate()
+            .map(|(dense_i, &i)| (props[i], dense_i as u32))
+            .collect();
+        sorted.sort_unstable_by_key(|&(val, _)| val);
 
         // Build the unique-values list (matches the pre-W44-180 sort+dedup).
-        // We sweep `sorted` once to extract unique values in ascending order.
-        let mut values: Vec<i32> = sorted.iter().map(|&i| props[i]).collect();
-        values.dedup(); // already sorted, dedup() leaves unique ascending.
+        let mut values: Vec<i32> = sorted.iter().map(|&(val, _)| val).collect();
+        values.dedup();
 
         if values.len() < 2 {
             return None;
@@ -1208,14 +1214,6 @@ fn find_best_split_variable_incremental(
             return None;
         }
 
-        // Generate quantile splitvals in ascending order. This is the SAME
-        // candidate set as the pre-W44-180 code: `values[split_idx-1]` where
-        // `split_idx = values.len() * (q+1) / (num_quantiles+1)`.
-        //
-        // We pre-collect them so we can sweep `sorted` once and accumulate
-        // into `counts_below` as the splitval boundary advances. Dedup on
-        // splitval values keeps the work tight (different `q` indices can
-        // collide on the same splitval when num_quantiles ~ values.len()).
         let mut splitvals: Vec<(usize, i32)> = Vec::with_capacity(num_quantiles);
         for q in 0..num_quantiles {
             let split_idx = (values.len() * (q + 1)) / (num_quantiles + 1);
@@ -1224,6 +1222,7 @@ fn find_best_split_variable_incremental(
             }
             splitvals.push((q, values[split_idx - 1]));
         }
+        splitvals.dedup_by_key(|entry| entry.1);
         if splitvals.is_empty() {
             return None;
         }
@@ -1242,38 +1241,26 @@ fn find_best_split_variable_incremental(
         let mut right_costs = vec![0.0f64; p];
 
         let mut prop_best_gain = 0.0f64;
-        let mut prop_best: Option<Candidate> = None;
+        let mut prop_best: Option<PropBest> = None;
 
         // Sweep sorted samples in ascending prop_value, advancing through
         // splitvals in lockstep. At each splitval boundary, compute the cost.
-        //
-        // `cursor`: next index in `sorted` to move from above → below.
         let mut cursor = 0usize;
-        let n = sorted.len();
 
         for &(_q, splitval) in &splitvals {
-            // Advance cursor: move all samples with props[sample] <= splitval
-            // from `above` to `below`. Mirrors libjxl `enc_ma.cc:359-369`
-            // (move bucket `i` from counts_above to counts_below); we
-            // collapse it into a single sample-stream sweep because we
-            // already have the sorted order.
             while cursor < n {
-                let idx = sorted[cursor];
-                if props[idx] > splitval {
+                let (val, dense_i) = sorted[cursor];
+                if val > splitval {
                     break;
                 }
-                // Move this sample's contribution to all predictors from
-                // counts_above → counts_below.
-                for (pred_slot, &pred_id) in pred_indices.iter().enumerate() {
-                    let pred = pred_id as usize;
-                    let tok = samples.residual_tokens_per_predictor[pred][idx] as usize;
+                let row = &packed_tokens[dense_i as usize * p..(dense_i as usize + 1) * p];
+                for (pred_slot, &tok_u16) in row.iter().enumerate() {
+                    let tok = tok_u16 as usize;
                     let base = pred_slot * s;
                     counts_below[base + tok] += 1;
                     counts_above[base + tok] -= 1;
                     total_below[pred_slot] += 1;
                     total_above[pred_slot] -= 1;
-                    // Match `estimate_subset_cost_per_predictor` extra-bits
-                    // formula exactly.
                     let eb_delta = eb_of_tok[tok];
                     eb_below[pred_slot] += eb_delta;
                     eb_above[pred_slot] -= eb_delta;
@@ -1281,17 +1268,12 @@ fn find_best_split_variable_incremental(
                 cursor += 1;
             }
 
-            // Min-leaf gate: same as pre-W44-180 (left = cursor, right = n-cursor).
             let left_count = cursor;
             let right_count = n - cursor;
             if left_count < MIN_SAMPLES_PER_LEAF || right_count < MIN_SAMPLES_PER_LEAF {
                 continue;
             }
 
-            // Compute per-predictor costs from running histograms.
-            // Equivalent to `estimate_subset_cost_per_predictor` on the
-            // implicit left/right subsets, but at O(P · S) per call instead
-            // of O(N · P).
             for pred_slot in 0..p {
                 let base = pred_slot * s;
                 left_costs[pred_slot] =
@@ -1307,8 +1289,6 @@ fn find_best_split_variable_incremental(
             let new_cost = lcost + rcost;
             let gain = base_cost - new_cost;
 
-            // Same overhead constant as pre-W44-180 (see comment in
-            // `find_best_split_variable` for derivation).
             let overhead = 60.0;
             let net_gain = gain - overhead;
 
@@ -1316,31 +1296,30 @@ fn find_best_split_variable_incremental(
             // (smaller `q`) wins on equal `net_gain`.
             if net_gain > prop_best_gain {
                 prop_best_gain = net_gain;
-                // Reconstruct left/right vectors by partitioning indices the
-                // same way the sequential code did. We do this only ONCE per
-                // property (for the winning splitval) — that's the main
-                // O(N) savings vs the per-quantile partition.
-                let (left, right): (Vec<usize>, Vec<usize>) =
-                    indices.iter().copied().partition(|&i| props[i] <= splitval);
-                prop_best = Some((prop_idx, splitval, left, right, lpred, rpred, net_gain));
+                prop_best = Some((prop_idx, splitval, lpred, rpred, net_gain));
             }
         }
         prop_best
     };
 
-    let property_results: Vec<Option<Candidate>> =
+    let property_results: Vec<Option<PropBest>> =
         crate::parallel::parallel_map(SPLIT_PROPERTIES_VARIABLE.len(), scan_property);
 
     let mut best_gain = 0.0f64;
-    let mut best_split: Option<Candidate> = None;
+    let mut best_split: Option<PropBest> = None;
     for cand in property_results.into_iter().flatten() {
-        if cand.6 > best_gain {
-            best_gain = cand.6;
+        if cand.4 > best_gain {
+            best_gain = cand.4;
             best_split = Some(cand);
         }
     }
 
-    best_split
+    best_split.map(|(prop_idx, splitval, lpred, rpred, net_gain)| {
+        let props = &samples.props[prop_idx];
+        let (left, right): (Vec<usize>, Vec<usize>) =
+            indices.iter().copied().partition(|&i| props[i] <= splitval);
+        (prop_idx, splitval, left, right, lpred, rpred, net_gain)
+    })
 }
 
 /// Stage 7c: recursively build a DC tree with per-leaf best-predictor selection.
@@ -2246,6 +2225,36 @@ pub fn tree_tokens_with_ac_metadata_prefix(
         ac_meta_kind,
         libjxl_root_split,
         None,
+        None,
+    );
+    (tokens, num_ctx, dc_remap, ac_meta_map)
+}
+
+/// Like [`tree_tokens_with_ac_metadata_prefix`], but prunes static AC-metadata
+/// leaves whose class is `false` in `used_ac_meta` and collapses any internal
+/// split with only one live child for small images.
+#[cfg(feature = "adaptive-rdo")]
+pub fn tree_tokens_with_ac_metadata_prefix_pruned(
+    dc_tree: &DcTree,
+    learned_num_contexts: u32,
+    num_dc_groups: usize,
+    ac_meta_kind: AcMetaTreeKind,
+    libjxl_root_split: bool,
+    used_ac_meta: &[bool; NUM_AC_META_CLASSES as usize],
+) -> (
+    Vec<(u32, u32)>,
+    u32,
+    Vec<u32>,
+    [u32; NUM_AC_META_CLASSES as usize],
+) {
+    let (tokens, num_ctx, dc_remap, ac_meta_map, _) = tree_tokens_with_ac_metadata_prefix_impl(
+        dc_tree,
+        learned_num_contexts,
+        num_dc_groups,
+        ac_meta_kind,
+        libjxl_root_split,
+        None,
+        Some(used_ac_meta),
     );
     (tokens, num_ctx, dc_remap, ac_meta_map)
 }
@@ -2287,6 +2296,7 @@ pub fn tree_tokens_with_ac_metadata_prefix_and_global(
             ac_meta_kind,
             libjxl_root_split,
             Some(global_tree),
+            None,
         );
     (
         tokens,
@@ -2305,6 +2315,7 @@ fn tree_tokens_with_ac_metadata_prefix_impl(
     ac_meta_kind: AcMetaTreeKind,
     libjxl_root_split: bool,
     global_tree: Option<&crate::modular::ma_libjxl::JxlTree>,
+    used_ac_meta: Option<&[bool; NUM_AC_META_CLASSES as usize]>,
 ) -> (
     Vec<(u32, u32)>,
     u32,
@@ -2428,6 +2439,38 @@ fn tree_tokens_with_ac_metadata_prefix_impl(
             let ch0 = mk_internal(&mut flat, 0, 0, ytob, ytox); // ch>0→YtoB, ch<=0→YtoX
             mk_internal(&mut flat, 0, 1, ch2, ch0) // ch>1→ch2, ch<=1→ch0
         }
+    };
+
+    let ac_root = if let Some(used) = used_ac_meta {
+        fn prune(
+            flat: &mut [FlatNode],
+            idx: usize,
+            used: &[bool; NUM_AC_META_CLASSES as usize],
+        ) -> Option<usize> {
+            if flat[idx].property < 0 {
+                return match flat[idx].leaf_type {
+                    LeafType::AcMeta(class) => used
+                        .get(class as usize)
+                        .copied()
+                        .unwrap_or(true)
+                        .then_some(idx),
+                    _ => Some(idx),
+                };
+            }
+            let (left, right) = (flat[idx].left, flat[idx].right);
+            match (prune(flat, left, used), prune(flat, right, used)) {
+                (Some(l), Some(r)) => {
+                    flat[idx].left = l;
+                    flat[idx].right = r;
+                    Some(idx)
+                }
+                (Some(side), None) | (None, Some(side)) => Some(side),
+                (None, None) => None,
+            }
+        }
+        prune(&mut flat, ac_root, used).unwrap_or(ac_root)
+    } else {
+        ac_root
     };
 
     // ─── Build DC subtree ───
@@ -2602,6 +2645,188 @@ fn tree_tokens_with_ac_metadata_prefix_impl(
         ac_meta_ctx_map,
         global_ctx_map,
     )
+}
+
+/// Serialize a learned `crate::modular::tree::Tree` (14-predictor cross-channel
+/// `prop 16..23` VarDCTDC MA tree) merged with the compact `AcMetaTreeKind` subtree
+/// under root `prop 1 > root_splitval`.
+///
+/// The caller must guarantee `dc_tree` contains no `prop 1` (`stream_id`) splits
+/// and passes `validate_tree_djxl`. Returns `(tokens, total_contexts, node_ctx_map, ac_meta_ctx_map)`.
+pub(crate) fn modular_dc_tree_tokens_with_ac_metadata_prefix(
+    dc_tree: &crate::modular::tree::Tree,
+    num_dc_groups: usize,
+    ac_meta_kind: AcMetaTreeKind,
+    libjxl_root_split: bool,
+) -> (
+    Vec<(u32, u32)>,
+    u32,
+    Vec<u32>,
+    [u32; NUM_AC_META_CLASSES as usize],
+) {
+    use super::common::pack_signed;
+    use alloc::collections::VecDeque;
+
+    enum LeafType {
+        AcMeta(u32),
+        AcMetaAll,
+        DcNode(u32),
+        Internal,
+    }
+
+    struct FlatNode {
+        property: i32,
+        splitval: i32,
+        predictor: u32,
+        predictor_offset: i64,
+        multiplier: u32,
+        left: usize,
+        right: usize,
+        leaf_type: LeafType,
+    }
+
+    let mut flat: Vec<FlatNode> = Vec::new();
+
+    let mk_internal =
+        |flat: &mut Vec<FlatNode>, prop: i32, split: i32, l: usize, r: usize| -> usize {
+            let idx = flat.len();
+            flat.push(FlatNode {
+                property: prop,
+                splitval: split,
+                predictor: 0,
+                predictor_offset: 0,
+                multiplier: 1,
+                left: l,
+                right: r,
+                leaf_type: LeafType::Internal,
+            });
+            idx
+        };
+
+    let mk_leaf = |flat: &mut Vec<FlatNode>, pred: u32, lt: LeafType| -> usize {
+        let idx = flat.len();
+        flat.push(FlatNode {
+            property: -1,
+            splitval: 0,
+            predictor: pred,
+            predictor_offset: 0,
+            multiplier: 1,
+            left: 0,
+            right: 0,
+            leaf_type: lt,
+        });
+        idx
+    };
+
+    let ac_root = match ac_meta_kind {
+        AcMetaTreeKind::Falcon => mk_leaf(&mut flat, 1, LeafType::AcMetaAll),
+        AcMetaTreeKind::AcMeta => {
+            let base = flat.len();
+            for (i, &(p, s, l, r)) in AC_META_TREE_SPEC.iter().enumerate() {
+                if p < 0 {
+                    let (pred, class) = ac_meta_leaf_pred_class(i);
+                    mk_leaf(&mut flat, pred, LeafType::AcMeta(class));
+                } else {
+                    mk_internal(&mut flat, p, s, base + l, base + r);
+                }
+            }
+            base
+        }
+        AcMetaTreeKind::Ours => {
+            let qf3 = mk_leaf(&mut flat, 1, LeafType::AcMeta(3));
+            let qf4 = mk_leaf(&mut flat, 1, LeafType::AcMeta(4));
+            let qf5 = mk_leaf(&mut flat, 1, LeafType::AcMeta(5));
+            let qf6 = mk_leaf(&mut flat, 1, LeafType::AcMeta(6));
+            let acs7 = mk_leaf(&mut flat, 0, LeafType::AcMeta(7));
+            let acs8 = mk_leaf(&mut flat, 0, LeafType::AcMeta(8));
+            let acs9 = mk_leaf(&mut flat, 0, LeafType::AcMeta(9));
+            let acs10 = mk_leaf(&mut flat, 0, LeafType::AcMeta(10));
+            let qf_l = mk_internal(&mut flat, 7, 11, qf3, qf4);
+            let qf_r = mk_internal(&mut flat, 7, 3, qf5, qf6);
+            let qf_root = mk_internal(&mut flat, 7, 5, qf_l, qf_r);
+            let acs_l = mk_internal(&mut flat, 7, 11, acs7, acs8);
+            let acs_r = mk_internal(&mut flat, 7, 3, acs9, acs10);
+            let acs_root = mk_internal(&mut flat, 7, 5, acs_l, acs_r);
+            let blockinfo = mk_internal(&mut flat, 2, 0, qf_root, acs_root);
+            let epf = mk_leaf(&mut flat, 0, LeafType::AcMeta(0));
+            let ytob = mk_leaf(&mut flat, 5, LeafType::AcMeta(1));
+            let ytox = mk_leaf(&mut flat, 5, LeafType::AcMeta(2));
+            let ch2 = mk_internal(&mut flat, 0, 2, epf, blockinfo);
+            let ch0 = mk_internal(&mut flat, 0, 0, ytob, ytox);
+            mk_internal(&mut flat, 0, 1, ch2, ch0)
+        }
+    };
+
+    // Splice `dc_tree`: `PropertyDecisionNode` uses `lchild` = `<=` and
+    // `rchild` = `>`, whereas JXL wire BFS emits `left` (`>`) before `right` (`<=`).
+    let dc_start = flat.len();
+    for (j, node) in dc_tree.iter().enumerate() {
+        if node.property < 0 {
+            let idx = mk_leaf(&mut flat, node.predictor as u32, LeafType::DcNode(j as u32));
+            flat[idx].predictor_offset = node.predictor_offset as i64;
+            flat[idx].multiplier = node.multiplier.max(1) as u32;
+        } else {
+            mk_internal(
+                &mut flat,
+                node.property,
+                node.splitval,
+                dc_start + node.rchild,
+                dc_start + node.lchild,
+            );
+        }
+    }
+    let dc_root_idx = dc_start;
+
+    let root_splitval = if libjxl_root_split {
+        2 * num_dc_groups as i32
+    } else {
+        num_dc_groups as i32
+    };
+    let root = mk_internal(&mut flat, 1, root_splitval, ac_root, dc_root_idx);
+
+    let mut tokens = Vec::new();
+    let mut queue = VecDeque::new();
+    let mut leaf_ctx = 0u32;
+    let mut ac_meta_ctx_map = [u32::MAX; NUM_AC_META_CLASSES as usize];
+    let mut node_ctx_map = alloc::vec![u32::MAX; dc_tree.len()];
+
+    let rn = &flat[root];
+    tokens.push((1, (rn.property + 1) as u32));
+    tokens.push((0, pack_signed(rn.splitval)));
+    queue.push_back(root);
+
+    while let Some(idx) = queue.pop_front() {
+        for child_idx in [flat[idx].left, flat[idx].right] {
+            let cn = &flat[child_idx];
+            if cn.property < 0 {
+                tokens.push((1, 0));
+                tokens.push((2, cn.predictor));
+                tokens.push((3, pack_signed(cn.predictor_offset as i32)));
+                let mul_log = cn.multiplier.trailing_zeros().min(31);
+                tokens.push((4, mul_log));
+                tokens.push((5, (cn.multiplier >> mul_log).saturating_sub(1)));
+                match cn.leaf_type {
+                    LeafType::AcMeta(orig) => {
+                        ac_meta_ctx_map[orig as usize] = leaf_ctx;
+                    }
+                    LeafType::AcMetaAll => {
+                        ac_meta_ctx_map.fill(leaf_ctx);
+                    }
+                    LeafType::DcNode(j) => {
+                        node_ctx_map[j as usize] = leaf_ctx;
+                    }
+                    LeafType::Internal => {}
+                }
+                leaf_ctx += 1;
+            } else {
+                tokens.push((1, (cn.property + 1) as u32));
+                tokens.push((0, pack_signed(cn.splitval)));
+                queue.push_back(child_idx);
+            }
+        }
+    }
+
+    (tokens, leaf_ctx, node_ctx_map, ac_meta_ctx_map)
 }
 
 /// Build a context tree with AC metadata contexts only (no DC).
@@ -3060,6 +3285,20 @@ pub const WP_PROP_INDEX: i32 = 15;
 /// * `bitdepth` - bit depth of the DC values (typically 8)
 pub fn build_wp_fixed_dc_tree(total_pixels: usize, bitdepth: u32) -> (DcTree, u32) {
     build_fixed_dc_tree(total_pixels, bitdepth, WP_PROP_INDEX, 6)
+}
+
+/// Return `true` iff `tree` is a pure `WpOnly` DC MA tree: non-empty, every leaf
+/// uses `Predictor::Weighted` (ISO/IEC 18181-1 code `6`), and every internal node
+/// splits only on static properties (`property < 2`) or `WP_PROP_INDEX` (`15`).
+pub(crate) fn is_dc_tree_wp_only(tree: &DcTree) -> bool {
+    !tree.is_empty()
+        && tree.iter().all(|node| {
+            if node.property < 0 {
+                node.predictor == 6
+            } else {
+                node.property == WP_PROP_INDEX || node.property < 2
+            }
+        })
 }
 
 /// Property index of the gradient property (`left + top - topleft`),

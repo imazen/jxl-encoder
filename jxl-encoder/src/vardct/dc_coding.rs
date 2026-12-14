@@ -106,6 +106,18 @@ const GRAD_RANGE_MIN: i64 = 0;
 const GRAD_RANGE_MID: i64 = 512;
 const GRAD_RANGE_MAX: i64 = 1023;
 
+/// Context and packed residual shared by the gradient tokenizer and its rate model.
+#[inline]
+pub(super) fn gradient_dc_symbol(actual: i32, top: i32, left: i32, topleft: i32) -> (u32, u32) {
+    let guess = clamped_gradient(top, left, topleft);
+    let gradient = (GRAD_RANGE_MID + i64::from(top) + i64::from(left) - i64::from(topleft))
+        .clamp(GRAD_RANGE_MIN, GRAD_RANGE_MAX) as usize;
+    (
+        u32::from(GRADIENT_CONTEXT_LUT[gradient]),
+        pack_signed(actual - guess),
+    )
+}
+
 /// Number of DC contexts (gradient predictor path, used by JPEG recompression).
 #[allow(dead_code)]
 pub const NUM_DC_CONTEXTS: usize = 45;
@@ -335,7 +347,7 @@ pub(crate) fn collect_dc_tokens_wp_with_budget(
     end_by: usize,
     budget: Option<&alloc::sync::Arc<crate::budget::MemoryBudget>>,
 ) -> crate::error::Result<Vec<Token>> {
-    use crate::modular::predictor::{Neighbors, WeightedPredictorState};
+    use crate::modular::predictor::WeightedPredictorState;
 
     let region_width = end_bx - start_bx;
     let region_height = end_by - start_by;
@@ -351,89 +363,83 @@ pub(crate) fn collect_dc_tokens_wp_with_budget(
         region_width * region_height * 3,
     )?;
 
-    // Encode in channel order: Y (1), X (0), B (2)
-    // Each channel gets a FRESH WP state (matches libjxl per-channel processing)
-    for &c in &[1, 0, 2] {
-        let channel = &quant_dc[c];
-        let mut wp_state = WeightedPredictorState::with_defaults_and_budget(region_width, budget)?;
-
-        for y in start_by..end_by {
-            for x in start_bx..end_bx {
-                let actual = channel[y][x];
-
-                // Gather neighbors matching modular edge handling
-                let w = if x > start_bx {
-                    channel[y][x - 1]
-                } else if y > start_by {
-                    channel[y - 1][x]
-                } else {
-                    0
-                };
-
-                let n = if y > start_by { channel[y - 1][x] } else { w };
-
-                let nw = if x > start_bx && y > start_by {
-                    channel[y - 1][x - 1]
-                } else {
-                    w
-                };
-
-                let ne = if x + 1 < end_bx && y > start_by {
-                    channel[y - 1][x + 1]
-                } else {
-                    n
-                };
-
-                let ww = if x > start_bx + 1 {
-                    channel[y][x - 2]
-                } else {
-                    w
-                };
-
-                let nn = if y > start_by + 1 {
-                    channel[y - 2][x]
-                } else {
-                    n
-                };
-
-                let nee = if x + 2 < end_bx && y > start_by {
-                    channel[y - 1][x + 2]
-                } else {
-                    ne
-                };
-
-                let neighbors = Neighbors {
-                    n,
-                    w,
-                    nw,
-                    ne,
-                    nn,
-                    ww,
-                    nee,
-                };
-
-                // Use region-local coordinates for WP state
-                let local_x = x - start_bx;
-                let local_y = y - start_by;
-
-                // Get WP prediction and max_error property
-                let (prediction, wp_max_error) =
-                    wp_state.predict_and_property(local_x, local_y, region_width, &neighbors);
-
-                let residual = actual - prediction as i32;
-
-                // Get context from kWPFixedDC tree using wp_max_error
-                let ctx_id = super::dc_tree_learn::get_wp_dc_context(wp_tree, wp_max_error);
-
-                tokens.push(Token::new(ctx_id, pack_signed(residual)));
-
-                // Update WP error state with actual value
-                wp_state.update_errors(actual, local_x, local_y, region_width);
-            }
-        }
+    for c in [1usize, 0, 2] {
+        let mut state = WeightedPredictorState::with_defaults_and_budget(region_width, budget)?;
+        walk_wp_dc_symbols(
+            |y| quant_dc[c][y].as_slice(),
+            start_bx..end_bx,
+            start_by..end_by,
+            wp_tree,
+            &mut state,
+            |context, value| tokens.push(Token::new(context, value)),
+        );
     }
 
     Ok(tokens)
+}
+
+/// Visit kWPFixedDC symbols in one channel of one LF group. Rows can be
+/// borrowed from the writer's coefficient grid or from an RDO candidate.
+#[inline]
+pub(super) fn walk_wp_dc_symbols<'a>(
+    row: impl Fn(usize) -> &'a [i32],
+    xs: core::ops::Range<usize>,
+    ys: core::ops::Range<usize>,
+    tree: &super::dc_tree_learn::DcTree,
+    state: &mut crate::modular::predictor::WeightedPredictorState,
+    mut symbol: impl FnMut(u32, u32),
+) {
+    walk_wp_dc_residuals(row, xs, ys, state, |property, residual| {
+        symbol(
+            super::dc_tree_learn::get_wp_dc_context(tree, property),
+            residual,
+        );
+    });
+}
+
+pub(super) fn walk_wp_dc_residuals<'a>(
+    row: impl Fn(usize) -> &'a [i32],
+    xs: core::ops::Range<usize>,
+    ys: core::ops::Range<usize>,
+    state: &mut crate::modular::predictor::WeightedPredictorState,
+    mut residual: impl FnMut(i32, u32),
+) {
+    use crate::modular::predictor::Neighbors;
+
+    let width = xs.len();
+    for (local_y, y) in ys.enumerate() {
+        let current = row(y);
+        let previous = (local_y > 0).then(|| row(y - 1));
+        let two_above = (local_y > 1).then(|| row(y - 2));
+        for (local_x, x) in xs.clone().enumerate() {
+            let actual = current[x];
+            let w = if local_x > 0 {
+                current[x - 1]
+            } else {
+                previous.map_or(0, |row| row[x])
+            };
+            let n = previous.map_or(w, |row| row[x]);
+            let nw = previous.filter(|_| local_x > 0).map_or(w, |row| row[x - 1]);
+            let ne = previous
+                .filter(|_| x + 1 < xs.end)
+                .map_or(n, |row| row[x + 1]);
+            let neighbors = Neighbors {
+                w,
+                n,
+                nw,
+                ne,
+                nn: two_above.map_or(n, |row| row[x]),
+                ww: if local_x > 1 { current[x - 2] } else { w },
+                nee: previous
+                    .filter(|_| x + 2 < xs.end)
+                    .map_or(ne, |row| row[x + 2]),
+            };
+            let (prediction, property) =
+                state.predict_and_property(local_x, local_y, width, &neighbors);
+            residual(property, pack_signed(actual - prediction as i32));
+            state.update_errors(actual, local_x, local_y, width);
+        }
+    }
 }
 
 /// Collect DC tokens using the Weighted Predictor + kWPFixedDC tree, with
@@ -622,13 +628,8 @@ pub fn collect_dc_tokens_region(
                 } else {
                     left
                 };
-                let guess = clamped_gradient(top, left, topleft);
-                let actual = channel[y][x];
-                let residual = actual - guess;
-                let grad_prop = (GRAD_RANGE_MID + top as i64 + left as i64 - topleft as i64)
-                    .clamp(GRAD_RANGE_MIN, GRAD_RANGE_MAX) as usize;
-                let ctx_id = GRADIENT_CONTEXT_LUT[grad_prop] as u32;
-                tokens.push(Token::new(ctx_id, pack_signed(residual)));
+                let (context, residual) = gradient_dc_symbol(channel[y][x], top, left, topleft);
+                tokens.push(Token::new(context, residual));
             }
         }
     }
@@ -823,16 +824,7 @@ pub fn collect_ac_metadata_tokens_region(
                 // Predictor::Left: residual against the previous ACS value.
                 tokens.push(Token::new(0, pack_signed(cur - left_acs)));
             } else {
-                let ctx_id = if left_acs > 11 {
-                    7
-                } else if left_acs > 5 {
-                    8
-                } else if left_acs > 3 {
-                    9
-                } else {
-                    10
-                };
-                tokens.push(Token::new(ctx_id, pack_signed(cur)));
+                tokens.push(ac_strategy_token(cur, left_acs));
             }
             left_acs = cur;
         }
@@ -850,19 +842,12 @@ pub fn collect_ac_metadata_tokens_region(
             }
             let block_idx = abs_by * full_xsize_blocks + abs_bx;
             let cur = (quant_field[block_idx] as i32) - 1;
-            let residual = cur - left_qf;
-            let ctx_id = if falcon {
-                0
-            } else if left_qf > 11 {
-                3
-            } else if left_qf > 5 {
-                4
-            } else if left_qf > 3 {
-                5
+            let token = if falcon {
+                Token::new(0, pack_signed(cur - left_qf))
             } else {
-                6
+                ac_quant_field_token(cur, left_qf)
             };
-            tokens.push(Token::new(ctx_id, pack_signed(residual)));
+            tokens.push(token);
             left_qf = cur;
         }
     }
@@ -924,6 +909,34 @@ pub fn collect_ac_metadata_tokens_region(
     }
 
     tokens
+}
+
+#[inline]
+fn ac_metadata_neighbor_class(previous: i32) -> u32 {
+    if previous > 11 {
+        0
+    } else if previous > 5 {
+        1
+    } else if previous > 3 {
+        2
+    } else {
+        3
+    }
+}
+
+/// Strategy symbol for the non-Falcon AC metadata tree.
+#[inline]
+pub(super) fn ac_strategy_token(code: i32, previous: i32) -> Token {
+    Token::new(7 + ac_metadata_neighbor_class(previous), pack_signed(code))
+}
+
+/// QF-1 symbol for the non-Falcon AC metadata tree.
+#[inline]
+pub(super) fn ac_quant_field_token(level: i32, previous: i32) -> Token {
+    Token::new(
+        3 + ac_metadata_neighbor_class(previous),
+        pack_signed(level - previous),
+    )
 }
 
 /// Color tile dimension (64 pixels) for CFL maps.

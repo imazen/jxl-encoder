@@ -33,6 +33,13 @@ rate-control = ["jxl_encoder/rate-control", "jxl_encoder/__pre_quantized"]
 butteraugli-loop = ["jxl_encoder/butteraugli-loop"]
 # Enable SSIM2 quantization loop (alternative to butteraugli)
 ssim2-loop = ["jxl_encoder/ssim2-loop"]
+# Enable the adaptive RDO refinement path used by --adaptive-rdo.
+adaptive-rdo = ["jxl_encoder/adaptive-rdo"]
+# Optional CVVDP and polish judges for adaptive RDO research builds.
+adaptive-rdo-cvvdp = ["jxl_encoder/adaptive-rdo-cvvdp"]
+adaptive-rdo-polish = ["jxl_encoder/adaptive-rdo-polish"]
+# Pure-Rust SIMD salience focus via zensally-micro (--salience-focus).
+saliency = ["jxl_encoder/saliency"]
 # Enable zensim quantization loop (alternative to butteraugli)
 zensim-loop = ["jxl_encoder/zensim-loop"]
 # Enable parallel group encoding with rayon

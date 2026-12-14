@@ -8,9 +8,10 @@ use super::ac_group::{num_nonzero_8x8_except_dc, num_nonzero_except_llf};
 use super::ac_strategy::{
     AcStrategyMap, RAW_STRATEGY_AFV0, RAW_STRATEGY_AFV1, RAW_STRATEGY_AFV2, RAW_STRATEGY_AFV3,
     RAW_STRATEGY_DCT2X2, RAW_STRATEGY_DCT4X4, RAW_STRATEGY_DCT4X8, RAW_STRATEGY_DCT8X4,
-    RAW_STRATEGY_DCT8X16, RAW_STRATEGY_DCT16X8, RAW_STRATEGY_DCT16X16, RAW_STRATEGY_DCT16X32,
-    RAW_STRATEGY_DCT32X16, RAW_STRATEGY_DCT32X32, RAW_STRATEGY_DCT32X64, RAW_STRATEGY_DCT64X32,
-    RAW_STRATEGY_DCT64X64, RAW_STRATEGY_IDENTITY,
+    RAW_STRATEGY_DCT8X16, RAW_STRATEGY_DCT8X32, RAW_STRATEGY_DCT16X8, RAW_STRATEGY_DCT16X16,
+    RAW_STRATEGY_DCT16X32, RAW_STRATEGY_DCT32X8, RAW_STRATEGY_DCT32X16, RAW_STRATEGY_DCT32X32,
+    RAW_STRATEGY_DCT32X64, RAW_STRATEGY_DCT64X32, RAW_STRATEGY_DCT64X64, RAW_STRATEGY_DCT64X128,
+    RAW_STRATEGY_DCT128X64, RAW_STRATEGY_DCT128X128, RAW_STRATEGY_IDENTITY,
 };
 use super::afv::{afv_transform_from_pixels, dc_from_afv};
 use super::block_extract::extract_block_8x8;
@@ -18,24 +19,31 @@ use super::chroma_from_luma::{CflMap, ytob_ratio, ytox_ratio};
 use super::common::*;
 use super::dct::{
     dc_from_dct_4x4_full, dc_from_dct_4x8_full, dc_from_dct_8x4_full, dc_from_dct_8x16,
-    dc_from_dct_16x8, dc_from_dct_16x16, dc_from_dct_16x32, dc_from_dct_32x16, dc_from_dct_32x32,
-    dc_from_dct_32x32_lj, dc_from_dct_32x64, dc_from_dct_64x32, dc_from_dct_64x64, dct_4x4_full,
-    dct_4x4_full_lj, dct_4x8_full, dct_4x8_full_lj, dct_8x4_full, dct_8x4_full_lj, dct_8x8,
-    dct_8x16, dct_8x16_lj, dct_16x8, dct_16x8_lj, dct_16x16, dct_16x16_lj, dct_16x32, dct_16x32_lj,
+    dc_from_dct_8x32, dc_from_dct_16x8, dc_from_dct_16x16, dc_from_dct_16x32, dc_from_dct_32x8,
+    dc_from_dct_32x16, dc_from_dct_32x32, dc_from_dct_32x32_lj, dc_from_dct_32x64,
+    dc_from_dct_64x32, dc_from_dct_64x64, dc_from_dct_64x128, dc_from_dct_128x64,
+    dc_from_dct_128x128, dct_4x4_full, dct_4x4_full_lj, dct_4x8_full, dct_4x8_full_lj,
+    dct_8x4_full, dct_8x4_full_lj, dct_8x8, dct_8x16, dct_8x16_lj, dct_8x32, dct_8x32_lj, dct_16x8,
+    dct_16x8_lj, dct_16x16, dct_16x16_lj, dct_16x32, dct_16x32_lj, dct_32x8, dct_32x8_lj,
     dct_32x16, dct_32x16_lj, dct_32x32, dct_32x32_lj, dct_32x64, dct_32x64_lj, dct_64x32,
-    dct_64x32_lj, dct_64x64, dct_64x64_lj, dct2x2_transform, identity_transform,
+    dct_64x32_lj, dct_64x64, dct_64x64_lj, dct_64x128, dct_64x128_lj, dct_128x64, dct_128x64_lj,
+    dct_128x128, dct_128x128_lj, dct2x2_transform, identity_transform,
 };
 use super::encoder::VarDctEncoder;
 use super::frame::DistanceParams;
-use super::quant::INV_DC_QUANT;
 use super::quantize::{adjust_quant_bias, adjust_quant_bias_lj};
 use crate::budget::MemoryBudget;
 use crate::debug_rect;
 use crate::error::{Error, Result};
+#[cfg(feature = "adaptive-rdo")]
+use crate::vardct::adaptive_rdo::study_arm;
 use alloc::sync::Arc;
 
 /// Pre-allocated output buffers for `transform_and_quantize`.
 ///
+#[cfg(feature = "std")]
+pub(super) type DcLevels = [Vec<Vec<i32>>; 3];
+
 /// Reuse across butteraugli iterations to avoid re-allocating Vec<Vec<>> arrays.
 //
 // Visibility: `pub` so the `__pre_quantized` test path can call
@@ -54,6 +62,8 @@ pub struct TransformOutput {
     /// via inverse reinterpreting DCT, NOT from simple 8×8 sub-block pixel averages).
     /// Layout: `[channel][by * xsize_blocks + bx]` in XYB channel order.
     pub float_dc: [Vec<f32>; 3],
+    #[cfg(feature = "adaptive-rdo-polish")]
+    pub(super) dc_polish: Option<super::mode2_loop::dc_spatial::source::AcCapture>,
     /// RAII budget reservation released when this `TransformOutput`
     /// drops. The base-encode `TransformOutput` and the perceptual
     /// loop's scratch `TransformOutput` (`perceptual_loop.rs`,
@@ -65,7 +75,128 @@ pub struct TransformOutput {
     _budget_guard: crate::budget::BudgetGuard,
 }
 
+/// Sparse compact snapshot of `TransformOutput::quant_ac` (`[Vec<Vec<[i32; 64]>>; 3]`).
+///
+/// Since >90% of quantized AC coefficients are zero, storing only non-zero `(coeff_idx, val)`
+/// pairs shrinks a 12 MP snapshot from ~146 MiB down to ~5–15 MiB and restores bit-for-bit
+/// in-place without reallocating the destination arrays.
+pub(crate) struct CompactQuantAc {
+    ysize_blocks: usize,
+    xsize_blocks: usize,
+    counts: Vec<u8>,
+    idxs: Vec<u8>,
+    vals: Vec<i32>,
+}
+
+impl CompactQuantAc {
+    pub(crate) fn from_quant_ac(qac: &[Vec<Vec<[i32; DCT_BLOCK_SIZE]>>; 3]) -> Self {
+        let ysize_blocks = qac[0].len();
+        let xsize_blocks = qac[0].first().map_or(0, Vec::len);
+        let total_blocks = 3 * ysize_blocks * xsize_blocks;
+        let mut counts = Vec::with_capacity(total_blocks);
+        let mut idxs = Vec::with_capacity(total_blocks * 4);
+        let mut vals = Vec::with_capacity(total_blocks * 4);
+        for plane in qac {
+            for row in plane {
+                for blk in row {
+                    let mut cnt = 0u8;
+                    for (k, &v) in blk.iter().enumerate() {
+                        if v != 0 {
+                            idxs.push(k as u8);
+                            vals.push(v);
+                            cnt += 1;
+                        }
+                    }
+                    counts.push(cnt);
+                }
+            }
+        }
+        idxs.shrink_to_fit();
+        vals.shrink_to_fit();
+        Self {
+            ysize_blocks,
+            xsize_blocks,
+            counts,
+            idxs,
+            vals,
+        }
+    }
+
+    pub(crate) fn restore_into(&self, dst: &mut [Vec<Vec<[i32; DCT_BLOCK_SIZE]>>; 3]) {
+        let mut cursor = 0usize;
+        let mut bi = 0usize;
+        for plane in dst.iter_mut() {
+            for row in plane.iter_mut().take(self.ysize_blocks) {
+                for blk in row.iter_mut().take(self.xsize_blocks) {
+                    *blk = [0i32; DCT_BLOCK_SIZE];
+                    let cnt = self.counts[bi] as usize;
+                    bi += 1;
+                    for _ in 0..cnt {
+                        let k = self.idxs[cursor] as usize;
+                        blk[k] = self.vals[cursor];
+                        cursor += 1;
+                    }
+                }
+            }
+        }
+    }
+}
+
 impl TransformOutput {
+    /// An independently editable copy with its own memory reservation.
+    #[cfg(all(
+        feature = "std",
+        feature = "ssim2-loop",
+        feature = "__internal_recon_hook"
+    ))]
+    pub(super) fn copy_for_trial(&self, budget: Option<&Arc<MemoryBudget>>) -> Result<Self> {
+        let (width, height) = (
+            self.quant_dc[0].first().map_or(0, Vec::len),
+            self.quant_dc[0].len(),
+        );
+        let mut trial = Self::new(width, height, budget)?;
+        trial.quant_dc.clone_from(&self.quant_dc);
+        trial.quant_ac.clone_from(&self.quant_ac);
+        trial.nzeros.clone_from(&self.nzeros);
+        trial.raw_nzeros.clone_from(&self.raw_nzeros);
+        trial.float_dc.clone_from(&self.float_dc);
+        Ok(trial)
+    }
+
+    /// Lightweight AC probe workspace omitting unused `float_dc` planes.
+    #[cfg(all(
+        feature = "std",
+        feature = "ssim2-loop",
+        feature = "__internal_recon_hook"
+    ))]
+    pub(crate) fn new_ac_probe(
+        xsize_blocks: usize,
+        ysize_blocks: usize,
+        budget: Option<&Arc<MemoryBudget>>,
+    ) -> Result<Self> {
+        let n = xsize_blocks
+            .checked_mul(ysize_blocks)
+            .ok_or(Error::DimensionOverflow {
+                width: xsize_blocks,
+                height: ysize_blocks,
+                channels: 3,
+            })?;
+        let bytes = (n as u64).saturating_mul(263 * 3);
+        let _budget_guard = MemoryBudget::reserve_opt(budget, bytes)?;
+        Ok(Self {
+            quant_dc: core::array::from_fn(|_| vec![vec![0i32; xsize_blocks]; ysize_blocks]),
+            quant_ac: core::array::from_fn(|_| {
+                vec![vec![[0i32; DCT_BLOCK_SIZE]; xsize_blocks]; ysize_blocks]
+            }),
+            nzeros: core::array::from_fn(|_| vec![vec![0u8; xsize_blocks]; ysize_blocks]),
+            raw_nzeros: core::array::from_fn(|_| vec![vec![0u16; xsize_blocks]; ysize_blocks]),
+            float_dc: core::array::from_fn(|_| Vec::new()),
+            #[cfg(feature = "adaptive-rdo-polish")]
+            dc_polish: None,
+            _budget_guard,
+        })
+    }
+
     pub(crate) fn new(
         xsize_blocks: usize,
         ysize_blocks: usize,
@@ -99,8 +230,221 @@ impl TransformOutput {
             nzeros: core::array::from_fn(|_| vec![vec![0u8; xsize_blocks]; ysize_blocks]),
             raw_nzeros: core::array::from_fn(|_| vec![vec![0u16; xsize_blocks]; ysize_blocks]),
             float_dc: core::array::from_fn(|_| vec![0.0f32; n]),
+            #[cfg(feature = "adaptive-rdo-polish")]
+            dc_polish: None,
             _budget_guard,
         })
+    }
+}
+
+/// Source arithmetic shared by the frame writer, regional recode cache, and
+/// the chroma fit. The Adaptive route uses reference arithmetic for full DCTs through the 128 class.
+#[derive(Clone, Copy)]
+pub(super) enum SourceDct {
+    Native {
+        libjxl_order: bool,
+    },
+    #[cfg(feature = "std")]
+    Adaptive {
+        #[cfg(feature = "adaptive-rdo")]
+        clip_continuation: bool,
+        fused_cfl: bool,
+    },
+}
+
+impl SourceDct {
+    #[cfg(feature = "std")]
+    pub(super) const ADAPTIVE: Self = Self::Adaptive {
+        #[cfg(feature = "adaptive-rdo")]
+        clip_continuation: false,
+        fused_cfl: false,
+    };
+
+    #[cfg(feature = "adaptive-rdo")]
+    pub(super) fn continues_saturation(self) -> bool {
+        matches!(
+            self,
+            Self::Adaptive {
+                clip_continuation: true,
+                ..
+            }
+        )
+    }
+
+    #[inline]
+    pub(super) fn subtract_cfl(self, source: f32, luma: f32, factor: f32) -> f32 {
+        #[cfg(feature = "std")]
+        if matches!(
+            self,
+            Self::Adaptive {
+                fused_cfl: true,
+                ..
+            }
+        ) {
+            return (-factor).mul_add(luma, source);
+        }
+        source - factor * luma
+    }
+
+    #[inline]
+    pub(super) fn apply(
+        self,
+        plane: &[f32],
+        stride: usize,
+        bx: usize,
+        by: usize,
+        strategy: u8,
+        output: &mut [f32],
+    ) {
+        match self {
+            Self::Native { libjxl_order } => {
+                VarDctEncoder::apply_dct(plane, stride, bx, by, strategy, output, libjxl_order);
+            }
+            #[cfg(feature = "std")]
+            _ => VarDctEncoder::apply_dct(plane, stride, bx, by, strategy, output, false),
+        }
+    }
+}
+
+impl VarDctEncoder {
+    #[inline]
+    pub(super) fn source_dct(&self) -> SourceDct {
+        #[cfg(feature = "std")]
+        if self.adaptive_rdo {
+            #[cfg(feature = "adaptive-rdo")]
+            return SourceDct::Adaptive {
+                clip_continuation: study_arm("IMAZEN_JXLRDO_ADAPTIVE_CLIP").as_deref()
+                    == Some("source-v1".as_ref()),
+                fused_cfl: study_arm("IMAZEN_JXLRDO_ADAPTIVE_CFL").as_deref()
+                    == Some("source-v1".as_ref()),
+            };
+            #[cfg(not(feature = "adaptive-rdo"))]
+            return SourceDct::ADAPTIVE;
+        }
+        SourceDct::Native {
+            libjxl_order: self.profile.dct_pass_order_libjxl,
+        }
+    }
+}
+
+#[cfg(all(test, feature = "adaptive-rdo"))]
+#[test]
+fn source_cfl_keeps_the_fused_residual() {
+    let exact = SourceDct::Adaptive {
+        clip_continuation: false,
+        fused_cfl: true,
+    };
+    let bit = 2.0f32.powi(-23);
+    let (luma, factor) = (1.0 - bit, 1.0 + bit);
+    assert_eq!(
+        SourceDct::ADAPTIVE
+            .subtract_cfl(1.0, luma, factor)
+            .to_bits(),
+        0
+    );
+    assert_eq!(
+        exact.subtract_cfl(1.0, luma, factor).to_bits(),
+        (bit * bit).to_bits()
+    );
+}
+
+/// Exact source transforms for repeated quantizer candidates on one layout.
+/// Cached rows use the encoder's native coefficient order. A fresh scratch
+/// buffer still owns each candidate's destructive CfL and quantization work.
+pub(super) struct FrameDctCache {
+    planes: [Vec<f32>; 3],
+    offsets: Vec<usize>,
+    origin: (usize, usize),
+    width: usize,
+    _planes_budget: [crate::budget::BudgetGuard; 3],
+    _offset_budget: crate::budget::BudgetGuard,
+}
+
+impl FrameDctCache {
+    #[cfg(feature = "__internal_recon_hook")]
+    pub(super) fn prepare(
+        planes: [&[f32]; 3],
+        stride: usize,
+        blocks: (usize, usize),
+        layout: &AcStrategyMap,
+        dct: SourceDct,
+        budget: Option<&Arc<MemoryBudget>>,
+        stop: Option<&dyn enough::Stop>,
+    ) -> Result<Self> {
+        Self::prepare_region(planes, stride, (0, 0), blocks, layout, dct, budget, stop)
+    }
+
+    /// Cache a transform-closed region such as one AC group.
+    #[cfg(feature = "__internal_recon_hook")]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn prepare_region(
+        planes: [&[f32]; 3],
+        stride: usize,
+        origin: (usize, usize),
+        blocks: (usize, usize),
+        layout: &AcStrategyMap,
+        dct: SourceDct,
+        budget: Option<&Arc<MemoryBudget>>,
+        stop: Option<&dyn enough::Stop>,
+    ) -> Result<Self> {
+        let (width, height) = blocks;
+        let block_count = width.checked_mul(height).ok_or(Error::DimensionOverflow {
+            width,
+            height,
+            channels: 3,
+        })?;
+        let size = block_count
+            .checked_mul(DCT_BLOCK_SIZE)
+            .ok_or(Error::DimensionOverflow {
+                width,
+                height,
+                channels: 3,
+            })?;
+        let (mut offsets, offset_budget) =
+            crate::budget::try_alloc_vec::<usize>(budget, block_count)?;
+        let (a, a_budget) = crate::budget::try_alloc_vec_f32_dirty(budget, size)?;
+        let (b, b_budget) = crate::budget::try_alloc_vec_f32_dirty(budget, size)?;
+        let (c, c_budget) = crate::budget::try_alloc_vec_f32_dirty(budget, size)?;
+        let mut coefficients = [a, b, c];
+        let mut offset = 0;
+        let (x0, y0) = origin;
+        for y in 0..height {
+            crate::error::check_stop(stop)?;
+            for x in 0..width {
+                let (bx, by) = (x0 + x, y0 + y);
+                if layout.is_first(bx, by) {
+                    let count = layout.covered_blocks_x(bx, by)
+                        * layout.covered_blocks_y(bx, by)
+                        * DCT_BLOCK_SIZE;
+                    offsets[y * width + x] = offset;
+                    for (plane, output) in planes.iter().zip(&mut coefficients) {
+                        dct.apply(
+                            plane,
+                            stride,
+                            bx,
+                            by,
+                            layout.raw_strategy(bx, by),
+                            &mut output[offset..offset + count],
+                        );
+                    }
+                    offset += count;
+                }
+            }
+        }
+        debug_assert_eq!(offset, size);
+        Ok(Self {
+            planes: coefficients,
+            offsets,
+            origin,
+            width,
+            _planes_budget: [a_budget, b_budget, c_budget],
+            _offset_budget: offset_budget,
+        })
+    }
+
+    pub(super) fn copy_block(&self, channel: usize, bx: usize, by: usize, output: &mut [f32]) {
+        let offset = self.offsets[(by - self.origin.1) * self.width + bx - self.origin.0];
+        output.copy_from_slice(&self.planes[channel][offset..offset + output.len()]);
     }
 }
 
@@ -159,6 +503,7 @@ impl GroupTransformResult {
     pub fn scatter_into(self, out: &mut TransformOutput, xsize_blocks: usize) {
         let width = self.width;
         for c in 0..3 {
+            let write_float_dc = !out.float_dc[c].is_empty();
             for ly in 0..self.height {
                 let gy = self.start_by + ly;
                 let row_off = ly * width;
@@ -169,7 +514,9 @@ impl GroupTransformResult {
                     out.quant_ac[c][gy][gx] = self.quant_ac[c][i];
                     out.nzeros[c][gy][gx] = self.nzeros[c][i];
                     out.raw_nzeros[c][gy][gx] = self.raw_nzeros[c][i];
-                    out.float_dc[c][gy * xsize_blocks + gx] = self.float_dc[c][i];
+                    if write_float_dc {
+                        out.float_dc[c][gy * xsize_blocks + gx] = self.float_dc[c][i];
+                    }
                 }
             }
         }
@@ -320,6 +667,32 @@ impl VarDctEncoder {
                     dct_16x32(&block, as_array_mut(output, 0));
                 }
             }
+            RAW_STRATEGY_DCT32X8 => {
+                let mut block = uninit_buf::<256>();
+                let x0 = bx * BLOCK_DIM;
+                for dy in 0..32 {
+                    let src = (by * BLOCK_DIM + dy) * stride + x0;
+                    block[dy * 8..dy * 8 + 8].copy_from_slice(&channel_data[src..src + 8]);
+                }
+                if dct_order_libjxl {
+                    dct_32x8_lj(&block, as_array_mut(output, 0));
+                } else {
+                    dct_32x8(&block, as_array_mut(output, 0));
+                }
+            }
+            RAW_STRATEGY_DCT8X32 => {
+                let mut block = uninit_buf::<256>();
+                let x0 = bx * BLOCK_DIM;
+                for dy in 0..8 {
+                    let src = (by * BLOCK_DIM + dy) * stride + x0;
+                    block[dy * 32..dy * 32 + 32].copy_from_slice(&channel_data[src..src + 32]);
+                }
+                if dct_order_libjxl {
+                    dct_8x32_lj(&block, as_array_mut(output, 0));
+                } else {
+                    dct_8x32(&block, as_array_mut(output, 0));
+                }
+            }
             RAW_STRATEGY_DCT64X64 => {
                 let mut block = uninit_buf::<4096>();
                 let x0 = bx * BLOCK_DIM;
@@ -357,6 +730,45 @@ impl VarDctEncoder {
                     dct_32x64_lj(&block, &mut output[..2048]);
                 } else {
                     dct_32x64(&block, &mut output[..2048]);
+                }
+            }
+            RAW_STRATEGY_DCT128X128 => {
+                let mut block = vec![0.0f32; 16384];
+                let x0 = bx * BLOCK_DIM;
+                for dy in 0..128 {
+                    let src = (by * BLOCK_DIM + dy) * stride + x0;
+                    block[dy * 128..dy * 128 + 128].copy_from_slice(&channel_data[src..src + 128]);
+                }
+                if dct_order_libjxl {
+                    dct_128x128_lj(&block, &mut output[..16384]);
+                } else {
+                    dct_128x128(&block, &mut output[..16384]);
+                }
+            }
+            RAW_STRATEGY_DCT128X64 => {
+                let mut block = vec![0.0f32; 8192];
+                let x0 = bx * BLOCK_DIM;
+                for dy in 0..128 {
+                    let src = (by * BLOCK_DIM + dy) * stride + x0;
+                    block[dy * 64..dy * 64 + 64].copy_from_slice(&channel_data[src..src + 64]);
+                }
+                if dct_order_libjxl {
+                    dct_128x64_lj(&block, &mut output[..8192]);
+                } else {
+                    dct_128x64(&block, &mut output[..8192]);
+                }
+            }
+            RAW_STRATEGY_DCT64X128 => {
+                let mut block = vec![0.0f32; 8192];
+                let x0 = bx * BLOCK_DIM;
+                for dy in 0..64 {
+                    let src = (by * BLOCK_DIM + dy) * stride + x0;
+                    block[dy * 128..dy * 128 + 128].copy_from_slice(&channel_data[src..src + 128]);
+                }
+                if dct_order_libjxl {
+                    dct_64x128_lj(&block, &mut output[..8192]);
+                } else {
+                    dct_64x128(&block, &mut output[..8192]);
                 }
             }
             RAW_STRATEGY_AFV0 | RAW_STRATEGY_AFV1 | RAW_STRATEGY_AFV2 | RAW_STRATEGY_AFV3 => {
@@ -398,6 +810,48 @@ impl VarDctEncoder {
         end_bx: usize,
         result: &mut GroupTransformResult,
     ) {
+        self.transform_blocks_into_with_rdoq(
+            xyb_x,
+            xyb_y,
+            xyb_b,
+            padded_width,
+            xsize_blocks,
+            params,
+            quant_field,
+            cfl_map,
+            ac_strategy,
+            start_by,
+            end_by,
+            start_bx,
+            end_bx,
+            None,
+            result,
+            None,
+            None,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn transform_blocks_into_with_rdoq(
+        &self,
+        xyb_x: &[f32],
+        xyb_y: &[f32],
+        xyb_b: &[f32],
+        padded_width: usize,
+        xsize_blocks: usize,
+        params: &DistanceParams,
+        quant_field: &[u8],
+        cfl_map: &CflMap,
+        ac_strategy: &AcStrategyMap,
+        start_by: usize,
+        end_by: usize,
+        start_bx: usize,
+        end_bx: usize,
+        ac_rdoq: Option<super::tuning_policy::AcRdoqConfig>,
+        result: &mut GroupTransformResult,
+        cache: Option<&FrameDctCache>,
+        initial_luma_bands: Option<&super::ac_trellis::luma_band::Plan>,
+    ) {
         let yoff = start_by;
         let xoff = start_bx;
         let width = result.width;
@@ -421,6 +875,14 @@ impl VarDctEncoder {
         // W45-RECON part 15: libjxl `ComputeScaledDCT` storage-row-first
         // pass order (see `dct/*_lj` wrappers).
         let strict_dct_order = self.profile.dct_pass_order_libjxl;
+        let source_dct = self.source_dct();
+        #[cfg(feature = "adaptive-rdo")]
+        let mut clip = super::adaptive_rdo::clip_continuation::ClipScratch::default();
+        #[cfg(feature = "adaptive-rdo")]
+        let allow_clip_continuation = !self.adaptive_rdo
+            || super::adaptive_rdo::policy::OperatingPolicy::resolve_adaptive()
+                .budgets
+                .clip_continuation;
         let x_qm_mul = if strict_qm_hoist {
             1.25f32.powi(params.x_qm_scale as i32 - 2)
         } else {
@@ -432,19 +894,29 @@ impl VarDctEncoder {
             jxl_simd::fast_powf(1.25, params.b_qm_scale as f32 - 2.0)
         };
 
-        // Pre-allocate scratch buffers for DCT coefficients (max DCT64x64 = 4096)
-        const MAX_BLOCK_SIZE: usize = 4096;
+        // Pre-allocate scratch buffers for DCT coefficients (max DCT128x128 = 16384)
+        const MAX_BLOCK_SIZE: usize = 16384;
         let mut dct_scratch: [Vec<f32>; 3] =
             core::array::from_fn(|_| jxl_simd::vec_f32_dirty(MAX_BLOCK_SIZE));
 
         // Pre-compute zigzag orders for error diffusion (avoids per-block Vec allocation).
-        // Index by (cx, cy) pair. Only 7 distinct pairs across all strategies.
         use super::coeff_order::natural_coeff_order;
         let zigzag_cache: Vec<(usize, usize, Vec<u32>)> = if self.error_diffusion {
-            [(1, 1), (2, 1), (2, 2), (4, 2), (4, 4), (8, 4), (8, 8)]
-                .iter()
-                .map(|&(cx, cy)| (cx, cy, natural_coeff_order(cx, cy)))
-                .collect()
+            [
+                (1, 1),
+                (2, 1),
+                (2, 2),
+                (4, 1),
+                (4, 2),
+                (4, 4),
+                (8, 4),
+                (8, 8),
+                (16, 8),
+                (16, 16),
+            ]
+            .iter()
+            .map(|&(cx, cy)| (cx, cy, natural_coeff_order(cx, cy)))
+            .collect()
         } else {
             Vec::new()
         };
@@ -457,10 +929,15 @@ impl VarDctEncoder {
 
         // Scratch buffer for large-block SIMD quantization flat output (reused per block)
         let mut quant_flat_scratch = vec![0i32; MAX_BLOCK_SIZE];
+        let mut rdoq_nz_scratch: Vec<(u16, f32, i32)> = if ac_rdoq.is_some() {
+            Vec::with_capacity(64)
+        } else {
+            Vec::new()
+        };
         // Scratch buffers for multi-block nzeros counting (reused per block)
         let mut nz_full_block_scratch = vec![0i32; MAX_BLOCK_SIZE];
-        // Max flat_nz size: for DCT64x64, covered = 8×8, flat_len = 7*width+8
-        let mut nz_flat_scratch = vec![0u8; 7 * width + 8];
+        // Max flat_nz size: for DCT128x128, covered = 16×16, flat_len = 15*width+16
+        let mut nz_flat_scratch = vec![0u8; 15 * width + 16];
 
         // Env-dump probes are per-process constants for the duration of an
         // encode; reading them per block paid ~45M Ir of getenv at 1 MP.
@@ -507,16 +984,39 @@ impl VarDctEncoder {
                 // Alias for readability — dct_coeffs[c] is dct_scratch[c][..size]
                 let dct_coeffs = &mut dct_scratch;
 
+                #[cfg(feature = "adaptive-rdo")]
+                let clip_block = super::adaptive_rdo::clip_continuation::Block {
+                    origin: (bx, by),
+                    raw: raw_strategy,
+                    quant: quant_field[by * xsize_blocks + bx],
+                    params,
+                };
+                #[cfg(feature = "adaptive-rdo")]
+                let continued = allow_clip_continuation
+                    && source_dct.continues_saturation()
+                    && clip.prepare(&clip_block, channels[1], padded_width);
+
                 // ── Step 1: DCT Y channel ──────────────────────────────────
-                Self::apply_dct(
-                    channels[1],
-                    padded_width,
-                    bx,
-                    by,
-                    raw_strategy,
-                    &mut dct_coeffs[1],
-                    strict_dct_order,
-                );
+                #[cfg(feature = "adaptive-rdo")]
+                if continued {
+                    clip.apply(&clip_block, channels[1], padded_width, &mut dct_coeffs[1]);
+                }
+                #[cfg(feature = "adaptive-rdo")]
+                let y_ready = continued;
+                #[cfg(not(feature = "adaptive-rdo"))]
+                let y_ready = false;
+                if let Some(cache) = cache.filter(|_| !y_ready) {
+                    cache.copy_block(1, bx, by, &mut dct_coeffs[1][..size]);
+                } else if !y_ready {
+                    source_dct.apply(
+                        channels[1],
+                        padded_width,
+                        bx,
+                        by,
+                        raw_strategy,
+                        &mut dct_coeffs[1],
+                    );
+                }
 
                 // ── Step 2: Extract Y DC (before roundtrip quantization) ───
                 // Inlined instead of using extract_dc to avoid borrow conflict.
@@ -527,7 +1027,7 @@ impl VarDctEncoder {
                 // `reconstruct.rs` so encoder-side buttloop dequant cancels.
                 {
                     let dc_mul = (1u32 << params.extra_dc_precision) as f32;
-                    let inv_factor = INV_DC_QUANT[1] * params.scale_dc * dc_mul;
+                    let inv_factor = params.inv_dc_quant[1] * params.scale_dc * dc_mul;
                     match raw_strategy {
                         0 => {
                             #[cfg(feature = "debug-dc")]
@@ -657,6 +1157,24 @@ impl VarDctEncoder {
                                 }
                             }
                         }
+                        RAW_STRATEGY_DCT32X8 => {
+                            // DCT32X8: 4 block rows × 1 block col, returns 4 DC values
+                            let dcs = dc_from_dct_32x8(as_array_ref::<256>(&dct_coeffs[1], 0));
+                            for iy in 0..4 {
+                                float_dc[1][(by - yoff + iy) * width + (bx - xoff)] = dcs[iy];
+                                let qdc = (dcs[iy] * inv_factor).round() as i32;
+                                quant_dc[1][(by - yoff + iy) * width + (bx - xoff)] = qdc;
+                            }
+                        }
+                        RAW_STRATEGY_DCT8X32 => {
+                            // DCT8X32: 1 block row × 4 block cols, returns 4 DC values
+                            let dcs = dc_from_dct_8x32(as_array_ref::<256>(&dct_coeffs[1], 0));
+                            for ix in 0..4 {
+                                float_dc[1][(by - yoff) * width + (bx - xoff + ix)] = dcs[ix];
+                                let qdc = (dcs[ix] * inv_factor).round() as i32;
+                                quant_dc[1][(by - yoff) * width + (bx - xoff + ix)] = qdc;
+                            }
+                        }
                         RAW_STRATEGY_DCT64X64 => {
                             // DCT64X64: 8×8 blocks, returns 64 DC values in row-major 8x8
                             let dcs = dc_from_dct_64x64(&dct_coeffs[1]);
@@ -701,6 +1219,39 @@ impl VarDctEncoder {
                                 }
                             }
                         }
+                        RAW_STRATEGY_DCT128X128 => {
+                            let dcs = dc_from_dct_128x128(&dct_coeffs[1]);
+                            for iy in 0..16 {
+                                for ix in 0..16 {
+                                    float_dc[1][(by - yoff + iy) * width + (bx - xoff + ix)] =
+                                        dcs[iy * 16 + ix];
+                                    let qdc = (dcs[iy * 16 + ix] * inv_factor).round() as i32;
+                                    quant_dc[1][(by - yoff + iy) * width + (bx - xoff + ix)] = qdc;
+                                }
+                            }
+                        }
+                        RAW_STRATEGY_DCT128X64 => {
+                            let dcs = dc_from_dct_128x64(&dct_coeffs[1]);
+                            for iy in 0..16 {
+                                for ix in 0..8 {
+                                    float_dc[1][(by - yoff + iy) * width + (bx - xoff + ix)] =
+                                        dcs[iy * 8 + ix];
+                                    let qdc = (dcs[iy * 8 + ix] * inv_factor).round() as i32;
+                                    quant_dc[1][(by - yoff + iy) * width + (bx - xoff + ix)] = qdc;
+                                }
+                            }
+                        }
+                        RAW_STRATEGY_DCT64X128 => {
+                            let dcs = dc_from_dct_64x128(&dct_coeffs[1]);
+                            for iy in 0..8 {
+                                for ix in 0..16 {
+                                    float_dc[1][(by - yoff + iy) * width + (bx - xoff + ix)] =
+                                        dcs[iy * 16 + ix];
+                                    let qdc = (dcs[iy * 16 + ix] * inv_factor).round() as i32;
+                                    quant_dc[1][(by - yoff + iy) * width + (bx - xoff + ix)] = qdc;
+                                }
+                            }
+                        }
                         RAW_STRATEGY_DCT4X8 => {
                             let dc = dc_from_dct_4x8_full(as_array_ref::<64>(&dct_coeffs[1], 0));
                             float_dc[1][(by - yoff) * width + (bx - xoff)] = dc;
@@ -740,15 +1291,23 @@ impl VarDctEncoder {
                 // libjxl DCTs all 3 channels before running AdjustQuantBlockAC.
                 // X/B coefficients here are pre-CfL (CfL subtraction happens later in Step 6).
                 for &c in &[0usize, 2] {
-                    Self::apply_dct(
-                        channels[c],
-                        padded_width,
-                        bx,
-                        by,
-                        raw_strategy,
-                        &mut dct_coeffs[c],
-                        strict_dct_order,
-                    );
+                    #[cfg(feature = "adaptive-rdo")]
+                    if c == 2 && continued {
+                        clip.apply(&clip_block, channels[c], padded_width, &mut dct_coeffs[c]);
+                        continue;
+                    }
+                    if let Some(cache) = cache {
+                        cache.copy_block(c, bx, by, &mut dct_coeffs[c][..size]);
+                    } else {
+                        source_dct.apply(
+                            channels[c],
+                            padded_width,
+                            bx,
+                            by,
+                            raw_strategy,
+                            &mut dct_coeffs[c],
+                        );
+                    }
                 }
 
                 // W45-RECON part 14: snapshot pre-quant Y for the
@@ -791,6 +1350,19 @@ impl VarDctEncoder {
                 // W45-RECON part 14: strict uses libjxl's f32-generated
                 // InvDequantMatrix/DequantMatrix tables + multiply order.
                 let strict_qm = self.profile.quant_weights_libjxl;
+                #[cfg(feature = "std")]
+                let adaptive_ac = self.adaptive_rdo && !self.error_diffusion;
+                #[cfg(not(feature = "std"))]
+                let adaptive_ac = false;
+                let adaptive_weights = |channel| {
+                    adaptive_ac.then(|| {
+                        super::quant::dequant_weights_for(
+                            params.custom_dequant.as_deref(),
+                            raw_strategy as usize,
+                            channel,
+                        )
+                    })
+                };
                 let mut thresholds_y;
                 let qac;
                 let quant_final_i32: i32;
@@ -799,7 +1371,11 @@ impl VarDctEncoder {
                 {
                     let quant_idx = by * xsize_blocks + bx;
                     let mut quant_int = quant_field[quant_idx] as i32;
-                    if self.profile.adjust_quant_ac {
+                    let run_aqba = !adaptive_ac
+                        && self.profile.adjust_quant_ac
+                        && !(self.lossy_tuning == crate::api::LossyTuning::Ssim2
+                            && super::tuning_policy::ssim2_knobs().disable_aqba);
+                    if run_aqba {
                         // effort >= Hare: run AdjustQuantBlockAC for all 3 channels
                         let orig_qac = params.scale * quant_int as f32;
                         thresholds_y = self.profile.adjust_thresholds;
@@ -828,7 +1404,11 @@ impl VarDctEncoder {
                             let weights_c = if strict_qm {
                                 super::quant::inv_dequant_matrix_lj(raw_strategy as usize, c)
                             } else {
-                                super::quant::quant_weights(raw_strategy as usize, c)
+                                super::quant::quant_weights_for(
+                                    params.custom_dequant.as_deref(),
+                                    raw_strategy as usize,
+                                    c,
+                                )
                             };
                             #[cfg(feature = "investigate-adjust-quant-block-ac")]
                             let _orig_quant_c = quant_c;
@@ -904,6 +1484,16 @@ impl VarDctEncoder {
                         // effort < Hare: fixed thresholds, no per-block adjustment
                         // (enc_group.cc:358-363)
                         thresholds_y = self.profile.fixed_thresholds_y;
+                        #[cfg(feature = "std")]
+                        if adaptive_ac {
+                            thresholds_y = super::adaptive_rdo::ac_quant::thresholds(
+                                1,
+                                cx,
+                                cy,
+                                params.distance,
+                                1.0,
+                            );
+                        }
                     }
                     qac = params.scale * quant_int as f32;
                     quant_final_i32 = quant_int;
@@ -919,7 +1509,11 @@ impl VarDctEncoder {
                     let weights = if strict_qm {
                         super::quant::inv_dequant_matrix_lj(raw_strategy as usize, c)
                     } else {
-                        super::quant::quant_weights(raw_strategy as usize, c)
+                        super::quant::quant_weights_for(
+                            params.custom_dequant.as_deref(),
+                            raw_strategy as usize,
+                            c,
+                        )
                     };
                     #[cfg(feature = "std")]
                     if coeff_in_dump_enabled && bx == 41 && by == 0 {
@@ -952,7 +1546,16 @@ impl VarDctEncoder {
                     } else {
                         None
                     };
-                    Self::quantize_ac_block(
+                    let planned_band =
+                        initial_luma_bands.and_then(|plan| plan.harmonics_at(bx, by, raw_strategy));
+                    if let Some(harmonics) = planned_band {
+                        super::ac_trellis::luma_band::zero_outside(
+                            &mut dct_coeffs[c],
+                            (cx, cy),
+                            harmonics,
+                        );
+                    }
+                    Self::quantize_ac_block_with_rdoq(
                         &dct_coeffs[c],
                         weights,
                         qac,
@@ -978,7 +1581,20 @@ impl VarDctEncoder {
                         },
                         &mut quant_flat_scratch,
                         strict_qm,
+                        c,
+                        ac_rdoq,
+                        adaptive_weights(c),
+                        &mut rdoq_nz_scratch,
                     );
+                    if let Some(harmonics) = planned_band {
+                        super::ac_trellis::luma_band::zero_scattered_luma(
+                            &mut quant_ac[c],
+                            width,
+                            (bx - xoff, by - yoff),
+                            (covered_x, covered_y),
+                            harmonics,
+                        );
+                    }
                 }
 
                 // ── Step 4: Dequantize Y back (AdjustQuantBias roundtrip) ──
@@ -992,7 +1608,11 @@ impl VarDctEncoder {
                     let weights = if strict_qm {
                         super::quant::dequant_matrix_lj(raw_strategy as usize, 1)
                     } else {
-                        super::quant::quant_weights(raw_strategy as usize, 1)
+                        super::quant::quant_weights_for(
+                            params.custom_dequant.as_deref(),
+                            raw_strategy as usize,
+                            1,
+                        )
                     };
                     let qm_weights = if strict_qm {
                         super::quant::inv_dequant_matrix_lj(raw_strategy as usize, 1)
@@ -1078,8 +1698,8 @@ impl VarDctEncoder {
                         let xr = &mut dc_x[0][row_off..row_off + block_width];
                         let br = &mut dc_b[0][row_off..row_off + block_width];
                         for x in x_start..block_width {
-                            xr[x] -= x_factor * yr[x];
-                            br[x] -= b_factor * yr[x];
+                            xr[x] = source_dct.subtract_cfl(xr[x], yr[x], x_factor);
+                            br[x] = source_dct.subtract_cfl(br[x], yr[x], b_factor);
                         }
                     }
                 }
@@ -1090,8 +1710,8 @@ impl VarDctEncoder {
                 // `nl_dc` gate (see Step 2 comment for full ref).
                 let dc_mul = (1u32 << params.extra_dc_precision) as f32;
                 for &c in &[0usize, 2] {
-                    let dc_cfl_factor = if c == 2 { 0.5f32 } else { 0.0f32 };
-                    let inv_factor = INV_DC_QUANT[c] * params.scale_dc * dc_mul;
+                    let dc_cfl_factor = params.dc_cfl_factor(c);
+                    let inv_factor = params.inv_dc_quant[c] * params.scale_dc * dc_mul;
                     let qm_multiplier = if c == 0 {
                         x_qm_mul
                     } else if c == 2 {
@@ -1222,6 +1842,26 @@ impl VarDctEncoder {
                                 }
                             }
                         }
+                        RAW_STRATEGY_DCT32X8 => {
+                            let dcs = dc_from_dct_32x8(as_array_ref::<256>(&dct_coeffs[c], 0));
+                            for iy in 0..4 {
+                                float_dc[c][(by - yoff + iy) * width + (bx - xoff)] = dcs[iy];
+                                let y_dc =
+                                    quant_dc[1][(by - yoff + iy) * width + (bx - xoff)] as f32;
+                                quant_dc[c][(by - yoff + iy) * width + (bx - xoff)] =
+                                    (dcs[iy] * inv_factor - y_dc * dc_cfl_factor).round() as i32;
+                            }
+                        }
+                        RAW_STRATEGY_DCT8X32 => {
+                            let dcs = dc_from_dct_8x32(as_array_ref::<256>(&dct_coeffs[c], 0));
+                            for ix in 0..4 {
+                                float_dc[c][(by - yoff) * width + (bx - xoff + ix)] = dcs[ix];
+                                let y_dc =
+                                    quant_dc[1][(by - yoff) * width + (bx - xoff + ix)] as f32;
+                                quant_dc[c][(by - yoff) * width + (bx - xoff + ix)] =
+                                    (dcs[ix] * inv_factor - y_dc * dc_cfl_factor).round() as i32;
+                            }
+                        }
                         RAW_STRATEGY_DCT64X64 => {
                             let dcs = dc_from_dct_64x64(&dct_coeffs[c]);
                             for iy in 0..8 {
@@ -1281,6 +1921,51 @@ impl VarDctEncoder {
                                 }
                             }
                         }
+                        RAW_STRATEGY_DCT128X128 => {
+                            let dcs = dc_from_dct_128x128(&dct_coeffs[c]);
+                            for iy in 0..16 {
+                                for ix in 0..16 {
+                                    float_dc[c][(by - yoff + iy) * width + (bx - xoff + ix)] =
+                                        dcs[iy * 16 + ix];
+                                    let y_dc = quant_dc[1]
+                                        [(by - yoff + iy) * width + (bx - xoff + ix)]
+                                        as f32;
+                                    quant_dc[c][(by - yoff + iy) * width + (bx - xoff + ix)] =
+                                        (dcs[iy * 16 + ix] * inv_factor - y_dc * dc_cfl_factor)
+                                            .round() as i32;
+                                }
+                            }
+                        }
+                        RAW_STRATEGY_DCT128X64 => {
+                            let dcs = dc_from_dct_128x64(&dct_coeffs[c]);
+                            for iy in 0..16 {
+                                for ix in 0..8 {
+                                    float_dc[c][(by - yoff + iy) * width + (bx - xoff + ix)] =
+                                        dcs[iy * 8 + ix];
+                                    let y_dc = quant_dc[1]
+                                        [(by - yoff + iy) * width + (bx - xoff + ix)]
+                                        as f32;
+                                    quant_dc[c][(by - yoff + iy) * width + (bx - xoff + ix)] =
+                                        (dcs[iy * 8 + ix] * inv_factor - y_dc * dc_cfl_factor)
+                                            .round() as i32;
+                                }
+                            }
+                        }
+                        RAW_STRATEGY_DCT64X128 => {
+                            let dcs = dc_from_dct_64x128(&dct_coeffs[c]);
+                            for iy in 0..8 {
+                                for ix in 0..16 {
+                                    float_dc[c][(by - yoff + iy) * width + (bx - xoff + ix)] =
+                                        dcs[iy * 16 + ix];
+                                    let y_dc = quant_dc[1]
+                                        [(by - yoff + iy) * width + (bx - xoff + ix)]
+                                        as f32;
+                                    quant_dc[c][(by - yoff + iy) * width + (bx - xoff + ix)] =
+                                        (dcs[iy * 16 + ix] * inv_factor - y_dc * dc_cfl_factor)
+                                            .round() as i32;
+                                }
+                            }
+                        }
                         RAW_STRATEGY_DCT4X8 => {
                             let dc = dc_from_dct_4x8_full(as_array_ref::<64>(&dct_coeffs[c], 0));
                             float_dc[c][(by - yoff) * width + (bx - xoff)] = dc;
@@ -1325,10 +2010,26 @@ impl VarDctEncoder {
                     // libjxl uses [0.58, 0.62, 0.62, 0.62] for X/B channels
                     // (different from libjxl-tiny's per-channel adjustments)
                     let thresholds_xb = Self::default_thresholds(c, covered_x, covered_y);
+                    #[cfg(feature = "std")]
+                    let thresholds_xb = if adaptive_ac {
+                        super::adaptive_rdo::ac_quant::thresholds(
+                            c,
+                            cx,
+                            cy,
+                            params.distance,
+                            qm_multiplier,
+                        )
+                    } else {
+                        thresholds_xb
+                    };
                     let weights = if strict_qm {
                         super::quant::inv_dequant_matrix_lj(raw_strategy as usize, c)
                     } else {
-                        super::quant::quant_weights(raw_strategy as usize, c)
+                        super::quant::quant_weights_for(
+                            params.custom_dequant.as_deref(),
+                            raw_strategy as usize,
+                            c,
+                        )
                     };
                     #[cfg(feature = "std")]
                     if coeff_in_dump_enabled && bx == 41 && by == 0 {
@@ -1361,7 +2062,7 @@ impl VarDctEncoder {
                     } else {
                         None
                     };
-                    Self::quantize_ac_block(
+                    Self::quantize_ac_block_with_rdoq(
                         &dct_coeffs[c],
                         weights,
                         qac,
@@ -1387,6 +2088,10 @@ impl VarDctEncoder {
                         },
                         &mut quant_flat_scratch,
                         strict_qm,
+                        c,
+                        ac_rdoq,
+                        adaptive_weights(c),
+                        &mut rdoq_nz_scratch,
                     );
                 }
 
@@ -1613,6 +2318,7 @@ impl VarDctEncoder {
     ///
     /// See [`super::region_source`] module docs for the chunk-8b
     /// scope and the list of remaining whole-image consumers.
+    #[cfg(any(feature = "rate-control", feature = "__pre_quantized"))]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn transform_and_quantize_with_source(
         &self,
@@ -1625,9 +2331,37 @@ impl VarDctEncoder {
         ac_strategy: &AcStrategyMap,
         stop: Option<&dyn enough::Stop>,
     ) -> Result<TransformOutput> {
+        self.transform_and_quantize_with_source_rdoq(
+            source,
+            xsize_blocks,
+            ysize_blocks,
+            params,
+            quant_field,
+            cfl_map,
+            ac_strategy,
+            None,
+            None,
+            stop,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::vardct) fn transform_and_quantize_with_source_rdoq(
+        &self,
+        source: &dyn super::region_source::XybRegionSource,
+        xsize_blocks: usize,
+        ysize_blocks: usize,
+        params: &DistanceParams,
+        quant_field: &mut [u8],
+        cfl_map: &CflMap,
+        ac_strategy: &AcStrategyMap,
+        ac_rdoq: Option<super::tuning_policy::AcRdoqConfig>,
+        initial_luma_bands: Option<&super::ac_trellis::luma_band::Plan>,
+        stop: Option<&dyn enough::Stop>,
+    ) -> Result<TransformOutput> {
         let padded_width = source.padded_width();
         let (xyb_x, xyb_y, xyb_b) = source.xyb_full();
-        let out = self.transform_and_quantize(
+        let out = self.transform_and_quantize_rdoq(
             xyb_x,
             xyb_y,
             xyb_b,
@@ -1638,8 +2372,18 @@ impl VarDctEncoder {
             quant_field,
             cfl_map,
             ac_strategy,
+            ac_rdoq,
+            initial_luma_bands,
             stop,
         )?;
+        #[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
+        if let Some(bands) = initial_luma_bands
+            && std::env::var_os("IMAZEN_JXLRDO_DC_ENTROPY_REFIT_TRACE").as_deref()
+                == Some("1".as_ref())
+        {
+            let checked = bands.verify(ac_strategy, &out.quant_ac[1])?;
+            eprintln!("layout_luma_band scalar_checked_owners={checked}");
+        }
         // W44-112 Layer-1.5 hook: capture the post-production quant_field
         // (after AdjustQuantBlockAC second-application) + the `DistanceParams`
         // used by production. Compared against the buttloop's internal
@@ -1679,6 +2423,40 @@ impl VarDctEncoder {
         quant_field: &mut [u8],
         cfl_map: &CflMap,
         ac_strategy: &AcStrategyMap,
+        stop: Option<&dyn enough::Stop>,
+    ) -> Result<TransformOutput> {
+        self.transform_and_quantize_rdoq(
+            xyb_x,
+            xyb_y,
+            xyb_b,
+            padded_width,
+            xsize_blocks,
+            ysize_blocks,
+            params,
+            quant_field,
+            cfl_map,
+            ac_strategy,
+            None,
+            None,
+            stop,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::vardct) fn transform_and_quantize_rdoq(
+        &self,
+        xyb_x: &[f32],
+        xyb_y: &[f32],
+        xyb_b: &[f32],
+        padded_width: usize,
+        xsize_blocks: usize,
+        ysize_blocks: usize,
+        params: &DistanceParams,
+        quant_field: &mut [u8],
+        cfl_map: &CflMap,
+        ac_strategy: &AcStrategyMap,
+        ac_rdoq: Option<super::tuning_policy::AcRdoqConfig>,
+        initial_luma_bands: Option<&super::ac_trellis::luma_band::Plan>,
         stop: Option<&dyn enough::Stop>,
     ) -> Result<TransformOutput> {
         let mut out = TransformOutput::new(xsize_blocks, ysize_blocks, self.budget.as_ref())?;
@@ -1728,7 +2506,7 @@ impl VarDctEncoder {
             let height = end_by - start_by;
 
             let mut result = GroupTransformResult::new(start_bx, start_by, width, height);
-            self.transform_blocks_into(
+            self.transform_blocks_into_with_rdoq(
                 xyb_x,
                 xyb_y,
                 xyb_b,
@@ -1742,7 +2520,10 @@ impl VarDctEncoder {
                 end_by,
                 start_bx,
                 end_bx,
+                ac_rdoq,
                 &mut result,
+                None,
+                initial_luma_bands,
             );
             // W44-27: flush worker thread's AdjustQuantBlockAC firing
             // counts to the global aggregate before this rayon task
@@ -1820,6 +2601,76 @@ impl VarDctEncoder {
         out: &mut TransformOutput,
         stop: Option<&dyn enough::Stop>,
     ) {
+        self.transform_and_quantize_into_rdoq(
+            xyb_x,
+            xyb_y,
+            xyb_b,
+            padded_width,
+            xsize_blocks,
+            ysize_blocks,
+            params,
+            quant_field,
+            cfl_map,
+            ac_strategy,
+            out,
+            None,
+            stop,
+        );
+    }
+
+    #[allow(dead_code, clippy::too_many_arguments)]
+    pub(crate) fn transform_and_quantize_into_rdoq(
+        &self,
+        xyb_x: &[f32],
+        xyb_y: &[f32],
+        xyb_b: &[f32],
+        padded_width: usize,
+        xsize_blocks: usize,
+        ysize_blocks: usize,
+        params: &DistanceParams,
+        quant_field: &mut [u8],
+        cfl_map: &CflMap,
+        ac_strategy: &AcStrategyMap,
+        out: &mut TransformOutput,
+        ac_rdoq: Option<super::tuning_policy::AcRdoqConfig>,
+        stop: Option<&dyn enough::Stop>,
+    ) {
+        self.transform_and_quantize_cached(
+            xyb_x,
+            xyb_y,
+            xyb_b,
+            padded_width,
+            xsize_blocks,
+            ysize_blocks,
+            params,
+            quant_field,
+            cfl_map,
+            ac_strategy,
+            out,
+            ac_rdoq,
+            None,
+            stop,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn transform_and_quantize_cached(
+        &self,
+        xyb_x: &[f32],
+        xyb_y: &[f32],
+        xyb_b: &[f32],
+        padded_width: usize,
+        xsize_blocks: usize,
+        ysize_blocks: usize,
+        params: &DistanceParams,
+        quant_field: &mut [u8],
+        cfl_map: &CflMap,
+        ac_strategy: &AcStrategyMap,
+        out: &mut TransformOutput,
+        ac_rdoq: Option<super::tuning_policy::AcRdoqConfig>,
+        cache: Option<&FrameDctCache>,
+        stop: Option<&dyn enough::Stop>,
+    ) {
         let xsize_groups = div_ceil(xsize_blocks, GROUP_DIM_IN_BLOCKS);
         let ysize_groups = div_ceil(ysize_blocks, GROUP_DIM_IN_BLOCKS);
         let num_groups = xsize_groups * ysize_groups;
@@ -1859,7 +2710,7 @@ impl VarDctEncoder {
             let height = end_by - start_by;
 
             let mut result = GroupTransformResult::new(start_bx, start_by, width, height);
-            self.transform_blocks_into(
+            self.transform_blocks_into_with_rdoq(
                 xyb_x,
                 xyb_y,
                 xyb_b,
@@ -1873,7 +2724,10 @@ impl VarDctEncoder {
                 end_by,
                 start_bx,
                 end_bx,
+                ac_rdoq,
                 &mut result,
+                cache,
+                None,
             );
             // W44-27 parity: flush worker thread's AdjustQuantBlockAC firing
             // counts to the global aggregate before this rayon task returns,
@@ -1951,5 +2805,33 @@ mod budget_tests {
             r2.is_err(),
             "two concurrently-live TransformOutputs must exceed a 1.5x cap"
         );
+    }
+}
+
+#[cfg(all(test, feature = "adaptive-rdo"))]
+#[test]
+fn adaptive_source_dct_round_trips_through_native_inverse() {
+    use super::ac_strategy::{COVERED_X, COVERED_Y, NUM_RAW_STRATEGIES, apply_idct_for_strategy};
+    // The adaptive path shares the native forward transforms; every VarDCT
+    // geometry must invert through the native inverse with the same layout.
+    for raw in 0..NUM_RAW_STRATEGIES as u8 {
+        let (w, h) = (COVERED_X[raw as usize] * 8, COVERED_Y[raw as usize] * 8);
+        let stride = w + 13;
+        let plane: Vec<f32> = (0..stride * h)
+            .map(|i| ((i * 37 + (i / stride) * 11) % 97) as f32 / 97.0 - 0.4)
+            .collect();
+        let mut coeffs = vec![0.0f32; w * h];
+        let mut pixels = vec![0.0f32; w * h];
+        let mut native = vec![0.0f32; w * h];
+        SourceDct::ADAPTIVE.apply(&plane, stride, 0, 0, raw, &mut coeffs);
+        VarDctEncoder::apply_dct(&plane, stride, 0, 0, raw, &mut native, false);
+        assert_eq!(coeffs, native, "raw={raw}");
+        apply_idct_for_strategy(raw, &coeffs, &mut pixels, false);
+        let err = pixels
+            .iter()
+            .enumerate()
+            .map(|(i, v)| (v - plane[(i / w) * stride + i % w]).abs())
+            .fold(0.0f32, f32::max);
+        assert!(err < 1e-5, "raw={raw} {w}x{h} round-trip error {err:e}");
     }
 }

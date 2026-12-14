@@ -128,7 +128,7 @@ fn requested_progressive_schedule_reaches_low_effort_frames() {
                     for (progressive, wanted) in [
                         (ProgressiveMode::Single, 1),
                         (ProgressiveMode::QuantizedAcFullAc, 2),
-                        (ProgressiveMode::DcVlfLfAc, 3),
+                        (ProgressiveMode::Quantized3Pass, 3),
                     ] {
                         let bytes = encode(
                             &base.clone().with_progressive(progressive),

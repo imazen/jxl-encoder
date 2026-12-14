@@ -956,6 +956,67 @@ pub fn write_learned_context_tree(
     write_learned_context_tree_inner(&tokens, writer, code_params)
 }
 
+/// Race tree entropy on the fixed tree tokens, as in the ExtraSlow writer.
+/// Candidate selection follows the reference entropy-writer policy.
+#[cfg(feature = "adaptive-rdo")]
+pub(super) fn write_raced_context_tree(
+    tree_tokens: &[(u32, u32)],
+    budget: Option<&alloc::sync::Arc<crate::budget::MemoryBudget>>,
+    stop: Option<&dyn enough::Stop>,
+    writer: &mut BitWriter,
+) -> Result<()> {
+    use crate::entropy_coding::encode::{
+        PrefixClustering, build_entropy_code_from_token_groups_with_clustering, copy_bits,
+        extraslow_refine, write_entropy_code_ans_with_context_map, write_tokens_ans,
+    };
+    let tokens: Vec<_> = tree_tokens
+        .iter()
+        .map(|&(ctx, val)| Token::new(ctx, val))
+        .collect();
+    check_context_tree_depth(&tokens)?;
+    let mut best = BitWriter::new();
+    write_learned_context_tree_inner(&tokens, &mut best, None)?;
+
+    let code = build_entropy_code_from_token_groups_with_clustering(
+        &[&tokens],
+        NUM_TREE_CONTEXTS,
+        PrefixClustering::Legacy,
+        None,
+        UintConfigMethod::None,
+        128,
+    );
+    let mut prefix = BitWriter::new();
+    prefix.write(2, 1)?; // nonempty tree, no LZ77
+    code.write_header(&mut prefix)?;
+    code.write_tokens_owned(&tokens, None, &mut prefix)?;
+    if prefix.bits_written() < best.bits_written() {
+        best = prefix;
+    }
+
+    let candidate =
+        extraslow_refine::build_source_partition(&[&tokens], NUM_TREE_CONTEXTS, budget, stop);
+    match candidate {
+        Ok(Some(code)) => {
+            let mut ans = BitWriter::new();
+            ans.write(2, 1)?;
+            let map = extraslow_refine::source_context_map(&code, stop)?;
+            write_entropy_code_ans_with_context_map(
+                &code,
+                map.as_ref().map(|(data, bits)| (data.as_slice(), *bits)),
+                &mut ans,
+            )?;
+            write_tokens_ans(&tokens, &code, None, &mut ans)?;
+            if ans.bits_written() < best.bits_written() {
+                best = ans;
+            }
+        }
+        Ok(None) | Err(crate::error::Error::AllocationLimit { .. }) => {}
+        Err(error) => return Err(error),
+    }
+    let bits = best.bits_written();
+    copy_bits(&best.finish_with_padding(), bits, writer)
+}
+
 /// Inner function to write context tree tokens to bitstream.
 fn write_learned_context_tree_inner(
     tokens: &[Token],
@@ -982,6 +1043,16 @@ fn write_learned_context_tree_inner(
     code.write_tokens_owned(tokens, None, writer)?;
 
     Ok(())
+}
+
+#[cfg(all(test, feature = "adaptive-rdo"))]
+#[test]
+fn raced_context_tree_keeps_legacy_header_as_an_incumbent() {
+    let mut legacy = BitWriter::new();
+    write_learned_context_tree(&CONTEXT_TREE_TOKENS, 1, &mut legacy, None).unwrap();
+    let mut raced = BitWriter::new();
+    write_raced_context_tree(&CONTEXT_TREE_TOKENS, None, None, &mut raced).unwrap();
+    assert!(raced.bits_written() <= legacy.bits_written());
 }
 
 /// Write the compact block context map.

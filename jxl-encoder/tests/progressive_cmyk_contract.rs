@@ -53,7 +53,10 @@ fn schedule(bytes: &[u8], frames: usize, progressive: ProgressiveMode) {
     let wanted = match progressive {
         ProgressiveMode::Single => 1,
         ProgressiveMode::QuantizedAcFullAc => 2,
-        ProgressiveMode::DcVlfLfAc => 3,
+        ProgressiveMode::Quantized3Pass
+        | ProgressiveMode::Spectral
+        | ProgressiveMode::SalienceSpectral => 3,
+        other => panic!("unexpected progressive mode: {other:?}"),
     };
     for frame in 0..frames {
         assert_eq!(
@@ -280,7 +283,7 @@ fn check(
                     for progressive in [
                         ProgressiveMode::Single,
                         ProgressiveMode::QuantizedAcFullAc,
-                        ProgressiveMode::DcVlfLfAc,
+                        ProgressiveMode::Quantized3Pass,
                     ] {
                         let label =
                             format!("{policy}-{w}x{h}-solid{solid}-wide{wide}-{progressive:?}");

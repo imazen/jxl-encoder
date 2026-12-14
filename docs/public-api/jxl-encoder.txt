@@ -6,32 +6,32 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: jxl-encoder.txt 1352 lines (supported surface) | jxl-encoder.features.txt 0 added (features: none) | jxl-encoder.internal.txt 1374 lines (1676 hidden + 208 excluded-feature)
+# files: jxl-encoder.txt 1264 lines (supported surface) | jxl-encoder.features.txt 0 added (features: none) | jxl-encoder.internal.txt 2182 lines (2520 hidden + 493 excluded-feature)
 
 ## summary
 #
 #   pub modules                                 8
-#   pub types (struct/enum/trait/alias)       104
-#   pub consts/statics                         81
-#   free functions                              6
-#   inherent methods                          640
-#   struct fields                             212
-#   enum variants                             293
+#   pub types (struct/enum/trait/alias)        94
+#   pub consts/statics                        131
+#   free functions                              4
+#   inherent methods                          665
+#   struct fields                             133
+#   enum variants                             257
 #   re-exports                                 13
-#   trait roster entries (type × trait)       302
-#   auto-trait-complete types                  63
+#   trait roster entries (type × trait)       240
+#   auto-trait-complete types                  52
 #   auto-trait exceptions                       2
 #
 # per-module pub lines:
-#   (root)                          387
-#   api                             888
+#   (root)                          409
+#   api                             814
 #   entropy_coding                    8
 #   loop_trace                       22
 #   modular                           1
 #   validation                       43
 #   vardct                            8
 
-## items (1286 lines)
+## items (1209 lines)
 
 pub mod jxl_encoder
 pub use At
@@ -48,12 +48,6 @@ pub use api::Stop
 pub use api::Unstoppable
 pub use api::at
 pub use api::at
-pub enum api::AdaptiveQuantQfSeedPolicy
-pub api::AdaptiveQuantQfSeedPolicy::AutoScaleCustom
-pub api::AdaptiveQuantQfSeedPolicy::AutoScaleCustom::e5_e6: f32
-pub api::AdaptiveQuantQfSeedPolicy::AutoScaleCustom::e7: f32
-pub api::AdaptiveQuantQfSeedPolicy::AutoScalePerEffort
-pub api::AdaptiveQuantQfSeedPolicy::Off
 pub api::BlendMode::Add = 1
 pub api::BlendMode::AlphaWeightedAdd = 3
 pub api::BlendMode::Blend = 2
@@ -69,11 +63,6 @@ pub const fn api::Buffering::is_streaming(self) -> bool [also: (root)]
 pub const fn api::Buffering::resolve_for(self, u32, u32) -> Self [also: (root)]
 pub const fn api::Buffering::resolve_for_streaming(self, u32, u32, u32) -> Self [also: (root)]
 pub const fn api::Buffering::to_i8(self) -> i8 [also: (root)]
-pub enum api::ButtloopQfSeedPolicy
-pub api::ButtloopQfSeedPolicy::AutoScale(f32)
-pub api::ButtloopQfSeedPolicy::AutoScale4
-pub api::ButtloopQfSeedPolicy::ForceScale(f32)
-pub api::ButtloopQfSeedPolicy::Off
 pub api::ChromaSubsampling::Full444
 pub api::ChromaSubsampling::Sub420
 pub api::ChromaSubsampling::Sub422
@@ -85,22 +74,10 @@ pub const fn api::ChromaSubsampling::v_shifts(self) -> [u8; 3] [also: (root)]
 pub api::ContainerMode::Always
 pub api::ContainerMode::Auto
 pub api::ContainerMode::Never
-pub enum api::Dct32SearchPolicy
-pub api::Dct32SearchPolicy::FollowDct64Suppression
-pub api::Dct32SearchPolicy::KeepWhenDct64Suppressed
-pub enum api::Dct64SearchPolicy
-pub api::Dct64SearchPolicy::Auto
-pub api::Dct64SearchPolicy::ForceAllow
-pub api::Dct64SearchPolicy::ForceSuppress
 #[non_exhaustive] pub enum api::DisplayConfig
 pub api::DisplayConfig::Phone
 pub api::DisplayConfig::Tv
 pub api::DisplayConfig::WebSdr80
-pub enum api::EffortGate
-pub api::EffortGate::AtLeast(u8)
-pub api::EffortGate::Libjxl
-pub api::EffortGate::Off
-pub api::EffortGate::Ours
 pub api::EncodeError::Cancelled
 pub api::EncodeError::Internal
 pub api::EncodeError::Internal::message: alloc::string::String
@@ -119,19 +96,11 @@ pub api::EncodeMode::Lossless
 pub api::EncodeMode::Lossy
 pub api::EncoderMode::Experimental
 pub api::EncoderMode::Reference
-pub enum api::EncoderStrategy
+#[non_exhaustive] pub enum api::EncoderStrategy
 pub api::EncoderStrategy::Aggressive
-pub api::EncoderStrategy::Custom(alloc::boxed::Box<api::EncoderImprovementsCustom>)
 pub api::EncoderStrategy::LeanFaster
 pub api::EncoderStrategy::Libjxl
 pub api::EncoderStrategy::Zenjxl
-pub api::EpfDispatch::AlwaysDefault
-pub api::EpfDispatch::AlwaysSelect
-pub api::EpfDispatch::Auto
-pub enum api::EpfSharpnessSeed
-pub api::EpfSharpnessSeed::AutoW44_117
-pub api::EpfSharpnessSeed::AutoW44_117::min_distance: f32
-pub api::EpfSharpnessSeed::LegacyUniform4
 #[non_exhaustive] pub enum api::ExtraChannelBuf<'a>
 pub api::ExtraChannelBuf::F32(&'a [f32])
 pub api::ExtraChannelBuf::U16(&'a [u16])
@@ -145,19 +114,18 @@ pub api::HdrLoss::Vdp2
 pub const fn vardct::hdr_metrics::HdrLoss::as_str(self) -> &'static str [also: (root)]
 pub const fn vardct::hdr_metrics::HdrLoss::is_implemented(self) -> bool [also: (root)]
 pub const fn vardct::hdr_metrics::HdrLoss::resolve(self, core::option::Option<TransferFunction>) -> vardct::hdr_metrics::HdrLoss [also: (root)]
-pub enum api::HighDPhotoEntropyMulPolicy
-pub api::HighDPhotoEntropyMulPolicy::Auto
-pub api::HighDPhotoEntropyMulPolicy::Disabled
-pub api::HighDPhotoEntropyMulPolicy::ForceOff
-pub api::HighDPhotoEntropyMulPolicy::ForceOn
+pub api::LossyTuning::AdaptiveRdo
+pub api::LossyTuning::Balanced
+pub api::LossyTuning::Butteraugli
+pub api::LossyTuning::Cvvdp
+pub api::LossyTuning::Ssim2
+pub api::LossyTuning::Standard
+pub api::LossyTuning::Zensim
 pub api::Lz77Method::Greedy
 pub api::Lz77Method::Optimal
 pub api::Lz77Method::Rle
 pub api::NonFiniteAction::Error
 pub api::NonFiniteAction::Sanitize
-pub api::PatchesDispatch::AlwaysScan
-pub api::PatchesDispatch::Auto
-pub api::PatchesDispatch::NeverScan
 #[non_exhaustive] pub enum api::PerceptualDevice
 pub api::PerceptualDevice::Auto
 pub api::PerceptualDevice::Cpu
@@ -204,35 +172,22 @@ pub const fn api::PixelLayout::is_grayscale(self) -> bool [also: (root)]
 pub const fn api::PixelLayout::is_linear(self) -> bool [also: (root)]
 pub const fn api::PixelLayout::lossless_float_bit_depth(self) -> core::option::Option<(u32, u32)> [also: (root)]
 pub const fn api::PixelLayout::source_bit_depth(self) -> (bool, u32, u32) [also: (root)]
-pub api::PixelLossDispatch::AlwaysOff
-pub api::PixelLossDispatch::AlwaysOn
-pub api::PixelLossDispatch::Auto
 pub api::PremultipliedAlphaMode::Auto
 pub api::PremultipliedAlphaMode::Off
 pub api::PremultipliedAlphaMode::On
 pub const fn api::PremultipliedAlphaMode::from_i8(i8) -> Self [also: (root)]
-pub api::ProgressiveMode::DcVlfLfAc
+pub api::ProgressiveMode::Quantized3Pass
 pub api::ProgressiveMode::QuantizedAcFullAc
+pub api::ProgressiveMode::SalienceSpectral
 pub api::ProgressiveMode::Single
+pub api::ProgressiveMode::Spectral
 pub api::Quality::Distance(f32)
 pub api::Quality::Percent(u32)
-pub enum api::ScreenshotEntropyMulPolicy
-pub api::ScreenshotEntropyMulPolicy::Auto
-pub api::ScreenshotEntropyMulPolicy::Disabled
-pub api::ScreenshotEntropyMulPolicy::ForceOff
-pub api::ScreenshotEntropyMulPolicy::ForceOn
-pub enum api::SectionedTrees
+#[non_exhaustive] pub enum api::SectionedTrees
 pub api::SectionedTrees::Auto
 pub api::SectionedTrees::Hybrid
 pub api::SectionedTrees::Off
 pub api::SectionedTrees::On
-pub api::SinglePassEntropyDispatch::AlwaysSinglePass
-pub api::SinglePassEntropyDispatch::AlwaysTwoPass
-pub api::SinglePassEntropyDispatch::Auto
-pub enum api::SmoothPhotoDct64Policy
-pub api::SmoothPhotoDct64Policy::Auto
-pub api::SmoothPhotoDct64Policy::ForceAdmit
-pub api::SmoothPhotoDct64Policy::ForceSkip
 pub api::AnimationFrame::blend_mode: core::option::Option<BlendMode>
 pub api::AnimationFrame::blend_source: core::option::Option<u32>
 pub api::AnimationFrame::duration: u32
@@ -272,9 +227,12 @@ pub fn api::EncodeRequest<'a>::with_premultiplied_alpha(self, bool) -> Self
 pub fn api::EncodeRequest<'a>::with_premultiplied_alpha_mode(self, api::PremultipliedAlphaMode) -> Self
 pub fn api::EncodeRequest<'a>::with_relative_to_max_display(self, bool) -> Self
 pub fn api::EncodeRequest<'a>::with_row_stride(self, usize) -> Self
+pub fn api::EncodeRequest<'a>::with_salience_map(self, &'a api::SalienceMap) -> Self
 pub fn api::EncodeRequest<'a>::with_source_gamma(self, f32) -> Self
 pub fn api::EncodeRequest<'a>::with_stop(self, &'a dyn enough::Stop) -> Self
 pub fn api::EncodeResult::data(&self) -> core::option::Option<&[u8]>
+pub fn api::EncodeResult::into_parts(self) -> (alloc::vec::Vec<u8>, api::EncodeStats)
+pub fn api::EncodeResult::into_stats(self) -> api::EncodeStats
 pub fn api::EncodeResult::stats(&self) -> &api::EncodeStats
 pub fn api::EncodeResult::take_data(&mut self) -> core::option::Option<alloc::vec::Vec<u8>>
 pub fn api::EncodeStats::ans(&self) -> bool
@@ -288,65 +246,6 @@ pub fn api::EncodeStats::output_size(&self) -> usize
 pub fn api::EncodeStats::pixel_domain_loss(&self) -> bool
 pub fn api::EncodeStats::strategy_counts(&self) -> &[u32; 19]
 pub fn api::EncodeStats::threads_used(&self) -> u32
-pub struct api::EncoderImprovementsCustom
-pub api::EncoderImprovementsCustom::ac_channel_loss_mul_libjxl: bool
-pub api::EncoderImprovementsCustom::ac_meta_libjxl_tree: bool
-pub api::EncoderImprovementsCustom::adaptive_buttloop_iters: bool
-pub api::EncoderImprovementsCustom::adaptive_buttloop_iters_narrow: bool
-pub api::EncoderImprovementsCustom::adaptive_quant_qf_seed: api::AdaptiveQuantQfSeedPolicy
-pub api::EncoderImprovementsCustom::aqba_max_quant_libjxl: bool
-pub api::EncoderImprovementsCustom::auto_resample_libjxl_rule: bool
-pub api::EncoderImprovementsCustom::block_ctx_map_15_cluster: bool
-pub api::EncoderImprovementsCustom::block_ctx_map_qf_zero_based_libjxl: bool
-pub api::EncoderImprovementsCustom::buttloop_epf_sharpness_seed: api::EpfSharpnessSeed
-pub api::EncoderImprovementsCustom::buttloop_qf_seed: api::ButtloopQfSeedPolicy
-pub api::EncoderImprovementsCustom::cfl_keep_best: core::option::Option<bool>
-pub api::EncoderImprovementsCustom::cfl_newton_libjxl_math_with_ls_warm_start: bool
-pub api::EncoderImprovementsCustom::cfl_newton_libjxl_parity: bool
-pub api::EncoderImprovementsCustom::cfl_pass1_min_effort: api::EffortGate
-pub api::EncoderImprovementsCustom::cfl_pass1_screenshot_x0_start: bool
-pub api::EncoderImprovementsCustom::cfl_pass2_ls_at_low_effort: bool
-pub api::EncoderImprovementsCustom::cfl_two_pass_min_effort: api::EffortGate
-pub api::EncoderImprovementsCustom::cfl_zero_for_search: bool
-pub api::EncoderImprovementsCustom::coeff_orders_disable_large_buckets: bool
-pub api::EncoderImprovementsCustom::coeff_orders_disable_medium_buckets: bool
-pub api::EncoderImprovementsCustom::coeff_orders_libjxl_parity: bool
-pub api::EncoderImprovementsCustom::content_class_auto_classify: bool
-pub api::EncoderImprovementsCustom::dc_adaptive_smoothing: bool
-pub api::EncoderImprovementsCustom::dc_encode_libjxl_parity: bool
-pub api::EncoderImprovementsCustom::dct32_search_policy: api::Dct32SearchPolicy
-pub api::EncoderImprovementsCustom::dct64_search_policy: api::Dct64SearchPolicy
-pub api::EncoderImprovementsCustom::dct_pass_order_libjxl: bool
-pub api::EncoderImprovementsCustom::entropy_codes_libjxl_parity: bool
-pub api::EncoderImprovementsCustom::epf_dispatch: api::EpfDispatch
-pub api::EncoderImprovementsCustom::epf_dynamic_sharpness_min_effort: api::EffortGate
-pub api::EncoderImprovementsCustom::epf_sharpness_pre_gab_libjxl: bool
-pub api::EncoderImprovementsCustom::extras_global_stream_libjxl: bool
-pub api::EncoderImprovementsCustom::find_best_32_per_m3_lift: bool
-pub api::EncoderImprovementsCustom::gaborish_libjxl_parity: bool
-pub api::EncoderImprovementsCustom::header_all_default_fast_paths: bool
-pub api::EncoderImprovementsCustom::high_colour_class_exclude: bool
-pub api::EncoderImprovementsCustom::high_d_photo_entropy_mul: api::HighDPhotoEntropyMulPolicy
-pub api::EncoderImprovementsCustom::learned_subband_exclude: bool
-pub api::EncoderImprovementsCustom::lossless_large_tree_bucket_reduction: bool
-pub api::EncoderImprovementsCustom::lossless_lz77_keep_best: bool
-pub api::EncoderImprovementsCustom::lossless_tree_self_repair: bool
-pub api::EncoderImprovementsCustom::ma_tree_root_splitval_libjxl: bool
-pub api::EncoderImprovementsCustom::patches_dispatch: api::PatchesDispatch
-pub api::EncoderImprovementsCustom::photo_epf_seed_admit: bool
-pub api::EncoderImprovementsCustom::photo_variant_z_admit: bool
-pub api::EncoderImprovementsCustom::pixel_loss_dispatch: api::PixelLossDispatch
-pub api::EncoderImprovementsCustom::quant_weights_libjxl: bool
-pub api::EncoderImprovementsCustom::rendering_intent_libjxl_parity: bool
-pub api::EncoderImprovementsCustom::screenshot_entropy_mul: api::ScreenshotEntropyMulPolicy
-pub api::EncoderImprovementsCustom::single_pass_entropy_dispatch: api::SinglePassEntropyDispatch
-pub api::EncoderImprovementsCustom::smooth_photo_dct64_admission: api::SmoothPhotoDct64Policy
-pub api::EncoderImprovementsCustom::srgb_eotf_libjxl_parity: bool
-pub api::EncoderImprovementsCustom::terminal_class_exclude: bool
-pub api::EncoderImprovementsCustom::textured_low_colour_exclude: bool
-pub api::EncoderImprovementsCustom::try_dct64_min_effort: api::EffortGate
-pub api::EncoderImprovementsCustom::x_qm_scale_from_original_distance: bool
-pub api::EncoderImprovementsCustom::xyb_cbrt_libjxl_parity: bool
 pub struct api::ExtraChannel<'a>
 pub fn api::ExtraChannel<'a>::black(&'a [u8]) -> Self
 pub fn api::ExtraChannel<'a>::black_u16(&'a [u16]) -> Self
@@ -527,6 +426,7 @@ pub fn api::LossyConfig::gaborish(&self) -> bool
 pub fn api::LossyConfig::group_order(&self) -> core::option::Option<u8>
 pub fn api::LossyConfig::hdr_loss(&self) -> vardct::hdr_metrics::HdrLoss
 pub fn api::LossyConfig::lf_frame(&self) -> bool
+pub fn api::LossyConfig::lossy_tuning(&self) -> api::LossyTuning
 pub fn api::LossyConfig::lz77(&self) -> bool
 pub fn api::LossyConfig::lz77_method(&self) -> Lz77Method
 pub fn api::LossyConfig::manual_noise_lut(&self) -> core::option::Option<[f32; 8]>
@@ -547,8 +447,9 @@ pub fn api::LossyConfig::progressive_dc(&self) -> u8
 pub fn api::LossyConfig::quant_ac_rescale(&self) -> core::option::Option<f32>
 pub fn api::LossyConfig::resampling(&self) -> u32
 pub fn api::LossyConfig::resolve_hdr_loss(&self, api::PixelLayout, core::option::Option<&ColorEncoding>) -> vardct::hdr_metrics::HdrLoss
+pub fn api::LossyConfig::salience_focus(&self) -> core::option::Option<api::SalienceFocusConfig>
+pub fn api::LossyConfig::salience_progressive(&self) -> core::option::Option<api::SalienceProgressiveConfig>
 pub fn api::LossyConfig::strategy(&self) -> &api::EncoderStrategy
-pub fn api::LossyConfig::strategy_overrides(&self) -> &api::StrategyOverrides
 pub fn api::LossyConfig::target_display(&self) -> api::DisplayConfig
 pub fn api::LossyConfig::threads(&self) -> usize
 pub fn api::LossyConfig::upsampling_mode(&self) -> core::option::Option<i32>
@@ -574,6 +475,7 @@ pub fn api::LossyConfig::with_group_order(self, core::option::Option<u8>) -> Sel
 pub fn api::LossyConfig::with_hdr_loss(self, vardct::hdr_metrics::HdrLoss) -> Self
 pub fn api::LossyConfig::with_keep_invisible(self, bool) -> Self
 pub fn api::LossyConfig::with_lf_frame(self, bool) -> Self
+pub fn api::LossyConfig::with_lossy_tuning(self, api::LossyTuning) -> Self
 pub fn api::LossyConfig::with_manual_noise_lut(self, core::option::Option<[f32; 8]>) -> Self
 pub fn api::LossyConfig::with_mode(self, api::EncoderMode) -> Self
 pub fn api::LossyConfig::with_noise(self, bool) -> Self
@@ -584,12 +486,16 @@ pub fn api::LossyConfig::with_photon_noise_iso(self, core::option::Option<f32>) 
 pub fn api::LossyConfig::with_progressive(self, api::ProgressiveMode) -> Self
 pub fn api::LossyConfig::with_progressive_dc(self, u8) -> Self
 pub fn api::LossyConfig::with_resampling(self, u32) -> Self
+pub fn api::LossyConfig::with_salience_focus(self, api::SalienceFocusConfig) -> Self
+pub fn api::LossyConfig::with_salience_progressive(self, api::SalienceProgressiveConfig) -> Self
 pub fn api::LossyConfig::with_simplify_invisible(self, bool) -> Self
 pub fn api::LossyConfig::with_splines(self, alloc::vec::Vec<Spline>) -> Self
 pub fn api::LossyConfig::with_strategy(self, api::EncoderStrategy) -> Self
 pub fn api::LossyConfig::with_target_display(self, api::DisplayConfig) -> Self
 pub fn api::LossyConfig::with_threads(self, usize) -> Self
 pub fn api::LossyConfig::with_upsampling_mode(self, core::option::Option<i32>) -> Self
+pub fn api::LossyConfig::without_salience_focus(self) -> Self
+pub fn api::LossyConfig::without_salience_progressive(self) -> Self
 pub fn api::LossyConfig::encoder(&self, u32, u32, api::PixelLayout) -> api::Result<api::LossyEncoder>
 pub fn api::LossyConfig::validate(&self) -> core::result::Result<(), validation::ValidationError>
 pub fn api::LossyEncoder::finish(self) -> api::Result<alloc::vec::Vec<u8>>
@@ -615,12 +521,39 @@ pub fn api::LossyEncoder::with_premultiplied_alpha(self, bool) -> Self
 pub fn api::LossyEncoder::with_relative_to_max_display(self, bool) -> Self
 pub fn api::LossyEncoder::with_source_gamma(self, f32) -> Self
 pub fn api::LossyEncoder::with_xmp(self, &[u8]) -> Self
-pub struct api::StrategyOverrides
-pub api::StrategyOverrides::dct32_keep_hint: core::option::Option<bool>
-pub api::StrategyOverrides::dct_suppress_hint: core::option::Option<bool>
-pub api::StrategyOverrides::high_d_photo_hint: core::option::Option<bool>
-pub api::StrategyOverrides::screenshot_lift_hint: core::option::Option<bool>
-pub api::StrategyOverrides::smooth_photo_dct64_hint: core::option::Option<bool>
+pub const fn api::SalienceFaceRect::confidence(&self) -> f32 [also: (root)]
+pub const fn api::SalienceFaceRect::new(f32, f32, f32, f32, f32) -> Self [also: (root)]
+pub const fn api::SalienceFaceRect::x1(&self) -> f32 [also: (root)]
+pub const fn api::SalienceFaceRect::x2(&self) -> f32 [also: (root)]
+pub const fn api::SalienceFaceRect::y1(&self) -> f32 [also: (root)]
+pub const fn api::SalienceFaceRect::y2(&self) -> f32 [also: (root)]
+pub const fn api::SalienceFocusConfig::face_boost(&self) -> f32 [also: (root)]
+pub const fn api::SalienceFocusConfig::max_background_relax(&self) -> f32 [also: (root)]
+pub const fn api::SalienceFocusConfig::new() -> Self [also: (root)]
+pub const fn api::SalienceFocusConfig::protect_skin_chroma(&self) -> bool [also: (root)]
+pub const fn api::SalienceFocusConfig::strength(&self) -> f32 [also: (root)]
+pub const fn api::SalienceFocusConfig::with_face_boost(self, f32) -> Self [also: (root)]
+pub const fn api::SalienceFocusConfig::with_max_background_relax(self, f32) -> Self [also: (root)]
+pub const fn api::SalienceFocusConfig::with_protect_skin_chroma(self, bool) -> Self [also: (root)]
+pub const fn api::SalienceFocusConfig::with_strength(self, f32) -> Self [also: (root)]
+pub fn api::SalienceMap::data(&self) -> &[f32]
+pub fn api::SalienceMap::faces(&self) -> &[api::SalienceFaceRect]
+pub fn api::SalienceMap::has_person_matte(&self) -> bool
+pub fn api::SalienceMap::height(&self) -> u32
+pub fn api::SalienceMap::new(alloc::vec::Vec<f32>, u32, u32) -> core::result::Result<Self, api::EncodeError>
+pub fn api::SalienceMap::width(&self) -> u32
+pub fn api::SalienceMap::with_faces(self, alloc::vec::Vec<api::SalienceFaceRect>) -> Self
+pub fn api::SalienceMap::with_person_matte(self, alloc::vec::Vec<f32>, u32, u32) -> core::result::Result<Self, api::EncodeError>
+pub const fn api::SalienceProgressiveConfig::face_boost(&self) -> f32 [also: (root)]
+pub const fn api::SalienceProgressiveConfig::new() -> Self [also: (root)]
+pub const fn api::SalienceProgressiveConfig::order_groups(&self) -> bool [also: (root)]
+pub const fn api::SalienceProgressiveConfig::salient_fraction(&self) -> f32 [also: (root)]
+pub const fn api::SalienceProgressiveConfig::split_hf_passes(&self) -> bool [also: (root)]
+pub const fn api::SalienceProgressiveConfig::toc_only() -> Self [also: (root)]
+pub const fn api::SalienceProgressiveConfig::with_face_boost(self, f32) -> Self [also: (root)]
+pub const fn api::SalienceProgressiveConfig::with_order_groups(self, bool) -> Self [also: (root)]
+pub const fn api::SalienceProgressiveConfig::with_salient_fraction(self, f32) -> Self [also: (root)]
+pub const fn api::SalienceProgressiveConfig::with_split_hf_passes(self, bool) -> Self [also: (root)]
 pub const api::DEFAULT_MAX_MEMORY_BYTES: u64
 pub const api::MAX_QUANT_LOOP_ITERS: u32
 pub type api::Result<T> = core::result::Result<T, whereat::at::At<api::EncodeError>>
@@ -712,19 +645,19 @@ pub enum ANSHistogramStrategy [also: entropy_coding]
 pub ANSHistogramStrategy::Approximate
 pub ANSHistogramStrategy::Fast
 pub ANSHistogramStrategy::Precise
-#[repr(u8)] pub enum BlendMode [also: api]
+#[non_exhaustive] #[repr(u8)] pub enum BlendMode [also: api]
 pub BlendMode::Add = 1
 pub BlendMode::AlphaWeightedAdd = 3
 pub BlendMode::Blend = 2
 pub BlendMode::Mul = 4
 pub BlendMode::Replace = 0
-pub enum Buffering [also: api]
+#[non_exhaustive] pub enum Buffering [also: api]
 pub Buffering::Auto
 pub Buffering::BufferedOutput
 pub Buffering::FullBuffered
 pub Buffering::FullStreaming
 pub Buffering::Threshold2048
-pub enum ChromaSubsampling [also: api]
+#[non_exhaustive] pub enum ChromaSubsampling [also: api]
 pub ChromaSubsampling::Full444
 pub ChromaSubsampling::Sub420
 pub ChromaSubsampling::Sub422
@@ -734,7 +667,7 @@ pub ColorSpace::Gray = 1
 pub ColorSpace::Rgb = 0
 pub ColorSpace::Unknown = 3
 pub ColorSpace::Xyb = 2
-pub enum ContainerMode [also: api]
+#[non_exhaustive] pub enum ContainerMode [also: api]
 pub ContainerMode::Always
 pub ContainerMode::Auto
 pub ContainerMode::Never
@@ -759,11 +692,7 @@ pub EncodeMode::Lossy
 pub enum EncoderMode [also: api]
 pub EncoderMode::Experimental
 pub EncoderMode::Reference
-pub enum EpfDispatch [also: api]
-pub EpfDispatch::AlwaysDefault
-pub EpfDispatch::AlwaysSelect
-pub EpfDispatch::Auto
-pub enum HdrLoss [also: api, vardct::hdr_metrics]
+#[non_exhaustive] pub enum HdrLoss [also: api, vardct::hdr_metrics]
 pub HdrLoss::Auto
 pub HdrLoss::Butteraugli
 pub HdrLoss::Ssim2
@@ -773,17 +702,21 @@ pub ImageContentClass::Other
 pub ImageContentClass::Photo
 pub ImageContentClass::Screenshot
 pub ImageContentClass::Unknown
+#[non_exhaustive] pub enum LossyTuning [also: api]
+pub LossyTuning::AdaptiveRdo
+pub LossyTuning::Balanced
+pub LossyTuning::Butteraugli
+pub LossyTuning::Cvvdp
+pub LossyTuning::Ssim2
+pub LossyTuning::Standard
+pub LossyTuning::Zensim
 pub enum Lz77Method [also: api, entropy_coding]
 pub Lz77Method::Greedy
 pub Lz77Method::Optimal
 pub Lz77Method::Rle
-pub enum NonFiniteAction [also: api]
+#[non_exhaustive] pub enum NonFiniteAction [also: api]
 pub NonFiniteAction::Error
 pub NonFiniteAction::Sanitize
-pub enum PatchesDispatch [also: api]
-pub PatchesDispatch::AlwaysScan
-pub PatchesDispatch::Auto
-pub PatchesDispatch::NeverScan
 #[non_exhaustive] pub enum PixelLayout [also: api]
 pub PixelLayout::Bgr8
 pub PixelLayout::Bgra8
@@ -811,11 +744,7 @@ pub PixelLayout::RgbaHlgF32
 pub PixelLayout::RgbaLinearF16
 pub PixelLayout::RgbaLinearF32
 pub PixelLayout::RgbaPqF32
-pub enum PixelLossDispatch [also: api]
-pub PixelLossDispatch::AlwaysOff
-pub PixelLossDispatch::AlwaysOn
-pub PixelLossDispatch::Auto
-pub enum PremultipliedAlphaMode [also: api]
+#[non_exhaustive] pub enum PremultipliedAlphaMode [also: api]
 pub PremultipliedAlphaMode::Auto
 pub PremultipliedAlphaMode::Off
 pub PremultipliedAlphaMode::On
@@ -824,10 +753,12 @@ pub Primaries::Bt2100 = 9
 pub Primaries::Custom = 2
 pub Primaries::P3 = 11
 pub Primaries::Srgb = 1
-pub enum ProgressiveMode [also: api]
-pub ProgressiveMode::DcVlfLfAc
+#[non_exhaustive] pub enum ProgressiveMode [also: api]
+pub ProgressiveMode::Quantized3Pass
 pub ProgressiveMode::QuantizedAcFullAc
+pub ProgressiveMode::SalienceSpectral
 pub ProgressiveMode::Single
+pub ProgressiveMode::Spectral
 #[non_exhaustive] pub enum Quality [also: api]
 pub Quality::Distance(f32)
 pub Quality::Percent(u32)
@@ -836,10 +767,6 @@ pub RenderingIntent::Absolute = 3
 pub RenderingIntent::Perceptual = 0
 pub RenderingIntent::Relative = 1
 pub RenderingIntent::Saturation = 2
-pub enum SinglePassEntropyDispatch [also: api]
-pub SinglePassEntropyDispatch::AlwaysSinglePass
-pub SinglePassEntropyDispatch::AlwaysTwoPass
-pub SinglePassEntropyDispatch::Auto
 #[repr(u8)] pub enum TransferFunction
 pub TransferFunction::Bt709 = 1
 pub TransferFunction::Dci = 17
@@ -946,7 +873,6 @@ pub fn ColorEncoding::with_custom_primaries(CustomPrimaries) -> Self
 pub fn ColorEncoding::with_custom_white_point(CIExy) -> Self
 pub fn ColorEncoding::with_custom_white_point_and_primaries(CIExy, CustomPrimaries) -> Self
 pub fn ColorEncoding::with_gamma(f32) -> Self
-pub fn ColorEncoding::write(&self, &mut bit_writer::BitWriter) -> core::result::Result<(), error::Error>
 pub struct CustomPrimaries
 pub CustomPrimaries::blue: CIExy
 pub CustomPrimaries::green: CIExy
@@ -972,10 +898,13 @@ pub fn api::EncodeRequest<'a>::with_premultiplied_alpha(self, bool) -> Self
 pub fn api::EncodeRequest<'a>::with_premultiplied_alpha_mode(self, api::PremultipliedAlphaMode) -> Self
 pub fn api::EncodeRequest<'a>::with_relative_to_max_display(self, bool) -> Self
 pub fn api::EncodeRequest<'a>::with_row_stride(self, usize) -> Self
+pub fn api::EncodeRequest<'a>::with_salience_map(self, &'a api::SalienceMap) -> Self
 pub fn api::EncodeRequest<'a>::with_source_gamma(self, f32) -> Self
 pub fn api::EncodeRequest<'a>::with_stop(self, &'a dyn enough::Stop) -> Self
 pub struct EncodeResult [also: api]
 pub fn api::EncodeResult::data(&self) -> core::option::Option<&[u8]>
+pub fn api::EncodeResult::into_parts(self) -> (alloc::vec::Vec<u8>, api::EncodeStats)
+pub fn api::EncodeResult::into_stats(self) -> api::EncodeStats
 pub fn api::EncodeResult::stats(&self) -> &api::EncodeStats
 pub fn api::EncodeResult::take_data(&mut self) -> core::option::Option<alloc::vec::Vec<u8>>
 #[non_exhaustive] pub struct EncodeStats [also: api]
@@ -990,30 +919,6 @@ pub fn api::EncodeStats::output_size(&self) -> usize
 pub fn api::EncodeStats::pixel_domain_loss(&self) -> bool
 pub fn api::EncodeStats::strategy_counts(&self) -> &[u32; 19]
 pub fn api::EncodeStats::threads_used(&self) -> u32
-#[non_exhaustive] pub struct EntropyMulTable
-pub EntropyMulTable::afv: f32
-pub EntropyMulTable::channel_loss_mul: [f64; 3]
-pub EntropyMulTable::dct16x16: f32
-pub EntropyMulTable::dct16x32: f32
-pub EntropyMulTable::dct16x8: f32
-pub EntropyMulTable::dct2x2: f32
-pub EntropyMulTable::dct32x32: f32
-pub EntropyMulTable::dct4x4: f32
-pub EntropyMulTable::dct4x8: f32
-pub EntropyMulTable::dct64x32: f32
-pub EntropyMulTable::dct64x64: f32
-pub EntropyMulTable::dct8: f32
-pub EntropyMulTable::identity: f32
-pub fn EntropyMulTable::experimental() -> Self
-pub fn EntropyMulTable::high_d_photo_smooth_suppressed() -> Self
-pub fn EntropyMulTable::high_d_photo_smooth_suppressed_z() -> Self
-pub fn EntropyMulTable::high_d_photo_smooth_suppressed_z_d_high() -> Self
-pub fn EntropyMulTable::high_d_photo_smooth_suppressed_z_high_colour() -> Self
-pub fn EntropyMulTable::high_d_photo_smooth_suppressed_z_high_colour_d_high() -> Self
-pub fn EntropyMulTable::high_d_photo_smooth_suppressed_z_low_colour() -> Self
-pub fn EntropyMulTable::high_d_photo_smooth_suppressed_z_low_colour_d_high() -> Self
-pub fn EntropyMulTable::reference() -> Self
-pub fn EntropyMulTable::screenshot_suppressed() -> Self
 pub struct ImageMetadata<'a> [also: api]
 pub fn api::ImageMetadata<'a>::colr_payload(&self) -> core::option::Option<&[u8]>
 pub fn api::ImageMetadata<'a>::exif(&self) -> core::option::Option<&[u8]>
@@ -1204,6 +1109,7 @@ pub fn api::LossyConfig::gaborish(&self) -> bool
 pub fn api::LossyConfig::group_order(&self) -> core::option::Option<u8>
 pub fn api::LossyConfig::hdr_loss(&self) -> vardct::hdr_metrics::HdrLoss
 pub fn api::LossyConfig::lf_frame(&self) -> bool
+pub fn api::LossyConfig::lossy_tuning(&self) -> api::LossyTuning
 pub fn api::LossyConfig::lz77(&self) -> bool
 pub fn api::LossyConfig::lz77_method(&self) -> Lz77Method
 pub fn api::LossyConfig::manual_noise_lut(&self) -> core::option::Option<[f32; 8]>
@@ -1224,8 +1130,9 @@ pub fn api::LossyConfig::progressive_dc(&self) -> u8
 pub fn api::LossyConfig::quant_ac_rescale(&self) -> core::option::Option<f32>
 pub fn api::LossyConfig::resampling(&self) -> u32
 pub fn api::LossyConfig::resolve_hdr_loss(&self, api::PixelLayout, core::option::Option<&ColorEncoding>) -> vardct::hdr_metrics::HdrLoss
+pub fn api::LossyConfig::salience_focus(&self) -> core::option::Option<api::SalienceFocusConfig>
+pub fn api::LossyConfig::salience_progressive(&self) -> core::option::Option<api::SalienceProgressiveConfig>
 pub fn api::LossyConfig::strategy(&self) -> &api::EncoderStrategy
-pub fn api::LossyConfig::strategy_overrides(&self) -> &api::StrategyOverrides
 pub fn api::LossyConfig::target_display(&self) -> api::DisplayConfig
 pub fn api::LossyConfig::threads(&self) -> usize
 pub fn api::LossyConfig::upsampling_mode(&self) -> core::option::Option<i32>
@@ -1251,6 +1158,7 @@ pub fn api::LossyConfig::with_group_order(self, core::option::Option<u8>) -> Sel
 pub fn api::LossyConfig::with_hdr_loss(self, vardct::hdr_metrics::HdrLoss) -> Self
 pub fn api::LossyConfig::with_keep_invisible(self, bool) -> Self
 pub fn api::LossyConfig::with_lf_frame(self, bool) -> Self
+pub fn api::LossyConfig::with_lossy_tuning(self, api::LossyTuning) -> Self
 pub fn api::LossyConfig::with_manual_noise_lut(self, core::option::Option<[f32; 8]>) -> Self
 pub fn api::LossyConfig::with_mode(self, api::EncoderMode) -> Self
 pub fn api::LossyConfig::with_noise(self, bool) -> Self
@@ -1261,12 +1169,16 @@ pub fn api::LossyConfig::with_photon_noise_iso(self, core::option::Option<f32>) 
 pub fn api::LossyConfig::with_progressive(self, api::ProgressiveMode) -> Self
 pub fn api::LossyConfig::with_progressive_dc(self, u8) -> Self
 pub fn api::LossyConfig::with_resampling(self, u32) -> Self
+pub fn api::LossyConfig::with_salience_focus(self, api::SalienceFocusConfig) -> Self
+pub fn api::LossyConfig::with_salience_progressive(self, api::SalienceProgressiveConfig) -> Self
 pub fn api::LossyConfig::with_simplify_invisible(self, bool) -> Self
 pub fn api::LossyConfig::with_splines(self, alloc::vec::Vec<Spline>) -> Self
 pub fn api::LossyConfig::with_strategy(self, api::EncoderStrategy) -> Self
 pub fn api::LossyConfig::with_target_display(self, api::DisplayConfig) -> Self
 pub fn api::LossyConfig::with_threads(self, usize) -> Self
 pub fn api::LossyConfig::with_upsampling_mode(self, core::option::Option<i32>) -> Self
+pub fn api::LossyConfig::without_salience_focus(self) -> Self
+pub fn api::LossyConfig::without_salience_progressive(self) -> Self
 pub fn api::LossyConfig::encoder(&self, u32, u32, api::PixelLayout) -> api::Result<api::LossyEncoder>
 pub fn api::LossyConfig::validate(&self) -> core::result::Result<(), validation::ValidationError>
 pub struct LossyEncoder [also: api]
@@ -1301,6 +1213,18 @@ pub const RctType::YCOCG: RctType
 pub fn RctType::is_noop(&self) -> bool
 pub fn RctType::permutation(&self) -> usize
 pub fn RctType::transform(&self) -> usize
+#[non_exhaustive] pub struct SalienceFaceRect [also: api]
+#[non_exhaustive] pub struct SalienceFocusConfig [also: api]
+#[non_exhaustive] pub struct SalienceMap [also: api]
+pub fn api::SalienceMap::data(&self) -> &[f32]
+pub fn api::SalienceMap::faces(&self) -> &[api::SalienceFaceRect]
+pub fn api::SalienceMap::has_person_matte(&self) -> bool
+pub fn api::SalienceMap::height(&self) -> u32
+pub fn api::SalienceMap::new(alloc::vec::Vec<f32>, u32, u32) -> core::result::Result<Self, api::EncodeError>
+pub fn api::SalienceMap::width(&self) -> u32
+pub fn api::SalienceMap::with_faces(self, alloc::vec::Vec<api::SalienceFaceRect>) -> Self
+pub fn api::SalienceMap::with_person_matte(self, alloc::vec::Vec<f32>, u32, u32) -> core::result::Result<Self, api::EncodeError>
+#[non_exhaustive] pub struct SalienceProgressiveConfig [also: api]
 pub struct Spline
 pub Spline::color_dct: [[f32; 32]; 3]
 pub Spline::control_points: alloc::vec::Vec<SplinePoint>
@@ -1317,10 +1241,9 @@ pub const MAX_FASTER_DECODING: u8 [also: api]
 pub const MAX_PROGRESSIVE_DC: u8 [also: api]
 pub trait WritableSeek: core::io::write::Write + core::io::seek::Seek [also: api]
 pub fn calibrated_jxl_quality(f32) -> f32 [also: api]
-pub fn downsample_channel_u8(&[u8], usize, usize, u32) -> alloc::vec::Vec<u8> [also: api]
 pub fn quality_to_distance(f32) -> f32 [also: api]
 
-## trait impls (63 types)
+## trait impls (52 types)
 
 ANSHistogramStrategy: Clone, Copy, Debug, Default, Eq, PartialEq
 BlendMode: Clone, Copy, Debug, Default, Eq, PartialEq
@@ -1328,7 +1251,6 @@ CIExy: Clone, Copy, Debug, PartialEq
 ColorEncoding: Clone, Debug, Default
 ColorSpace: Clone, Copy, Debug, Default, Eq, PartialEq
 CustomPrimaries: Clone, Copy, Debug, PartialEq
-EntropyMulTable: Clone, Debug
 ImageContentClass: Clone, Copy, Debug, Default, Eq, PartialEq
 Lz77Method: Clone, Copy, Debug, Default, Eq, PartialEq
 Primaries: Clone, Copy, Debug, Default, Eq, PartialEq
@@ -1339,47 +1261,37 @@ SplinePoint: Add, Clone, Copy, Debug, Default, Div<f32>, Mul<f32>, Sub
 T: api::WritableSeek
 TransferFunction: Clone, Copy, Debug, Default, Eq, PartialEq
 WhitePoint: Clone, Copy, Debug, Default, Eq, PartialEq
-api::AdaptiveQuantQfSeedPolicy: Clone, Copy, Debug, Default, PartialEq
 api::AnimationFrame<'_>: Default
 api::AnimationParams: Clone, Debug, Default
 api::Buffering: Clone, Copy, Debug, Default, Eq, PartialEq
-api::ButtloopQfSeedPolicy: Clone, Copy, Debug, Default, PartialEq
 api::ChromaSubsampling: Clone, Copy, Debug, Default, Eq, PartialEq
 api::ContainerMode: Clone, Copy, Debug, Default, Eq, PartialEq
-api::Dct32SearchPolicy: Clone, Copy, Debug, Default, Eq, PartialEq
-api::Dct64SearchPolicy: Clone, Copy, Debug, Default, Eq, PartialEq
 api::DisplayConfig: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
-api::EffortGate: Clone, Copy, Debug, Default, Eq, PartialEq
 api::EncodeError: Debug, Display, Error, From<core::io::error::Error>, From<enough::reason::StopReason>, From<validation::ValidationError>
 api::EncodeMode: Clone, Copy, Debug, Default, Eq, PartialEq
 api::EncodeResult: Clone, Debug
 api::EncodeStats: Clone, Debug, Default
-api::EncoderImprovementsCustom: Clone, Debug, Default, PartialEq
 api::EncoderMode: Clone, Copy, Debug, Default, Eq, PartialEq
 api::EncoderStrategy: Clone, Debug, Default, PartialEq
-api::EpfDispatch: Clone, Copy, Debug, Default, Eq, PartialEq
-api::EpfSharpnessSeed: Clone, Copy, Debug, Default, PartialEq
 api::ExtraChannel<'a>: Clone, Debug
 api::ExtraChannelBuf<'a>: Clone, Copy, Debug
-api::HighDPhotoEntropyMulPolicy: Clone, Copy, Debug, Default, Eq, PartialEq
 api::ImageMetadata<'a>: Clone, Debug, Default
 api::Limits: Clone, Debug, Default
 api::LosslessConfig: Clone, Debug, Default
 api::LossyConfig: Clone, Debug
+api::LossyTuning: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 api::NonFiniteAction: Clone, Copy, Debug, Default, Eq, PartialEq
-api::PatchesDispatch: Clone, Copy, Debug, Default, Eq, PartialEq
 api::PerceptualDevice: Clone, Copy, Debug, Default, Eq, PartialEq
 api::PerceptualMetric: Clone, Copy, Debug, Default, Eq, PartialEq
 api::PixelLayout: Clone, Copy, Debug, Eq, PartialEq
-api::PixelLossDispatch: Clone, Copy, Debug, Default, Eq, PartialEq
 api::PremultipliedAlphaMode: Clone, Copy, Debug, Default, Eq, PartialEq
 api::ProgressiveMode: Clone, Copy, Debug, Default, Eq, PartialEq
 api::Quality: Clone, Copy, Debug
-api::ScreenshotEntropyMulPolicy: Clone, Copy, Debug, Default, Eq, PartialEq
+api::SalienceFaceRect: Clone, Copy, Debug, PartialEq
+api::SalienceFocusConfig: Clone, Copy, Debug, Default, PartialEq
+api::SalienceMap: Clone, Debug
+api::SalienceProgressiveConfig: Clone, Copy, Debug, Default, PartialEq
 api::SectionedTrees: Clone, Copy, Debug, Default, Eq, PartialEq
-api::SinglePassEntropyDispatch: Clone, Copy, Debug, Default, Eq, PartialEq
-api::SmoothPhotoDct64Policy: Clone, Copy, Debug, Default, Eq, PartialEq
-api::StrategyOverrides: Clone, Debug, Default, PartialEq
 loop_trace::LoopFrame: Clone, Debug
 loop_trace::LoopTrace: Clone, Debug, Default
 validation::ValidationError: Clone, Debug, Display, Error
@@ -1388,6 +1300,6 @@ vardct::hdr_metrics::HdrMetricError: Clone, Debug, Display, Eq, Error, PartialEq
 
 ## auto traits
 
-63 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+52 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 api::EncodeError: !RefUnwindSafe !UnwindSafe
 api::EncodeRequest<'a>: !RefUnwindSafe !UnwindSafe

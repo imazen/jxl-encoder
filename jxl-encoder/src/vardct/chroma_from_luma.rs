@@ -7,6 +7,8 @@
 //! Determines per-tile linear models for the X and B channels from the Y channel.
 //! Ported from libjxl-tiny's `enc_chroma_from_luma.cc`.
 
+#![allow(clippy::needless_range_loop)]
+#![allow(clippy::type_complexity)]
 use super::ac_strategy::{AcStrategyMap, COVERED_X, COVERED_Y};
 use super::common::*;
 use super::dct::dct_8x8;
@@ -732,6 +734,55 @@ pub fn refine_cfl_map(
     dct_order_libjxl: bool,
     stop: Option<&dyn enough::Stop>,
 ) {
+    refine_cfl_map_with_qm_scale(
+        cfl_map,
+        xyb_x,
+        xyb_y,
+        xyb_b,
+        stride,
+        xsize_blocks,
+        ysize_blocks,
+        ac_strategy,
+        quant_field,
+        quant_scale,
+        use_newton,
+        newton_eps,
+        newton_max_iters,
+        newton_libjxl_parity,
+        newton_libjxl_math_with_ls_warm_start,
+        keep_best,
+        dct_order_libjxl,
+        stop,
+        1.0,
+        1.0,
+        None,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn refine_cfl_map_with_qm_scale(
+    cfl_map: &mut CflMap,
+    xyb_x: &[f32],
+    xyb_y: &[f32],
+    xyb_b: &[f32],
+    stride: usize,
+    xsize_blocks: usize,
+    ysize_blocks: usize,
+    ac_strategy: &AcStrategyMap,
+    quant_field: &[u8],
+    quant_scale: f32,
+    use_newton: bool,
+    newton_eps: f32,
+    newton_max_iters: usize,
+    newton_libjxl_parity: bool,
+    newton_libjxl_math_with_ls_warm_start: bool,
+    keep_best: bool,
+    dct_order_libjxl: bool,
+    stop: Option<&dyn enough::Stop>,
+    x_qm_mul: f32,
+    b_qm_mul: f32,
+    custom_dequant: Option<&super::quant::CustomDequantTables>,
+) {
     let xsize_tiles = cfl_map.xsize_tiles;
     let ysize_tiles = cfl_map.ysize_tiles;
     let num_tiles = xsize_tiles * ysize_tiles;
@@ -869,8 +920,10 @@ pub fn refine_cfl_map(
                     // are different bit-patterns at the last 1-2 bits, but CfL
                     // output is i8 — both forms round to the same integer
                     // multiplier on realistic inputs).
-                    let inv_qw_x = quant::dequant_weights(raw_strategy as usize, 0);
-                    let inv_qw_b = quant::dequant_weights(raw_strategy as usize, 2);
+                    let inv_qw_x =
+                        quant::dequant_weights_for(custom_dequant, raw_strategy as usize, 0);
+                    let inv_qw_b =
+                        quant::dequant_weights_for(custom_dequant, raw_strategy as usize, 2);
 
                     let num_coeffs = cx * cy * DCT_BLOCK_SIZE;
                     // Bound by accumulator buffer size. libjxl's heuristic at
@@ -889,9 +942,11 @@ pub fn refine_cfl_map(
                     // configurations the in-tree CPU strategy search wouldn't.
                     let buf_remaining = buf_cap.saturating_sub(num_ac);
                     let take = num_coeffs.min(buf_remaining);
+                    let q_x = q * x_qm_mul;
+                    let q_b = q * b_qm_mul;
                     for i in 0..take {
-                        let qqm_x = q * inv_qw_x[i];
-                        let qqm_b = q * inv_qw_b[i];
+                        let qqm_x = q_x * inv_qw_x[i];
+                        let qqm_b = q_b * inv_qw_b[i];
                         coeffs_yx[num_ac + i] = dct_y[i] * qqm_x;
                         coeffs_x[num_ac + i] = dct_x[i] * qqm_x;
                         coeffs_yb[num_ac + i] = dct_y[i] * qqm_b;
@@ -982,6 +1037,443 @@ pub fn refine_cfl_map(
         &cfl_map.ytox,
         &cfl_map.ytob,
     );
+}
+
+/// Clean-room post-RDO exact quantized-residual CfL rate optimizer.
+///
+/// Runs after `ssim2_rdo` converges on the final `quant_field`, evaluating the actual
+/// quantized chroma-AC bit-cost proxy directly over candidate `i8` multipliers
+/// (without the legacy `2.6` zero-bias deadzone that zeroes out ~95% of `ytox` tiles)
+/// and paying a small 2.5-bit penalty for non-zero map entries so every non-zero
+/// `ytox`/`ytob` is strictly rate-positive.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn refine_cfl_map_exact_rate(
+    cfl_map: &mut CflMap,
+    xyb_x: &[f32],
+    xyb_y: &[f32],
+    xyb_b: &[f32],
+    stride: usize,
+    xsize_blocks: usize,
+    ysize_blocks: usize,
+    ac_strategy: &AcStrategyMap,
+    quant_field: &[u8],
+    quant_scale: f32,
+    dct_order_libjxl: bool,
+    stop: Option<&dyn enough::Stop>,
+    x_qm_mul: f32,
+    b_qm_mul: f32,
+    custom_dequant: Option<&super::quant::CustomDequantTables>,
+    rd_lambda: f32,
+    y_quant_ac: Option<&[Vec<[i32; 64]>]>,
+    spatial_smooth: bool,
+    ytox_only: bool,
+    ytob_lf_only: bool,
+) -> bool {
+    let xsize_tiles = cfl_map.xsize_tiles;
+    let ysize_tiles = cfl_map.ysize_tiles;
+    let num_tiles = xsize_tiles * ysize_tiles;
+    let cur_ytox = cfl_map.ytox.clone();
+    let cur_ytob = cfl_map.ytob.clone();
+    let run_ytob = !ytox_only || ytob_lf_only;
+    let cfl_knobs = super::tuning_policy::ssim2_knobs();
+    let dist_opt = cfl_knobs.cfl_dist_opt;
+    let cfg_hdr_mul = cfl_knobs.cfl_hdr_mul;
+
+    const MAX_COEFF_AREA: usize = 4096;
+    let max_coeffs_per_tile = TILE_DIM_IN_BLOCKS * TILE_DIM_IN_BLOCKS * DCT_BLOCK_SIZE;
+
+    let search_channel = |active_m: &[f32],
+                          active_s: &[f32],
+                          ls_center: i32,
+                          base: f32,
+                          cur: i8,
+                          pred: Option<i8>,
+                          ch: usize|
+     -> i8 {
+        if active_m.is_empty() {
+            return pred.unwrap_or(0);
+        }
+        let ch_hdr_mul = if cfg_hdr_mul > 0.0 {
+            cfg_hdr_mul
+        } else if dist_opt {
+            0.20f32
+        } else if ch == 2 && ytob_lf_only {
+            0.35f32
+        } else {
+            1.0f32
+        };
+        let eval_mult = |m: i8| -> f32 {
+            let ratio = base + (m as f32) * K_INV_COLOR_FACTOR;
+            if rd_lambda > 0.0 {
+                let hdr_bits = if let Some(p) = pred {
+                    let diff = (m as i32 - p as i32).unsigned_abs();
+                    let db = if diff == 0 {
+                        0.0f32
+                    } else {
+                        2.5 + 1.6 * (2.0 * diff as f32 + 1.0).log2()
+                    };
+                    db + if m == 0 { 0.0 } else { 0.75 }
+                } else if m == 0 {
+                    0.0f32
+                } else {
+                    5.0f32
+                };
+                let mut cost = rd_lambda * ch_hdr_mul * hdr_bits;
+                for i in 0..active_m.len() {
+                    let r = (ratio * active_m[i] - active_s[i]).abs();
+                    if r >= 0.54 {
+                        let q = (r + 0.5).floor() as i32;
+                        let dq = super::quantize::adjust_quant_bias(q, ch);
+                        let err = r - dq;
+                        let bits = 2.0 + 1.6 * (r + 1.0).log2();
+                        cost += err * err + rd_lambda * bits;
+                    } else {
+                        cost += r * r;
+                    }
+                }
+                cost
+            } else {
+                let mut cost = if m == 0 { 0.0f32 } else { 2.5f32 };
+                for i in 0..active_m.len() {
+                    let r = (ratio * active_m[i] - active_s[i]).abs();
+                    if r >= 0.56 {
+                        let bits = 2.0 + 1.6 * (r + 1.0).log2();
+                        cost += bits;
+                    }
+                }
+                cost
+            }
+        };
+
+        let mut best_m = 0i8;
+        let mut best_c = eval_mult(0);
+        for cand_init in [cur, pred.unwrap_or(0)] {
+            if cand_init != best_m {
+                let c = eval_mult(cand_init);
+                if c < best_c {
+                    best_c = c;
+                    best_m = cand_init;
+                }
+            }
+        }
+        // Coarse global sweep (-126..=126 step 6)
+        let mut coarse_best = best_m;
+        let mut coarse_c = best_c;
+        let mut m = -126i32;
+        while m <= 126 {
+            let mi = m as i8;
+            let c = eval_mult(mi);
+            if c < coarse_c {
+                coarse_c = c;
+                coarse_best = mi;
+            }
+            m += 6;
+        }
+        if coarse_c < best_c {
+            best_c = coarse_c;
+            best_m = coarse_best;
+        }
+        // Refine around coarse best (±6) and LS optimum (±8) and neighbor pred (±4)
+        for &(center, rad) in &[
+            (coarse_best as i32, 6i32),
+            (ls_center, 8i32),
+            (pred.unwrap_or(0) as i32, 4i32),
+        ] {
+            let lo = (center - rad).max(-128);
+            let hi = (center + rad).min(127);
+            for cand in lo..=hi {
+                let mi = cand as i8;
+                let c = eval_mult(mi);
+                if c < best_c {
+                    best_c = c;
+                    best_m = mi;
+                }
+            }
+        }
+        best_m
+    };
+
+    // Collect compact per-tile active (luma, chroma) pairs in parallel.
+    let tile_data: Vec<(Vec<f32>, Vec<f32>, i32, Vec<f32>, Vec<f32>, i32)> =
+        crate::parallel::parallel_map_with_scratch(
+            num_tiles,
+            || {
+                (
+                    vec![0.0f32; max_coeffs_per_tile],
+                    vec![0.0f32; max_coeffs_per_tile],
+                    vec![0.0f32; max_coeffs_per_tile],
+                    vec![0.0f32; max_coeffs_per_tile],
+                    vec![0.0f32; MAX_COEFF_AREA],
+                    vec![0.0f32; MAX_COEFF_AREA],
+                    vec![0.0f32; MAX_COEFF_AREA],
+                )
+            },
+            |scratch, tile_idx| {
+                if crate::error::check_stop(stop).is_err() {
+                    return (Vec::new(), Vec::new(), 0, Vec::new(), Vec::new(), 0);
+                }
+                let (coeffs_yx, coeffs_x, coeffs_yb, coeffs_b, dct_y, dct_x, dct_b) = scratch;
+                let tx = tile_idx % xsize_tiles;
+                let ty = tile_idx / xsize_tiles;
+                let tile_bx0 = tx * TILE_DIM_IN_BLOCKS;
+                let tile_by0 = ty * TILE_DIM_IN_BLOCKS;
+                let tile_bx1 = (tile_bx0 + TILE_DIM_IN_BLOCKS).min(xsize_blocks);
+                let tile_by1 = (tile_by0 + TILE_DIM_IN_BLOCKS).min(ysize_blocks);
+
+                let mut num_ac = 0usize;
+                let buf_cap = coeffs_yx.len();
+
+                'tile_loop: for by in tile_by0..tile_by1 {
+                    for bx in tile_bx0..tile_bx1 {
+                        if !ac_strategy.is_first(bx, by) {
+                            continue;
+                        }
+                        let raw_strategy = ac_strategy.raw_strategy(bx, by);
+                        let covered_x = COVERED_X[raw_strategy as usize];
+                        let covered_y = COVERED_Y[raw_strategy as usize];
+                        if covered_x + tile_bx0 > tile_bx1 || covered_y + tile_by0 > tile_by1 {
+                            continue;
+                        }
+                        if y_quant_ac.is_none() {
+                            VarDctEncoder::apply_dct(
+                                xyb_y,
+                                stride,
+                                bx,
+                                by,
+                                raw_strategy,
+                                dct_y,
+                                dct_order_libjxl,
+                            );
+                        }
+                        VarDctEncoder::apply_dct(
+                            xyb_x,
+                            stride,
+                            bx,
+                            by,
+                            raw_strategy,
+                            dct_x,
+                            dct_order_libjxl,
+                        );
+                        if run_ytob {
+                            VarDctEncoder::apply_dct(
+                                xyb_b,
+                                stride,
+                                bx,
+                                by,
+                                raw_strategy,
+                                dct_b,
+                                dct_order_libjxl,
+                            );
+                        }
+
+                        let (cx, cy) = if covered_x >= covered_y {
+                            (covered_x, covered_y)
+                        } else {
+                            (covered_y, covered_x)
+                        };
+                        let transpose = covered_y > covered_x;
+                        let qq = quant_field[by * xsize_blocks + bx] as f32;
+                        let qac = quant_scale * qq;
+                        let inv_qac = 1.0 / qac.max(1e-12);
+                        let qw_y =
+                            quant::quant_weights_for(custom_dequant, raw_strategy as usize, 1);
+                        let inv_qw_y =
+                            quant::dequant_weights_for(custom_dequant, raw_strategy as usize, 1);
+                        let inv_qw_x =
+                            quant::dequant_weights_for(custom_dequant, raw_strategy as usize, 0);
+                        let inv_qw_b =
+                            quant::dequant_weights_for(custom_dequant, raw_strategy as usize, 2);
+
+                        if let Some(yq_plane) = y_quant_ac {
+                            let stride_c = cx * BLOCK_DIM;
+                            for coef_slot_y in 0..cy {
+                                for pos_y in 0..BLOCK_DIM {
+                                    let y = coef_slot_y * BLOCK_DIM + pos_y;
+                                    for coef_slot_x in 0..cx {
+                                        let (pr, pc) = if transpose {
+                                            (coef_slot_x, coef_slot_y)
+                                        } else {
+                                            (coef_slot_y, coef_slot_x)
+                                        };
+                                        let cell = &yq_plane[by + pr][bx + pc];
+                                        for pos_x in 0..BLOCK_DIM {
+                                            let x = coef_slot_x * BLOCK_DIM + pos_x;
+                                            let i = y * stride_c + x;
+                                            let q = cell[pos_y * BLOCK_DIM + pos_x];
+                                            dct_y[i] = if q != 0 {
+                                                super::quantize::adjust_quant_bias(q, 1)
+                                                    * qw_y[i]
+                                                    * inv_qac
+                                            } else {
+                                                0.0
+                                            };
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        for iy in 0..cy {
+                            for ix in 0..cx {
+                                let pos = cx * BLOCK_DIM * iy + ix;
+                                dct_y[pos] = 0.0;
+                                dct_x[pos] = 0.0;
+                                dct_b[pos] = 0.0;
+                            }
+                        }
+
+                        let num_coeffs = cx * cy * DCT_BLOCK_SIZE;
+                        let take = num_coeffs.min(buf_cap.saturating_sub(num_ac));
+                        let q_x = qac * x_qm_mul;
+                        let q_b = qac * b_qm_mul;
+                        for i in 0..take {
+                            let y_rec = if y_quant_ac.is_some() {
+                                dct_y[i]
+                            } else {
+                                let y_scaled = dct_y[i] * qac * inv_qw_y[i];
+                                let y_q = if y_scaled.abs() >= 0.48 {
+                                    let mag = (y_scaled.abs() + 0.5).floor() as i32;
+                                    if y_scaled >= 0.0 { mag } else { -mag }
+                                } else {
+                                    0
+                                };
+                                if y_q != 0 {
+                                    super::quantize::adjust_quant_bias(y_q, 1) * qw_y[i] * inv_qac
+                                } else {
+                                    0.0
+                                }
+                            };
+                            let qqm_x = q_x * inv_qw_x[i];
+                            coeffs_yx[num_ac + i] = y_rec * qqm_x;
+                            coeffs_x[num_ac + i] = dct_x[i] * qqm_x;
+                            if run_ytob {
+                                let keep_b = if ytob_lf_only {
+                                    let bw = cx * BLOCK_DIM;
+                                    let fy = i / bw;
+                                    let fx = i % bw;
+                                    fy < 2 * cy && fx < 2 * cx
+                                } else {
+                                    true
+                                };
+                                if keep_b {
+                                    let qqm_b = q_b * inv_qw_b[i];
+                                    coeffs_yb[num_ac + i] = y_rec * qqm_b;
+                                    coeffs_b[num_ac + i] = dct_b[i] * qqm_b;
+                                } else {
+                                    coeffs_yb[num_ac + i] = 0.0;
+                                    coeffs_b[num_ac + i] = 0.0;
+                                }
+                            }
+                        }
+                        num_ac += take;
+                        if num_ac >= buf_cap {
+                            break 'tile_loop;
+                        }
+                    }
+                }
+
+                let compact =
+                    |luma: &[f32], chroma: &[f32], base: f32| -> (Vec<f32>, Vec<f32>, i32) {
+                        let mut am = Vec::with_capacity(num_ac.min(512));
+                        let mut as_ = Vec::with_capacity(num_ac.min(512));
+                        let mut sum_aa = 0.0f64;
+                        let mut sum_ab = 0.0f64;
+                        let m_thr = if dist_opt { 0.03 } else { 0.15 };
+                        let s_thr = if dist_opt { 0.05 } else { 0.25 };
+                        for i in 0..num_ac {
+                            let ym = luma[i];
+                            let cs = chroma[i];
+                            if ym.abs() > m_thr || cs.abs() > s_thr {
+                                am.push(ym);
+                                as_.push(cs);
+                                let a = (K_INV_COLOR_FACTOR * ym) as f64;
+                                let b = (base * ym - cs) as f64;
+                                sum_aa += a * a;
+                                sum_ab += a * b;
+                            }
+                        }
+                        let ls = if sum_aa > 1e-6 {
+                            (-sum_ab / sum_aa).round().clamp(-128.0, 127.0) as i32
+                        } else {
+                            0
+                        };
+                        (am, as_, ls)
+                    };
+                let (xm, xs, xls) = compact(coeffs_yx, coeffs_x, 0.0);
+                let (bm, bs, bls) = if !run_ytob {
+                    (Vec::new(), Vec::new(), 0)
+                } else {
+                    compact(coeffs_yb, coeffs_b, 1.0)
+                };
+                (xm, xs, xls, bm, bs, bls)
+            },
+        );
+
+    let mut changed = false;
+    if spatial_smooth {
+        let grad_pred = |plane: &[i8], tx: usize, ty: usize| -> i8 {
+            if tx == 0 && ty == 0 {
+                0
+            } else if ty == 0 {
+                plane[ty * xsize_tiles + tx - 1]
+            } else if tx == 0 {
+                plane[(ty - 1) * xsize_tiles + tx]
+            } else {
+                let l = plane[ty * xsize_tiles + tx - 1] as i32;
+                let t = plane[(ty - 1) * xsize_tiles + tx] as i32;
+                let tl = plane[(ty - 1) * xsize_tiles + tx - 1] as i32;
+                (l + t - tl).clamp(l.min(t), l.max(t)) as i8
+            }
+        };
+        let mut next_x = cur_ytox.clone();
+        let mut next_b = cur_ytob.clone();
+        for _pass in 0..2 {
+            for ty in 0..ysize_tiles {
+                for tx in 0..xsize_tiles {
+                    let ti = ty * xsize_tiles + tx;
+                    let (ref xm, ref xs, xls, ref bm, ref bs, bls) = tile_data[ti];
+                    let px = grad_pred(&next_x, tx, ty);
+                    next_x[ti] = search_channel(xm, xs, xls, 0.0, next_x[ti], Some(px), 0);
+                    if run_ytob {
+                        let pb = grad_pred(&next_b, tx, ty);
+                        next_b[ti] = search_channel(bm, bs, bls, 1.0, next_b[ti], Some(pb), 2);
+                    }
+                }
+            }
+        }
+        for ti in 0..num_tiles {
+            if cfl_map.ytox[ti] != next_x[ti] {
+                cfl_map.ytox[ti] = next_x[ti];
+                changed = true;
+            }
+            if run_ytob && cfl_map.ytob[ti] != next_b[ti] {
+                cfl_map.ytob[ti] = next_b[ti];
+                changed = true;
+            }
+        }
+    } else {
+        let res: Vec<(i8, i8)> = crate::parallel::parallel_map(num_tiles, |ti| {
+            let (ref xm, ref xs, xls, ref bm, ref bs, bls) = tile_data[ti];
+            let bx_val = search_channel(xm, xs, xls, 0.0, cur_ytox[ti], None, 0);
+            let bb_val = if !run_ytob {
+                cur_ytob[ti]
+            } else {
+                search_channel(bm, bs, bls, 1.0, cur_ytob[ti], None, 2)
+            };
+            (bx_val, bb_val)
+        });
+        for (ti, &(tx_val, tb_val)) in res.iter().enumerate() {
+            if cfl_map.ytox[ti] != tx_val {
+                cfl_map.ytox[ti] = tx_val;
+                changed = true;
+            }
+            if run_ytob && cfl_map.ytob[ti] != tb_val {
+                cfl_map.ytob[ti] = tb_val;
+                changed = true;
+            }
+        }
+    }
+    changed
 }
 
 #[cfg(test)]
