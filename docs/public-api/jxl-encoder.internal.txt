@@ -11,7 +11,7 @@
 #
 #   pub modules                                24
 #   pub types (struct/enum/trait/alias)        63
-#   pub consts/statics                         62
+#   pub consts/statics                         65
 #   pub macros                                 13
 #   free functions                            198
 #   inherent methods                          274
@@ -33,9 +33,9 @@
 #   profile_phases                    6
 #   sweep                            22
 #   test_helpers                     13
-#   vardct                          112
+#   vardct                          115
 
-## items (1264 lines)
+## items (1267 lines)
 
 #[non_exhaustive] pub struct EffortProfile [also: __pre_quantized]
 #[non_exhaustive] pub struct EncodeEstimate
@@ -95,6 +95,8 @@ pub const vardct::__buttloop_overrides::DEFAULT_MAX_INCREASE_HIGH: f64
 pub const vardct::__buttloop_overrides::DEFAULT_MAX_INCREASE_HIGH_SCREENSHOT: f64
 pub const vardct::__buttloop_overrides::DEFAULT_MAX_INCREASE_LOW: f64
 pub const vardct::__buttloop_overrides::SCREENSHOT_MEDIAN_THRESHOLD: f32
+pub const vardct::__buttloop_overrides::ZENJXL_CUR_POW: f64
+pub const vardct::__buttloop_overrides::ZENJXL_CUR_POW_FLAT_FCBR: f32
 pub enum __bench_internals::tree_learn_split::PartitionKey
 pub enum __internals::Downsample2xKernel
 pub enum __internals::PrototypeIterMode
@@ -1255,6 +1257,7 @@ pub static vardct::__buttloop_overrides::CUR_POW_X1000_HIGH: core::sync::atomic:
 pub static vardct::__buttloop_overrides::CUR_POW_X1000_LOW: core::sync::atomic::AtomicI32
 pub static vardct::__buttloop_overrides::DISTANCE_SPLIT_X1000: core::sync::atomic::AtomicI32
 pub static vardct::__buttloop_overrides::FIXPOINT_STOP: core::sync::atomic::AtomicBool
+pub static vardct::__buttloop_overrides::LATE_CUR_POW_X1000: core::sync::atomic::AtomicI32
 pub static vardct::__buttloop_overrides::MAX_INCREASE_X1000_HIGH: core::sync::atomic::AtomicI32
 pub static vardct::__buttloop_overrides::MAX_INCREASE_X1000_HIGH_SCREENSHOT: core::sync::atomic::AtomicI32
 pub static vardct::__buttloop_overrides::MAX_INCREASE_X1000_LOW: core::sync::atomic::AtomicI32
