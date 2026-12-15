@@ -11998,13 +11998,8 @@ pub(crate) fn encode_preflight_with_sectioned(
     let sectioned_arm = is_lossless
         && crate::heuristics::sectioned_estimate_available(effort)
         && matches!(sectioned, SectionedTrees::On | SectionedTrees::Auto);
-    // Mirror of the frame encoder's `Auto` gate
-    // (`modular::frame::auto_tree_mode` + its `memory_pressure` input,
-    // which estimates at the same 3-byte input term regardless of layout):
-    // sectioned when the whole-image estimate does not fit the cap, or at
-    // effort <= 7 with more than one worker (2026-08-19 policy). Without
-    // the `parallel` feature the encoder's effective thread count is
-    // always 1, so the thread arm cannot fire there.
+    // Match the frame encoder's pressure input, which uses the same
+    // three-byte input term regardless of layout.
     let auto_pressure = sectioned_arm
         && matches!(sectioned, SectionedTrees::Auto)
         && crate::heuristics::estimate_encode(width, height, 3, has_alpha, true, effort)
@@ -12014,8 +12009,14 @@ pub(crate) fn encode_preflight_with_sectioned(
             && match sectioned {
                 SectionedTrees::On => true,
                 SectionedTrees::Auto => {
-                    auto_pressure
-                        || (cfg!(feature = "parallel") && effort <= 7 && threads.max(1) > 1)
+                    use crate::modular::frame::{TreeMode, auto_tree_mode};
+
+                    let effective_threads = if cfg!(feature = "parallel") {
+                        threads
+                    } else {
+                        1
+                    };
+                    auto_tree_mode(effort, effective_threads, auto_pressure) == TreeMode::Sectioned
                 }
                 SectionedTrees::Off | SectionedTrees::Hybrid => false,
             }

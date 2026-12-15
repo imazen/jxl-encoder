@@ -18,7 +18,7 @@ use crate::headers::frame_header::{BlendMode, FrameCrop, FrameHeader};
 /// trees (wall-first), or HYBRID (learn both, keep the cheaper — pays
 /// both learns).
 #[derive(PartialEq, Clone, Copy, Debug)]
-enum TreeMode {
+pub(crate) enum TreeMode {
     Global,
     Sectioned,
     Hybrid,
@@ -27,10 +27,9 @@ enum TreeMode {
 /// `SectionedTrees::Auto` policy. Owner-approved 2026-08-19 on the
 /// 13-pick corpus study (benchmarks/lossless_sectioned_vs_global_x64_
 /// 2026-08-18.*): SECTIONED at effort <= 7 when the encode runs with
-/// more than one thread (-41..-44% wall at +0.0% median bytes), GLOBAL
-/// at e8+ (the bytes crown: e9 sectioned costs +1.9% median). The
-/// memory-pressure escape (estimated peak over the budget cap) keeps
-/// overriding to sectioned at any effort, as before.
+/// more than one thread (-41..-44% wall at +0.0% median bytes).
+/// Later keep-best work uses Hybrid at e8+. Memory pressure chooses
+/// Sectioned before either effort branch.
 ///
 /// `threads` is the encode's effective worker count — inside a scoped
 /// rayon pool (the CLI's --threads, or a library caller's
@@ -39,7 +38,7 @@ enum TreeMode {
 /// design (single-threaded encodes keep the global tree: sectioned's
 /// per-image byte variance buys nothing without the wall win). Pin
 /// `with_sectioned_trees(On/Off)` for thread-invariant output.
-fn auto_tree_mode(effort: u8, threads: usize, memory_pressure: bool) -> TreeMode {
+pub(crate) fn auto_tree_mode(effort: u8, threads: usize, memory_pressure: bool) -> TreeMode {
     // Under memory pressure always section (cheapest per-group learns).
     // At e ≥ 10 via the public API this arm is unreachable anyway —
     // `heuristics::sectioned_estimate_available` stops at e9, so an
