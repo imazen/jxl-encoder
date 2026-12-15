@@ -7,7 +7,8 @@ name: CI
 #       2. `linux-x64` (unit tests, doctests, core roundtrips, fast contracts)
 #       3. `linux-arm64` (aarch64 clippy, unit tests, NEON parity, core roundtrips)
 #   - `/ci contracts` or nightly: +2 Linux x64 exhaustive contract workers
-#       4. `full-contracts-core` (full `it`, 15 modular observers, disabled-feature tests, MSRV, psy-loop, adaptive-rdo-polish, saliency, WASM release)
+#       4. `full-contracts-core` (full `it`, modular observers, disabled-feature tests, MSRV, psy-loop, adaptive-rdo-polish, saliency)
+#          Lint & WASM also builds the full WASM release configurations in parallel.
 #       5. `full-contracts-matrix` (alpha, geometry, color, CLI/trybuild contracts)
 #   - `v*` release tags, `/ci full`, `run-ci-full` label: +4 cross-platform workers
 #       6-8. `release-platforms` (macOS ARM64, Windows ARM64, Windows x64)
@@ -159,6 +160,22 @@ jobs:
           cargo check --locked -p jxl-encoder --no-default-features --features "std" --target wasm32-unknown-unknown
           cargo test --locked -p jxl-encoder-simd --release --target wasm32-wasip1 --lib
 
+      - name: Full WASM release builds
+        if: &full_contracts >-
+          github.repository_owner == 'imazen' && (
+            startsWith(github.ref, 'refs/tags/v') ||
+            inputs.contracts == true ||
+            inputs.full == true ||
+            (github.event_name == 'pull_request' && github.event.label.name == 'run-ci-full')
+          )
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/scratch-target
+        run: |
+          RUSTFLAGS="" cargo build --locked --workspace --exclude zenjxl-tuning-runner --release --no-default-features --features "std" --target wasm32-wasip1
+          RUSTFLAGS="" cargo build --locked -p jxl-encoder --release --no-default-features --features "std" --target wasm32-unknown-unknown
+          RUSTFLAGS="-C target-feature=+simd128" cargo build --locked --workspace --exclude zenjxl-tuning-runner --release --no-default-features --features "std" --target wasm32-wasip1
+          RUSTFLAGS="-C target-feature=+simd128" cargo build --locked -p jxl-encoder --release --no-default-features --features "std" --target wasm32-unknown-unknown
+
   linux-x64:
     name: Linux x64
     if: >-
@@ -264,13 +281,7 @@ jobs:
   # ==========================================================================
   full-contracts-core:
     name: Full contracts (core, MSRV, perceptual loop)
-    if: >-
-      github.repository_owner == 'imazen' && (
-        startsWith(github.ref, 'refs/tags/v') ||
-        inputs.contracts == true ||
-        inputs.full == true ||
-        (github.event_name == 'pull_request' && github.event.label.name == 'run-ci-full')
-      )
+    if: *full_contracts
     runs-on: ubuntu-latest
     env:
       RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
@@ -307,12 +318,30 @@ jobs:
           cargo run --locked --release -p jxl-encoder --features "${{ env.CI_FEATURES }}" --example jpeg_fixture_setup -- "$RUNNER_TEMP/jpeg-corpus-root"
           echo "CODEC_CORPUS_DIR=$(cat "$RUNNER_TEMP/jpeg-corpus-root")" >> "$GITHUB_ENV"
 
-      - name: Complete it suite, modular observers, and lossless oracle roundtrips
+      - name: Compile integration, observer, and oracle test binaries together
+        run: >-
+          cargo test --locked --release -p jxl-encoder --features "${{ env.CI_FEATURES }}"
+          --no-run --test it --lib --example lossless_pareto_calibrate
+
+      - name: Complete integration suite
         run: |
           cargo test --locked --release -p jxl-encoder --features "${{ env.CI_FEATURES }}" --test it
+
+      - name: Modular observers in isolated processes
+        shell: bash
+        run: |
+          runner="$GITHUB_WORKSPACE/scripts/run_ci_observers.py"
+          if [[ -f "$runner" ]]; then
+            export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="python3 $runner"
+          else
+            echo "Using serial libtest for a checkout that predates the observer runner"
+          fi
           cargo test --locked --release -p jxl-encoder --features "${{ env.CI_FEATURES }}" --lib \
             -- reference_property_contract delta_palette_contract internal_2x_border_model reconstruction_model_routes \
             --include-ignored --test-threads=1
+
+      - name: Lossless oracle roundtrips
+        run: |
           cargo test --locked --release -p jxl-encoder --features "${{ env.CI_FEATURES }}" --example lossless_pareto_calibrate
 
       - name: Disabled-feature runtime contracts (no_std / optional ICC / rate-control)
@@ -327,17 +356,14 @@ jobs:
           cargo clippy --locked --workspace --all-targets --features psy-loop,adaptive-rdo-polish,saliency -- -D warnings
           cargo test --release --locked -p jxl-encoder --features psy-loop,adaptive-rdo-polish,saliency,parallel --test psy_loop -- --test-threads=1
 
-      - name: Tuning runner unit tests, debug-assert guards, MSRV, and WASM release builds
+      - name: Tuning runner unit tests, debug-assert guards, and MSRV
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/scratch-target
+          CARGO_PROFILE_TEST_OPT_LEVEL: "0"
         run: |
           cargo test --locked -p zenjxl-tuning-runner --lib --bins
           cargo test --locked -p jxl-encoder --lib -- skip_props_swap_with_property_key_panics_in_debug rejects_sentinel_index_on_insert
           cargo hack check --locked --rust-version --workspace
-          RUSTFLAGS="" cargo build --locked --workspace --exclude zenjxl-tuning-runner --release --no-default-features --features "std" --target wasm32-wasip1
-          RUSTFLAGS="" cargo build --locked -p jxl-encoder --release --no-default-features --features "std" --target wasm32-unknown-unknown
-          RUSTFLAGS="-C target-feature=+simd128" cargo build --locked --workspace --exclude zenjxl-tuning-runner --release --no-default-features --features "std" --target wasm32-wasip1
-          RUSTFLAGS="-C target-feature=+simd128" cargo build --locked -p jxl-encoder --release --no-default-features --features "std" --target wasm32-unknown-unknown
 
       - name: Retain failed production streams and diagnostics
         if: failure()
@@ -349,13 +375,7 @@ jobs:
 
   full-contracts-matrix:
     name: Full contracts (alpha, geometry, color, CLI)
-    if: >-
-      github.repository_owner == 'imazen' && (
-        startsWith(github.ref, 'refs/tags/v') ||
-        inputs.contracts == true ||
-        inputs.full == true ||
-        (github.event_name == 'pull_request' && github.event.label.name == 'run-ci-full')
-      )
+    if: *full_contracts
     runs-on: ubuntu-latest
     env:
       RUSTFLAGS: "-C link-arg=-fuse-ld=mold"

@@ -199,6 +199,7 @@ fn assert_hashes_float(
     // could be self-consistently wrong on both sides.
     {
         let image = jxl_oxide::JxlImage::builder()
+            .pool(jxl_oxide::JxlThreadPool::none())
             .read(std::io::Cursor::new(data))
             .unwrap_or_else(|e| panic!("{name}: jxl-oxide header parse failed: {e:?}"));
         let header = image.image_header();
@@ -313,6 +314,7 @@ fn assert_hashes(
     // nor a regen can ever lock undecodable bytes.
     {
         let image = jxl_oxide::JxlImage::builder()
+            .pool(jxl_oxide::JxlThreadPool::none())
             .read(std::io::Cursor::new(data))
             .unwrap_or_else(|e| panic!("{name}: jxl-oxide header parse failed: {e:?}"));
         let header = image.image_header();
