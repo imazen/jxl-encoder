@@ -78,7 +78,7 @@ sha2 = { version = "0.11.0", optional = true }
 zenmeta = { version = ">=0.1.0, <0.2.0", default-features = false, features = ["gainmap"], optional = true }
 # Exact sRGB and PQ EOTFs for HDR/SDR gain-map input preparation (already
 # pulled unconditionally by `zenpixels-convert`).
-linear-srgb = { version = "0.6.13", default-features = false, features = ["transfer"], optional = true }
+linear-srgb = { version = "0.7.1", default-features = false, features = ["transfer"], optional = true }
 # W44-211: opt-in for the `tuning-override` feature (future sweep runner).
 # `default-features = false` + minimal features so production builds
 # don't pull serde/postcard transitively unless the feature is enabled.
@@ -307,7 +307,7 @@ required-features = ["std", "parallel"]
 
 [dev-dependencies]
 # Explicit first-party transfer reference for private intervention inputs.
-linear-srgb = { version = "0.6.12", default-features = false, features = ["std"] }
+linear-srgb = { version = "0.7.1", default-features = false, features = ["std"] }
 anyhow = "1.0.102"
 # Native PNG IO for canonical targeting/intervention instruments.
 zenpng = { version = ">=0.2.0, <0.4.0", default-features = false }

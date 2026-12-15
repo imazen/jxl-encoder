@@ -35,6 +35,8 @@
   polish.
 - Defer publishing `jxl-encoder-cli` to 0.3.0 pending the PNG and APNG
   migration to ZenPNG. The CLI still builds from this repository.
+- Use linear-srgb 0.7.1 for HDR transfer functions and encoder test oracles.
+  The pixel dependencies use the published garb 0.3.0.
 - Resolve zenpsy-api 0.1.2, zenpixels 0.6, Butteraugli 0.10.0,
   fast-ssim2 0.10.1, Enough 0.4.5, and the released ZenJPEG, ZenPNG,
   ZenAnalyze, and ZenJXL decoder from crates.io where supported.

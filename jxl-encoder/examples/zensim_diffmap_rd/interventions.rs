@@ -277,7 +277,7 @@ pub(super) fn run(manifest: &Path, bake: &str, out: &Path, region_mode: &str) ->
             "region_mode":region_mode,"raw_q_factors":factors,
             "png_io":"zenpng-0.1.4-packed-opaque-rgb8-v1",
             "model_sha256":sha(&model_bytes),"driver_sha256":driver_sha()?,
-        "srgb_conversion_max_abs_error":conversion_error,"linear_input_transfer":"linear-srgb0.6.12 precise C0 sRGB",
+        "srgb_conversion_max_abs_error":conversion_error,"linear_input_transfer":"linear-srgb 0.7 precise C0 sRGB",
             "source_manifest_sha256":manifest_sha,"corpus_commit":sources.corpus_commit,
             "split_manifest_sha256":sources.split_manifest_sha256,"sources":selected,
             "qualification":"mechanism screen only; no target attainment or held-out RD claim"

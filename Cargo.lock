@@ -1378,7 +1378,7 @@ dependencies = [
  "jxl-vardct",
  "jxl_transforms 0.4.3",
  "lcms",
- "linear-srgb 0.6.15",
+ "linear-srgb 0.7.1",
  "margarine",
  "moxcms 0.9.2",
  "once_cell",
