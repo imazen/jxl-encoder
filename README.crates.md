@@ -41,8 +41,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`std`, `butteraugli-loop`, and `learned-admission` are on by default. MSRV is
-Rust 1.93.
+Multicore encoding is on by default. Both configs accept `.with_threads(1)`
+for a single worker. At efforts 1–7, lossless encoding can use per-group trees
+with multiple workers, so file sizes can differ while pixels stay exact.
+
+The default features are `std`, `butteraugli-loop`, `learned-admission`,
+`parallel`, and `parallel-tree-learning`. MSRV is Rust 1.93.
 
 ## Quality (distance) and effort
 
