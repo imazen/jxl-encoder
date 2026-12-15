@@ -41,6 +41,7 @@ const GB82SC: &str = "/home/lilith/work/codec-corpus/gb82-sc";
 ///   - codec_wiki e7 × d ∈ {3, 4, 5}            (3 cells) — W44-65 dct_suppress_hint
 ///   - 1418519 e8 × d ∈ {2, 4}                  (2 cells) — photo W44-95 territory
 ///   - 1025469 e8 × d ∈ {2, 4}                  (2 cells) — W44-116 reference
+///
 /// Total: 32 cells.
 const CELLS: &[(&str, &str, u8, f32)] = &[
     // terminal e5..=e9 × d=2..6
@@ -176,7 +177,7 @@ fn score_cell(
     let dec_linear_img = Img::new(dec_pixels, dw, dh);
     let params = ButteraugliParams::default();
     let bfly = butteraugli_linear(orig_linear_img.as_ref(), dec_linear_img.as_ref(), &params)
-        .map(|r| r.score as f64)
+        .map(|r| r.score)
         .unwrap_or(f64::NAN);
 
     let dec_srgb: Vec<[u8; 3]> = decoded_linear
@@ -212,10 +213,8 @@ fn main() {
         "image\teffort\tdistance\tA_bytes\tB_bytes\tbytes_delta_pct\tA_bfly\tB_bfly\tbfly_delta_pct\tA_ssim2\tB_ssim2\tssim2_delta_abs"
     );
 
-    let mut images_cache: BTreeMap<
-        String,
-        (u32, u32, Vec<u8>, Img<Vec<RGB<f32>>>, Img<Vec<[u8; 3]>>),
-    > = BTreeMap::new();
+    type ImageData = (u32, u32, Vec<u8>, Img<Vec<RGB<f32>>>, Img<Vec<[u8; 3]>>);
+    let mut images_cache: BTreeMap<String, ImageData> = BTreeMap::new();
 
     let n_cells = CELLS.len();
     let mut regressions_ssim2_gt_0_3 = 0usize;
@@ -264,6 +263,8 @@ fn main() {
         // set/unset env var inline.
         unsafe { std::env::set_var("JXL_W44_117_DISABLE", "1") };
         let score_a = score_cell(raw, *w, *h, effort, d, orig_linear_img, orig_srgb_img);
+        // SAFETY: The diagnostic changes process flags between synchronous calls.
+        // No worker is reading the environment at this point.
         unsafe { std::env::remove_var("JXL_W44_117_DISABLE") };
 
         // B = W44-117 fix on (default)

@@ -98,6 +98,8 @@ fn main() {
     println!("cell\tmode\tbytes\tbfly\tssim2");
     for (name, effort, d) in &cells {
         for (mode_name, dis, fade) in &modes {
+            // SAFETY: The diagnostic changes process flags between synchronous calls.
+            // No worker is reading the environment at this point.
             unsafe {
                 std::env::remove_var("JXL_W44_117_DISABLE");
                 std::env::remove_var("JXL_W44_140_EPF_SEED_FADE_MAX");
@@ -120,7 +122,7 @@ fn main() {
                 dec_lin.as_ref(),
                 &ButteraugliParams::default(),
             )
-            .map(|r| r.score as f64)
+            .map(|r| r.score)
             .unwrap_or(f64::NAN);
             let dec_srgb: Vec<[u8; 3]> = dec
                 .chunks(3)
@@ -137,6 +139,8 @@ fn main() {
                 ssim2_compat::compute_imgref_ssimulacra2(srgb_img.as_ref(), dec_srgb_img.as_ref())
                     .unwrap_or(f64::NAN);
 
+            // SAFETY: The diagnostic changes process flags between synchronous calls.
+            // No worker is reading the environment at this point.
             unsafe {
                 std::env::remove_var("JXL_W44_117_DISABLE");
                 std::env::remove_var("JXL_W44_140_EPF_SEED_FADE_MAX");

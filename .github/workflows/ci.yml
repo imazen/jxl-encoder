@@ -7,7 +7,7 @@ name: CI
 #       2. `linux-x64` (unit tests, doctests, core roundtrips, fast contracts)
 #       3. `linux-arm64` (aarch64 clippy, unit tests, NEON parity, core roundtrips)
 #   - `/ci contracts` or nightly: +2 Linux x64 exhaustive contract workers
-#       4. `full-contracts-core` (full `it`, 15 modular observers, disabled-feature tests, MSRV, zensim-loop, WASM release)
+#       4. `full-contracts-core` (full `it`, 15 modular observers, disabled-feature tests, MSRV, psy-loop, adaptive-rdo-polish, saliency, WASM release)
 #       5. `full-contracts-matrix` (alpha, geometry, color, CLI/trybuild contracts)
 #   - `v*` release tags, `/ci full`, `run-ci-full` label: +4 cross-platform workers
 #       6-8. `release-platforms` (macOS ARM64, Windows ARM64, Windows x64)
@@ -28,7 +28,7 @@ on:
         type: string
         default: ""
       contracts:
-        description: "Run exhaustive Linux contract suites, MSRV, and zensim-loop"
+        description: "Run exhaustive Linux contract suites, MSRV, and psy-loop, adaptive-rdo-polish, saliency"
         required: false
         type: boolean
         default: false
@@ -50,7 +50,7 @@ on:
         type: string
         default: ""
       contracts:
-        description: "Run exhaustive Linux contract suites, MSRV, and zensim-loop"
+        description: "Run exhaustive Linux contract suites, MSRV, and psy-loop, adaptive-rdo-polish, saliency"
         required: false
         type: boolean
         default: false
@@ -93,9 +93,11 @@ jobs:
   lint-and-wasm:
     name: Lint & WASM
     if: >-
-      github.event_name != 'pull_request' ||
-      github.event.label.name == 'run-ci' ||
-      github.event.label.name == 'run-ci-full'
+      github.repository_owner == 'imazen' && (
+        github.event_name != 'pull_request' ||
+        github.event.label.name == 'run-ci' ||
+        github.event.label.name == 'run-ci-full'
+      )
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -160,9 +162,11 @@ jobs:
   linux-x64:
     name: Linux x64
     if: >-
-      github.event_name != 'pull_request' ||
-      github.event.label.name == 'run-ci' ||
-      github.event.label.name == 'run-ci-full'
+      github.repository_owner == 'imazen' && (
+        github.event_name != 'pull_request' ||
+        github.event.label.name == 'run-ci' ||
+        github.event.label.name == 'run-ci-full'
+      )
     runs-on: ubuntu-latest
     env:
       RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
@@ -210,9 +214,11 @@ jobs:
   linux-arm64:
     name: Linux ARM64
     if: >-
-      github.event_name != 'pull_request' ||
-      github.event.label.name == 'run-ci' ||
-      github.event.label.name == 'run-ci-full'
+      github.repository_owner == 'imazen' && (
+        github.event_name != 'pull_request' ||
+        github.event.label.name == 'run-ci' ||
+        github.event.label.name == 'run-ci-full'
+      )
     runs-on: ubuntu-24.04-arm
     env:
       RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
@@ -257,12 +263,14 @@ jobs:
   # Reuses `v4-linux-x64` warm cache (`save-if: false`) to prevent cache thrash.
   # ==========================================================================
   full-contracts-core:
-    name: Full contracts (core, MSRV, zensim)
+    name: Full contracts (core, MSRV, perceptual loop)
     if: >-
-      startsWith(github.ref, 'refs/tags/v') ||
-      inputs.contracts == true ||
-      inputs.full == true ||
-      (github.event_name == 'pull_request' && github.event.label.name == 'run-ci-full')
+      github.repository_owner == 'imazen' && (
+        startsWith(github.ref, 'refs/tags/v') ||
+        inputs.contracts == true ||
+        inputs.full == true ||
+        (github.event_name == 'pull_request' && github.event.label.name == 'run-ci-full')
+      )
     runs-on: ubuntu-latest
     env:
       RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
@@ -314,10 +322,10 @@ jobs:
           cargo test --locked --release -p jxl-encoder --no-default-features --features __expert,jpeg-reencoding,chroma-subsampling --lib api::cms::
           cargo test --locked --release -p jxl-encoder --no-default-features --features std,rate-control,__expert --test rate_control_feature_contract
 
-      - name: Zensim-loop clippy and attribution smoke
+      - name: Perceptual-loop Clippy and integration tests
         run: |
-          cargo clippy --locked --workspace --all-targets --features zensim-loop -- -D warnings
-          cargo test --release --locked -p jxl-encoder --features zensim-loop,parallel --test zensim_attr_smoke --test zensim_h_arms_smoke -- --test-threads=1
+          cargo clippy --locked --workspace --all-targets --features psy-loop,adaptive-rdo-polish,saliency -- -D warnings
+          cargo test --release --locked -p jxl-encoder --features psy-loop,adaptive-rdo-polish,saliency,parallel --test psy_loop -- --test-threads=1
 
       - name: Tuning runner unit tests, debug-assert guards, MSRV, and WASM release builds
         env:
@@ -342,10 +350,12 @@ jobs:
   full-contracts-matrix:
     name: Full contracts (alpha, geometry, color, CLI)
     if: >-
-      startsWith(github.ref, 'refs/tags/v') ||
-      inputs.contracts == true ||
-      inputs.full == true ||
-      (github.event_name == 'pull_request' && github.event.label.name == 'run-ci-full')
+      github.repository_owner == 'imazen' && (
+        startsWith(github.ref, 'refs/tags/v') ||
+        inputs.contracts == true ||
+        inputs.full == true ||
+        (github.event_name == 'pull_request' && github.event.label.name == 'run-ci-full')
+      )
     runs-on: ubuntu-latest
     env:
       RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
@@ -417,9 +427,11 @@ jobs:
   release-platforms:
     name: Release platform (${{ matrix.name }})
     if: >-
-      startsWith(github.ref, 'refs/tags/v') ||
-      inputs.full == true ||
-      (github.event_name == 'pull_request' && github.event.label.name == 'run-ci-full')
+      github.repository_owner == 'imazen' && (
+        startsWith(github.ref, 'refs/tags/v') ||
+        inputs.full == true ||
+        (github.event_name == 'pull_request' && github.event.label.name == 'run-ci-full')
+      )
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -459,9 +471,11 @@ jobs:
   cross-32bit:
     name: Cross 32-bit (i686 + armv7)
     if: >-
-      startsWith(github.ref, 'refs/tags/v') ||
-      inputs.full == true ||
-      (github.event_name == 'pull_request' && github.event.label.name == 'run-ci-full')
+      github.repository_owner == 'imazen' && (
+        startsWith(github.ref, 'refs/tags/v') ||
+        inputs.full == true ||
+        (github.event_name == 'pull_request' && github.event.label.name == 'run-ci-full')
+      )
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -498,7 +512,7 @@ jobs:
   # ==========================================================================
   coverage:
     name: Coverage
-    if: startsWith(github.ref, 'refs/tags/v') || inputs.coverage == true
+    if: github.repository_owner == 'imazen' && (startsWith(github.ref, 'refs/tags/v') || inputs.coverage == true)
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:

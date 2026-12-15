@@ -2102,7 +2102,7 @@ pub struct VarDctEncoder {
     /// Override the edge-preserving filter (EPF) iteration count.
     ///
     /// `None` (default) = use the distance-derived `epf_iters` from
-    /// [`DistanceParams`] (libjxl thresholds `[0.7, 1.5, 4.0]`).
+    /// `DistanceParams` (libjxl thresholds `[0.7, 1.5, 4.0]`).
     /// `Some(0..=3)` = force the given count; `0` disables EPF and
     /// skips the dynamic sharpness search. Mirrors libjxl
     /// `cparams.epf` (`enc_frame.cc:284-285`).
@@ -2199,7 +2199,7 @@ pub struct VarDctEncoder {
     /// CUDA init succeeds, the buttloop's per-iter compare runs on the
     /// GPU. Silently falls back to the CPU backend on any of those
     /// failing. Default `false` keeps every hash-lock byte-identical.
-    /// See [`crate::api::LossyConfig::with_gpu_butteraugli`].
+    /// See `crate::api::LossyConfig::with_gpu_butteraugli`.
     #[cfg(feature = "butteraugli-loop")]
     pub gpu_butteraugli: bool,
     /// cvvdp-fork Phase 3 (2026-05-24): opt-in CVVDP backend for the
@@ -2207,43 +2207,43 @@ pub struct VarDctEncoder {
     /// feature is on AND CUDA init succeeds AND the active
     /// [`EncoderStrategy`](crate::api::EncoderStrategy) is not
     /// [`Libjxl`](crate::api::EncoderStrategy::Libjxl), the backend
-    /// construction in [`crate::vardct::perceptual_backend::construct_backend`]
-    /// returns a [`crate::vardct::cvvdp_backend::gpu::GpuCvvdpBackend`]
+    /// construction in `crate::vardct::perceptual_backend::construct_backend`
+    /// returns a `crate::vardct::cvvdp_backend::gpu::GpuCvvdpBackend`
     /// instead of the butteraugli CPU/GPU pair. Phase 3 ships the
     /// backend impl only — the buttloop body still consumes butteraugli;
     /// Phase 4 plumbs the cvvdp signal through `run_buttloop`. Default
     /// `false` keeps every hash-lock byte-identical (including when
     /// the `cvvdp-loop` feature is compiled in but no caller opts in).
-    /// See [`crate::api::LossyConfig::with_cvvdp_loop`] and the Phase 3
+    /// See `crate::api::LossyConfig::with_cvvdp_loop` and the Phase 3
     /// brief at `docs/archive/RFC_CVVDP_PHASE3_BRIEF.md`.
     #[cfg(feature = "butteraugli-loop")]
     pub cvvdp_loop: bool,
     /// cvvdp-fork Phase 5 (2026-05-24): caller-supplied preference for
     /// the CPU CVVDP backend over the GPU CVVDP backend. Only consulted
-    /// by [`crate::vardct::perceptual_backend::construct_backend`] when
+    /// by `crate::vardct::perceptual_backend::construct_backend` when
     /// [`Self::cvvdp_loop`] is also true. When `true` (and the
     /// `cvvdp-loop-cpu` cargo feature is compiled in), the dispatch
     /// returns the CPU CVVDP backend instead of the GPU CVVDP backend.
     /// Default `false` preserves the W44-228b-style "respect caller
     /// explicit opt-in only" policy — the field is always present so
     /// hash-lock fixtures don't depend on the cvvdp cargo features.
-    /// See [`crate::api::LossyConfig::with_cvvdp_use_cpu`] and the
+    /// See `crate::api::LossyConfig::with_cvvdp_use_cpu` and the
     /// Phase 5 brief at `docs/archive/RFC_CVVDP_PHASE5_BRIEF.md`.
     #[cfg(feature = "butteraugli-loop")]
     pub cvvdp_use_cpu: bool,
     /// zensim-fork Phase 3 (RFC `docs/RFC_ZENSIM_FORK_PLAN.md` §5,
     /// 2026-05-25): caller-supplied opt-in for the zensim
     /// perceptual-metric backend. Populated by
-    /// [`crate::vardct::perceptual_backend::propagate_resolved_metric_to_encoder`]
+    /// `crate::vardct::perceptual_backend::propagate_resolved_metric_to_encoder`
     /// from [`crate::api::LossyConfig::with_perceptual_metric`]. Mutually
     /// exclusive with [`Self::cvvdp_loop`] at the buttloop dispatch level
     /// (zensim wins when both are true; see translation in
     /// `vardct/perceptual_loop.rs::build_perceptual_backend`). When `true`
     /// AND a zensim cargo feature is on AND the active strategy is not
     /// `Libjxl`, the backend constructed in
-    /// [`crate::vardct::perceptual_backend::construct_backend`] is a
-    /// [`crate::vardct::zensim_backend::cpu::CpuZensimBackend`] /
-    /// [`crate::vardct::zensim_backend::gpu::GpuZensimBackend`] instead
+    /// `crate::vardct::perceptual_backend::construct_backend` is a
+    /// `crate::vardct::zensim_backend::cpu::CpuZensimBackend` /
+    /// `crate::vardct::zensim_backend::gpu::GpuZensimBackend` instead
     /// of the cvvdp / butteraugli backends.
     ///
     /// Phase 3 ships the backend impl + dispatch only — the buttloop
@@ -2254,7 +2254,7 @@ pub struct VarDctEncoder {
     pub zensim_loop: bool,
     /// zensim-fork Phase 3 (2026-05-25): caller-supplied preference for
     /// the CPU zensim backend over the GPU zensim backend. Only consulted
-    /// by [`crate::vardct::perceptual_backend::construct_backend`] when
+    /// by `crate::vardct::perceptual_backend::construct_backend` when
     /// [`Self::zensim_loop`] is also true. When `true` (and the
     /// `zensim-loop` cargo feature is compiled in), the dispatch returns
     /// the CPU zensim backend; when `false`, the dispatch prefers the
@@ -2282,8 +2282,8 @@ pub struct VarDctEncoder {
     /// Phase 1 display-config backfill (RFC
     /// `docs/RFC_DISPLAY_CONFIG_BACKFILL.md`, 2026-05-25): target
     /// display config for cvvdp scoring. Populated by
-    /// [`crate::vardct::perceptual_backend::propagate_resolved_metric_to_encoder`]
-    /// from [`crate::api::LossyConfig::resolve_target_display`].
+    /// `crate::vardct::perceptual_backend::propagate_resolved_metric_to_encoder`
+    /// from `crate::api::LossyConfig::resolve_target_display`.
     ///
     /// Default [`crate::api::DisplayConfig::WebSdr80`] keeps every
     /// hash-lock fixture byte-identical (the variant maps to
@@ -2296,10 +2296,10 @@ pub struct VarDctEncoder {
     /// Phase 1 of RFC `docs/RFC_BUTTERAUGLI_TARGET_SYMMETRY.md`
     /// (2026-05-26): per-distance target-score override consumed by the
     /// `effective_metric_target_distance` dispatch in
-    /// [`crate::vardct::perceptual_loop::run_buttloop`]. Populated by
-    /// [`crate::vardct::perceptual_backend::propagate_resolved_metric_to_encoder`]
+    /// `crate::vardct::perceptual_loop::run_buttloop`. Populated by
+    /// `crate::vardct::perceptual_backend::propagate_resolved_metric_to_encoder`
     /// from
-    /// [`crate::api::LossyConfig::resolve_perceptual_target_score`]
+    /// `crate::api::LossyConfig::resolve_perceptual_target_score`
     /// (which already applied the
     /// [`crate::api::EncoderStrategy::Libjxl`] strict-parity
     /// short-circuit that forces this field to `None`).
@@ -2308,10 +2308,10 @@ pub struct VarDctEncoder {
     /// behaviour — the buttloop drives convergence using
     /// `target_distance` directly. `Some(score)` activates the
     /// per-metric inverse lookup (butteraugli via
-    /// [`crate::vardct::butteraugli_targets`], cvvdp via
-    /// [`crate::vardct::cvvdp_targets`], zensim via the butteraugli
+    /// `crate::vardct::butteraugli_targets`, cvvdp via
+    /// `crate::vardct::cvvdp_targets`, zensim via the butteraugli
     /// table after score normalization — see
-    /// [`crate::vardct::perceptual_loop::run_buttloop`] dispatch block
+    /// `crate::vardct::perceptual_loop::run_buttloop` dispatch block
     /// for the wiring).
     #[cfg(feature = "butteraugli-loop")]
     pub perceptual_target_score: Option<f32>,
@@ -2379,9 +2379,9 @@ pub struct VarDctEncoder {
     /// Enable libjxl-style **dot detection** (refs #19). When true and
     /// effort >= 7 and distance >= 3.0 and no text-like patches were
     /// found, the encoder runs the star-field / specular-highlight
-    /// detector ([`super::dot_detection::detect_gaussian_ellipses`])
+    /// detector (`super::dot_detection::detect_gaussian_ellipses`)
     /// and folds the detected Gaussian ellipses into the patch
-    /// dictionary via [`super::patches::PatchesData::from_dots`].
+    /// dictionary via `super::patches::PatchesData::from_dots`.
     /// Default on internally is `false` so existing callers that
     /// build a `VarDctEncoder` directly preserve their behaviour; the
     /// public [`crate::LossyConfig`] defaults this to `true` to
@@ -2397,14 +2397,14 @@ pub struct VarDctEncoder {
     /// Enable automatic spline detection from the input XYB planes.
     ///
     /// When `true` **and** [`Self::splines`] is `None` **and** [`Self::effort`]
-    /// is ≥ 7, the encoder calls [`crate::vardct::splines::find_splines`]
+    /// is ≥ 7, the encoder calls `crate::vardct::splines::find_splines`
     /// after the patches-subtract step (mirroring libjxl
     /// `enc_heuristics.cc:1048-1054`: `speed_tier <= kSquirrel`).
     ///
     /// Chunk 1 (this commit) ships the API + wiring with a stub detector
     /// that returns an empty vec — produces byte-identical output to the
     /// default path. Chunk 2 lands the real ridge-following detector;
-    /// see [`crate::vardct::splines::find_splines`] for the algorithm sketch.
+    /// see `crate::vardct::splines::find_splines` for the algorithm sketch.
     ///
     /// A user-supplied non-empty [`Self::splines`] always wins over
     /// auto-detection — the manual API stays the source of truth when
@@ -2474,12 +2474,12 @@ pub struct VarDctEncoder {
     ///
     /// When > 1, the caller must:
     /// - pass the **downsampled** dimensions and pixel buffers to
-    ///   [`Self::encode`] (use [`super::resampling::box_downsample_rgb`]
+    ///   [`Self::encode`] (use `super::resampling::box_downsample_rgb`
     ///   etc.); the encoder operates entirely at the downsampled
     ///   resolution.
     /// - The codestream's file header still reports the **original**
     ///   (pre-downsample) dimensions. Those come from
-    ///   [`Self::display_dims`] when the caller set it; the
+    ///   `Self::display_dims` when the caller set it; the
     ///   `supplied × upsampling` fallback is only correct when every
     ///   dimension is a multiple of the factor (see that field).
     ///
@@ -2533,7 +2533,7 @@ pub struct VarDctEncoder {
     ///
     /// `Some(d)` with `d > 0.0` engages the lossy alpha pipeline:
     /// computes an integer pixel quantizer via
-    /// [`Self::compute_extra_pixel_quantizer`] (libjxl no-squeeze
+    /// `Self::compute_extra_pixel_quantizer` (libjxl no-squeeze
     /// formula, `enc_modular.cc:973-1027`), pre-quantizes each alpha
     /// pixel to the nearest multiple of `q`, and emits the modular
     /// extras tree leaf with `(mul_log, mul_bits)` carrying that
@@ -2602,15 +2602,15 @@ pub struct VarDctEncoder {
     ///
     /// Mirrors libjxl `JXL_ENC_FRAME_SETTING_BUFFERING` integers via
     /// [`crate::api::Buffering`]. **Chunk 6**: routed into
-    /// [`super::precomputed::EncoderPrecomputed::compute_with_budget`]
+    /// `super::precomputed::EncoderPrecomputed::compute_with_budget`
     /// where it selects between the whole-image precompute (chunk 3)
     /// and the per-region precompute (chunk 5,
-    /// [`super::precomputed::fill_dc_group_state_per_region`]). At chunk
+    /// `super::precomputed::fill_dc_group_state_per_region`). At chunk
     /// 6 every variant still produces byte-identical output — the
     /// per-region path's <=256 ULP individual-pixel FP drift was proven
     /// in the chunk-5 tests to absorb into bit-equal output on the rd-
     /// regression set and the hash_lock corpus. Real memory savings land
-    /// in chunk 7 when [`super::precomputed::EncoderPrecomputed`]'s
+    /// in chunk 7 when `super::precomputed::EncoderPrecomputed`'s
     /// whole-image plane Vecs become per-DC-group sliding windows.
     ///
     /// Default [`crate::api::Buffering::Auto`] resolves to

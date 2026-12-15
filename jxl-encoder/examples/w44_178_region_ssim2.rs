@@ -270,7 +270,7 @@ fn main() {
                 cjxl_lin_reg.as_ref(),
                 &ButteraugliParams::default(),
             )
-            .map(|s| s.score as f64)
+            .map(|s| s.score)
             .unwrap_or(0.0);
 
             let mut max_abs = 0.0_f32;

@@ -310,15 +310,17 @@ fn decode_jxl_to_linear(
     source_encoding: Option<&crate::ColorEncoding>,
 ) -> Option<Vec<f32>> {
     use zensim_decoder::api::{
-        JxlColorEncoding, JxlColorProfile, JxlDataFormat, JxlDecoder, JxlDecoderOptions,
-        JxlOutputBuffer, JxlPixelFormat, ProcessingResult, states,
+        JxlCodestreamLevel, JxlColorEncoding, JxlColorProfile, JxlDataFormat, JxlDecoder,
+        JxlDecoderLimits, JxlDecoderOptions, JxlOutputBuffer, JxlPixelFormat, ProcessingResult,
+        states,
     };
 
     let mut input: &[u8] = data;
     // Encoded controller inputs can use Level 10 sample precision. This
     // selects the decoder's format limit; request resource caps stay separate.
-    let mut options = JxlDecoderOptions::default();
-    options.limits.max_codestream_level = zensim_decoder::api::JxlCodestreamLevel::Level10;
+    let options = JxlDecoderOptions::default().with_limits(
+        JxlDecoderLimits::default().with_max_codestream_level(JxlCodestreamLevel::Level10),
+    );
     let decoder = JxlDecoder::<states::Initialized>::new(options);
     let mut dwi = match decoder.process(&mut input) {
         Ok(ProcessingResult::Complete { result }) => result,
@@ -339,7 +341,7 @@ fn decode_jxl_to_linear(
     dwi.set_pixel_format(fmt.clone());
     let n = fmt.color_type.samples_per_pixel();
     // Keep the embedded primaries but explicitly request linear transfer.
-    // The pinned decoder has no CMS by default; requesting different primaries
+    // The decoder has no CMS by default; requesting different primaries
     // without one does not convert them. Apply our shared source matrix below.
     let linear_profile = dwi
         .embedded_color_profile()

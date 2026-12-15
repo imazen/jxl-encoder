@@ -610,7 +610,7 @@ pub struct EffortProfile {
     /// libjxl `cparams.decoding_speed_tier` (`--faster_decoding`), set by
     /// [`Self::apply_faster_decoding`]. Consulted where libjxl gates on the
     /// tier directly rather than through a feature flag: the EPF iteration
-    /// count ([`crate::vardct::frame::DistanceParams::compute_for_profile`]).
+    /// count (`crate::vardct::frame::DistanceParams::compute_for_profile`).
     pub decoding_speed_tier: u8,
 
     // ─── Feature flags ───────────────────────────────────────────────────
@@ -700,7 +700,7 @@ pub struct EffortProfile {
     /// [`crate::api::EffortGate::Libjxl`] on `cfl_pass1_min_effort`.
     pub cfl_pass1: bool,
     /// **Keep-best CfL Pass-2 guard** (#74, task #10). When `true`, the Pass-2
-    /// CfL refit ([`crate::vardct::chroma_from_luma::refine_cfl_map`]) keeps the
+    /// CfL refit (`crate::vardct::chroma_from_luma::refine_cfl_map`) keeps the
     /// Pass-1 multiplier for any tile where it codes chroma AC more cheaply than
     /// the Pass-2 (distortion-fit) multiplier — a per-tile rate guard that fixes
     /// the aliased-line-art over-fit (Pass-2's L2 fit scatters small non-zero
@@ -729,8 +729,8 @@ pub struct EffortProfile {
     /// the loop with `ls_x` warm-start and LS fallback (the W44-183-shipped
     /// behaviour that the downstream cost model is calibrated against).
     ///
-    /// Set to `true` by [`crate::effort::EffortProfile::apply_section_c_cfl_newton_libjxl_parity`]
-    /// when [`crate::api::ResolvedImprovements::cfl_newton_libjxl_parity`]
+    /// Set to `true` by `crate::effort::EffortProfile::apply_section_c_cfl_newton_libjxl_parity`
+    /// when `crate::api::ResolvedImprovements::cfl_newton_libjxl_parity`
     /// is `true` — i.e. only under [`crate::api::EncoderStrategy::Libjxl`].
     /// W44-183 (`286bf5f1`) honest-stop demonstrated that flipping this
     /// at the default path regresses 25/27 photo cells by 0.25-13.02
@@ -781,7 +781,7 @@ pub struct EffortProfile {
     /// **W44-AUDIT-5 Phase 3**: when `true`, the encoder routes CfL Pass-1
     /// (and Pass-2 if it fires) through the libjxl-bit-exact `x=0` start
     /// path for **screenshot-class images only** — i.e. when the
-    /// per-image [`crate::vardct::encoder::ZenanalyzeProxies`] satisfy
+    /// per-image `crate::vardct::encoder::ZenanalyzeProxies` satisfy
     /// `m3_colourfulness >= W44_AUDIT_6_HIGH_COLOUR_M3_MIN` (= 80.0).
     /// Photo cells and non-sRGB-u8 layouts (where proxies are absent)
     /// stay on the LS warm-start / LS-only path.
@@ -839,8 +839,8 @@ pub struct EffortProfile {
     /// Newton Pass-2 at e=5/6 regressed 2 cells beyond the -0.3 SSIM2
     /// budget — the same calibration concern applies to LS-only Pass-2,
     /// possibly with smaller magnitude). Set to `true` by
-    /// [`Self::apply_section_c_cfl_newton_libjxl_parity`] when
-    /// [`crate::api::ResolvedImprovements::cfl_pass2_ls_at_low_effort`]
+    /// `Self::apply_section_c_cfl_newton_libjxl_parity` when
+    /// `crate::api::ResolvedImprovements::cfl_pass2_ls_at_low_effort`
     /// is `true` — i.e. only under [`crate::api::EncoderStrategy::Libjxl`].
     ///
     /// W44-189 D12 audit identified this as the MED-HIGH-EV unsalvaged
@@ -850,7 +850,7 @@ pub struct EffortProfile {
     pub cfl_pass2_ls_at_low_effort: bool,
 
     /// **W44-AUDIT-9 / SA-G Fix C** (2026-05-25): when `true`, the
-    /// encoder substitutes a zero-filled [`crate::vardct::chroma_from_luma::CflMap::zeros`]
+    /// encoder substitutes a zero-filled `crate::vardct::chroma_from_luma::CflMap::zeros`
     /// for the `cfl_map` argument to `compute_ac_strategy_for_tiles`,
     /// mirroring libjxl `enc_ac_strategy.cc` at `speed_tier > kSquirrel`.
     /// The actual emitted `cfl_map` (Pass-1 / Pass-2 Newton-derived)
@@ -871,8 +871,8 @@ pub struct EffortProfile {
     /// no-op.
     ///
     /// Set to `true` by
-    /// [`Self::apply_section_c_cfl_newton_libjxl_parity`] when
-    /// [`crate::api::ResolvedImprovements::cfl_zero_for_search`] is
+    /// `Self::apply_section_c_cfl_newton_libjxl_parity` when
+    /// `crate::api::ResolvedImprovements::cfl_zero_for_search` is
     /// `true` — i.e. only under [`crate::api::EncoderStrategy::Libjxl`]
     /// at the default. Opt-in callers can flip the field on
     /// `EncoderImprovementsCustom` for Zenjxl/Aggressive/LeanFaster
@@ -896,7 +896,7 @@ pub struct EffortProfile {
     /// (all non-Libjxl strategies), the aggregation seeds with the
     /// raw field quant, so the encoded quant can only go finer.
     /// Set only via
-    /// [`crate::api::ResolvedImprovements::aqba_max_quant_libjxl`].
+    /// `crate::api::ResolvedImprovements::aqba_max_quant_libjxl`.
     pub aqba_max_over_channels: bool,
     /// When `true` (strict `EncoderStrategy::Libjxl` only), the VarDCT
     /// quantize/adjust/writeback path uses libjxl's f32-generated
@@ -909,7 +909,7 @@ pub struct EffortProfile {
     /// `false` (all non-Libjxl strategies) the production tables and
     /// `coeffs / w * qac_qm` arithmetic are kept.
     /// Set only via
-    /// [`crate::api::ResolvedImprovements::quant_weights_libjxl`].
+    /// `crate::api::ResolvedImprovements::quant_weights_libjxl`.
     pub quant_weights_libjxl: bool,
     /// When `true` (strict `EncoderStrategy::Libjxl` only),
     /// multi-pass forward/inverse DCTs run the `dct/*_lj` wrappers that
@@ -922,7 +922,7 @@ pub struct EffortProfile {
     /// different f32 evaluation order (~1-ulp diffs that flip
     /// quantization boundaries at moderate distances).
     /// Set only via
-    /// [`crate::api::ResolvedImprovements::dct_pass_order_libjxl`].
+    /// `crate::api::ResolvedImprovements::dct_pass_order_libjxl`.
     pub dct_pass_order_libjxl: bool,
     /// When `true` (strict `EncoderStrategy::Libjxl` only),
     /// `vardct/epf.rs::compute_epf_sharpness` evaluates candidate block
@@ -932,7 +932,7 @@ pub struct EffortProfile {
     /// `false`, the shipped post-gaborish (DCT-input) planes are used,
     /// which inflates `ComputeBlockL2Distance` magnitudes ~6.5x.
     /// Set only via
-    /// [`crate::api::ResolvedImprovements::epf_sharpness_pre_gab_libjxl`].
+    /// `crate::api::ResolvedImprovements::epf_sharpness_pre_gab_libjxl`.
     pub epf_sharpness_pre_gab_libjxl: bool,
     /// When `true` (strict `EncoderStrategy::Libjxl` only),
     /// `vardct/dc_tree_learn.rs::tree_tokens_with_ac_metadata_prefix`
@@ -945,7 +945,7 @@ pub struct EffortProfile {
     /// historical shipped value. Routing is identical either way;
     /// only the emitted tree token differs.
     /// Set only via
-    /// [`crate::api::ResolvedImprovements::ma_tree_root_splitval_libjxl`].
+    /// `crate::api::ResolvedImprovements::ma_tree_root_splitval_libjxl`.
     pub ma_root_split_2ndg: bool,
     /// W45-RECON part 9: bin the block-context-map QF histogram on
     /// `raw_quant - 1` (0-based) exactly like libjxl
@@ -958,7 +958,7 @@ pub struct EffortProfile {
     /// `qf > t` convention on the 1-based field, so only the histogram
     /// binning changes under this flag.
     /// Set only via
-    /// [`crate::api::ResolvedImprovements::block_ctx_map_qf_zero_based_libjxl`].
+    /// `crate::api::ResolvedImprovements::block_ctx_map_qf_zero_based_libjxl`.
     pub bcm_qf_zero_based: bool,
     /// Numerator for the effort-fixed q parameter used in global_scale computation.
     /// libjxl: 0.39 at effort >= 5, 0.79 at effort < 5.
@@ -1002,7 +1002,7 @@ pub struct EffortProfile {
     /// The shared Zenjxl schedule below keeps the Phase 5 shape
     /// (`1` at effort ≤ 7, `0` at effort ≥ 8) — now a deliberate zen
     /// divergence, not a parity claim. `EncoderStrategy::Libjxl` gets
-    /// the true gate via [`Self::apply_dc_encode_libjxl_parity`]
+    /// the true gate via `Self::apply_dc_encode_libjxl_parity`
     /// (rewrites this field to `effort >= 4`).
     ///
     /// Default `0` keeps every direct field literal (test fixtures,
@@ -1030,8 +1030,8 @@ pub struct EffortProfile {
     ///
     /// Default `false` keeps every direct field literal (test
     /// fixtures, lossless path) on the pre-Phase-6 plain-round
-    /// quantization. [`Self::lossy_reference`] /
-    /// [`Self::lossy_experimental`] set `true` at effort ≤ 7,
+    /// quantization. `Self::lossy_reference` /
+    /// `Self::lossy_experimental` set `true` at effort ≤ 7,
     /// `false` at effort ≥ 8 (mirroring the existing
     /// `extra_dc_precision` gate).
     pub use_libjxl_wp_dc_quant: bool,
@@ -1079,7 +1079,7 @@ pub struct EffortProfile {
     /// (the libjxl row-grouped accumulation is not a quality knob; the
     /// border and rounding differences are parity-only). Strict
     /// `EncoderStrategy::Libjxl` sets this via
-    /// [`crate::api::ResolvedImprovements::gaborish_libjxl_parity`].
+    /// `crate::api::ResolvedImprovements::gaborish_libjxl_parity`.
     pub gaborish_libjxl_kernel: bool,
 
     /// libjxl entropy-code construction parity (strict
@@ -1106,7 +1106,7 @@ pub struct EffortProfile {
     ///
     /// Default `false` preserves the shipping Zenjxl behaviour
     /// byte-identically. Set via
-    /// [`crate::api::ResolvedImprovements::entropy_codes_libjxl_parity`].
+    /// `crate::api::ResolvedImprovements::entropy_codes_libjxl_parity`.
     pub entropy_codes_libjxl_parity: bool,
 
     /// libjxl coefficient-order parity
@@ -1127,7 +1127,7 @@ pub struct EffortProfile {
     ///
     /// Default `false` preserves the shipping Zenjxl behaviour
     /// byte-identically. Set via
-    /// [`crate::api::ResolvedImprovements::coeff_orders_libjxl_parity`].
+    /// `crate::api::ResolvedImprovements::coeff_orders_libjxl_parity`.
     pub coeff_orders_libjxl_parity: bool,
 
     // ─── Cost model constants ────────────────────────────────────────────
@@ -1335,7 +1335,7 @@ pub struct EffortProfile {
     /// Integrate the two-hash cuckoo dedup into the gather loop itself
     /// (libjxl `AddSample` parity, `enc_ma.cc:711`). This is Phase 2 of
     /// issue #41 — see
-    /// [`crate::modular::tree_learn::TreeLearningParams::gather_dedup`].
+    /// `crate::modular::tree_learn::TreeLearningParams::gather_dedup`.
     ///
     /// Default `false` at every effort: output is **not** byte-identical
     /// to the sort path because gather-time dedup hashes on raw i32
@@ -1411,7 +1411,7 @@ pub struct EffortProfile {
     /// Small-image fallback for the parallel-tree-learning path.
     ///
     /// When `true`, the tree-learner bypasses the thread-local
-    /// [`SplitWorkspace`] cache (allocating a fresh workspace per
+    /// `SplitWorkspace` cache (allocating a fresh workspace per
     /// `find_best_split` call instead of routing through the
     /// `RefCell::borrow_mut` indirection). On small inputs the cache
     /// pays its own per-call cost without meaningful amortisation,
@@ -1506,7 +1506,7 @@ pub struct EffortProfile {
     /// butteraugli target.
     ///
     /// At `seeds > 1` we run the loop N times with the seed values
-    /// from [`crate::vardct::butteraugli_loop::init_mul_seeds`] (the
+    /// from `crate::vardct::butteraugli_loop::init_mul_seeds` (the
     /// libjxl default `0.6` is always included as the first seed so
     /// the worst case is no-regression). The picker keeps the seed
     /// with the largest mean(quant_field_float) (proxy for smallest
@@ -1542,7 +1542,7 @@ pub struct EffortProfile {
     /// splitvals, and captures the same "give the tree learner better
     /// energy-aware thresholds" intent.
     ///
-    /// Read by [`crate::modular::tree_learn::TreeLearningParams::lloyd_max_buckets`]
+    /// Read by `crate::modular::tree_learn::TreeLearningParams::lloyd_max_buckets`
     /// and applied inside `pre_quantize` only when the property is one
     /// of the energy-correlated three. Other 13 MA-tree properties keep
     /// the cheap sort-quantile path.
@@ -1552,7 +1552,7 @@ pub struct EffortProfile {
     /// tree splits), so `true` requires re-baking
     /// `hash_lock_expected.txt`. Sweep harnesses opt in via the
     /// `__expert` lossless override
-    /// ([`LosslessInternalParams::lloyd_max_buckets`]).
+    /// (`LosslessInternalParams::lloyd_max_buckets`).
     pub lloyd_max_buckets: bool,
 }
 

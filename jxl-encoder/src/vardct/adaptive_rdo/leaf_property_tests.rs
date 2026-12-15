@@ -504,10 +504,8 @@ fn leaf_epf_fit_valid_params_and_blocky_vs_clean_response() {
     install(1.0, &mut clean_params).unwrap();
     let mut clean_xform = TransformOutput::new(bx, by, None).unwrap();
     let qdc_flat = (0.35 * clean_params.inv_dc_quant[1] * clean_params.scale_dc).round() as i32;
-    for ty in 0..by {
-        for tx in 0..bx {
-            clean_xform.quant_dc[1][ty][tx] = qdc_flat;
-        }
+    for row in &mut clean_xform.quant_dc[1][..by] {
+        row[..bx].fill(qdc_flat);
     }
     let clean_encoder = VarDctEncoder::new(1.0);
     let clean_frame = epf_fit::Frame {

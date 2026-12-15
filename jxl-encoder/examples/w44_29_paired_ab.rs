@@ -35,7 +35,7 @@ use imgref::Img;
 use jxl_encoder::{LossyConfig, PixelLayout};
 use rgb::RGB;
 use std::io::{Cursor, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// F-D residual photo cells (per W44-28 honest-stop + W44-1 baseline).
 /// Expected behaviour: AUTO fires (smooth-photo, d >= 4) → bytes drop.
@@ -196,7 +196,7 @@ fn run_class(
     out: &mut impl Write,
     class: &str,
     cells: &[(&str, &str, u8, f32)],
-    corpus: &PathBuf,
+    corpus: &Path,
     bparams: &ButteraugliParams,
 ) {
     eprintln!("\n=== {} ===", class);

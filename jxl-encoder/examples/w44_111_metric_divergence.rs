@@ -21,9 +21,9 @@
 //!  - Capture the buttloop's INTERNAL recon at iter=2 via the `__recon_hook`.
 //!  - Decode the SHIPPED bitstream with jxl-rs (sRGB f32 → linearize).
 //!  - Run our `butteraugli` crate three times:
-//!     a. butteraugli(original linear, internal_recon linear) — what the buttloop sees
-//!     b. butteraugli(original linear, jxl_rs_decoded linear) — what the user gets
-//!     c. butteraugli(internal_recon linear, jxl_rs_decoded linear) — recon-vs-decode gap
+//!    a. butteraugli(original linear, internal_recon linear) — what the buttloop sees
+//!    b. butteraugli(original linear, jxl_rs_decoded linear) — what the user gets
+//!    c. butteraugli(internal_recon linear, jxl_rs_decoded linear) — recon-vs-decode gap
 //!
 //!  - Output: per-cell tabulated scores + linear-RGB max-abs diffs + pnorm_3.
 //!
@@ -164,12 +164,8 @@ mod inner {
 
     /// Run butteraugli on planar linear RGB inputs.
     fn buttloop_score(
-        r1: &[f32],
-        g1: &[f32],
-        b1: &[f32],
-        r2: &[f32],
-        g2: &[f32],
-        b2: &[f32],
+        [r1, g1, b1]: [&[f32]; 3],
+        [r2, g2, b2]: [&[f32]; 3],
         width: usize,
         height: usize,
     ) -> Option<(f64, f64)> {
@@ -351,15 +347,24 @@ mod inner {
 
             // Three butteraugli scores.
             let (s_oi, p_oi) = buttloop_score(
-                &orig_r, &orig_g, &orig_b, &recon_r, &recon_g, &recon_b, w, h,
+                [&orig_r, &orig_g, &orig_b],
+                [&recon_r, &recon_g, &recon_b],
+                w,
+                h,
             )
             .unwrap_or((-1.0, -1.0));
             let (s_oj, p_oj) = buttloop_score(
-                &orig_r, &orig_g, &orig_b, &jxlrs_r, &jxlrs_g, &jxlrs_b, w, h,
+                [&orig_r, &orig_g, &orig_b],
+                [&jxlrs_r, &jxlrs_g, &jxlrs_b],
+                w,
+                h,
             )
             .unwrap_or((-1.0, -1.0));
             let (s_ij, p_ij) = buttloop_score(
-                &recon_r, &recon_g, &recon_b, &jxlrs_r, &jxlrs_g, &jxlrs_b, w, h,
+                [&recon_r, &recon_g, &recon_b],
+                [&jxlrs_r, &jxlrs_g, &jxlrs_b],
+                w,
+                h,
             )
             .unwrap_or((-1.0, -1.0));
 

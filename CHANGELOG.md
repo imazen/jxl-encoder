@@ -1,24 +1,53 @@
 # Changelog
 
-## [Unreleased]
+[![Commits since v0.3.4](https://img.shields.io/github/commits-since/imazen/jxl-encoder/v0.3.4?style=flat-square)](https://github.com/imazen/jxl-encoder/compare/v0.3.4...main)
 
-### QUEUED BREAKING CHANGES
+## [0.4.0] - 2026-12-15
+
+### Highlights since v0.3.4
+
+- Attach a Zenpsy metric with the `psy-loop` feature to steer perceptual
+  quantization through the zenpsy-api 0.1.2 contract (#158).
+- Try `LossyTuning::AdaptiveRdo` for still images at effort 12 or 13.
+  `PsyJudgeConfig` lets a caller rank or veto terminal candidates.
+  `SalienceProgressiveConfig` adds saliency-prioritized progressive JXL (#161).
+- Encode JPEG XL from Python using NumPy, PyTorch, Pillow, or Zenpixels
+  inputs. The adapter accepts Zenpsy metrics and Python callbacks. Its
+  integration tests cover the three-package encode and independent
+  decoder readback (#160, #162).
+- Tune early quantization with the `buttloop_good_block_pow` strategy gate.
+  Weight normalization now produces the same locked bitstream on AVX2
+  and NEON for the effort-11 noise case (#159).
+
+### Breaking changes
 
 #### jxl-encoder
 
-- Align native conversion, the shared Orientation identity and checked HDR
-  gain-map metadata with zenpixels 0.6. The serializer uses the matching
-  zenmeta 0.1 contract; historical development/oracle cohorts stay independent.
+- Align native pixel and HDR contracts with zenpixels 0.6, zencodec 0.2,
+  and zenmeta 0.1. This updates pixel descriptors, the shared orientation
+  type, and checked HDR gain-map metadata (#154, #155).
 
 ### Changes
 
-- Add `buttloop_good_block_pow` strategy gate (ON for `Zenjxl`/`Aggressive`, OFF for `Libjxl`/`LeanFaster`) using iteration-0/1 good-block exponent `ZENJXL_CUR_POW = 0.5` except on flat-colour dominated images (`flat_color_block_ratio >= 0.5`, keeping libjxl's `0.2`), plus the doc-hidden `vardct::__buttloop_overrides::LATE_CUR_POW_X1000` sweep override.
-- Pin development and optional research dependencies to the same immutable
-  revisions as CI, removing the need for sibling source paths without changing
-  feature definitions or encoder algorithms.
+- Remove the unreleased GPU and Zensim quantization-loop features and the
+  experimental CVVDP loop. Use `psy-loop` with a caller-supplied
+  zenpsy-api 0.1.2 metric. Published CVVDP remains available for AdaptiveRdo
+  polish.
+- Defer publishing `jxl-encoder-cli` to 0.3.0 pending the PNG and APNG
+  migration to ZenPNG. The CLI still builds from this repository.
+- Use linear-srgb 0.7.1 for HDR transfer functions and encoder test oracles.
+  The pixel dependencies use the published garb 0.3.0.
+- Resolve zenpsy-api 0.1.2, zenpixels 0.6, Butteraugli 0.10.0,
+  fast-ssim2 0.10.1, Enough 0.4.5, and the released ZenJPEG, ZenPNG,
+  ZenAnalyze, and ZenJXL decoder from crates.io where supported.
+- Scope encoder CI jobs to the repository’s canonical organization.
+  The PR matrix runs lint and WASM checks, Linux x64, and Linux ARM64
+  on the `run-ci` label (#156).
+- Use the published lcms 0.1.2 CMYK backend and keep package contents
+  focused on the shipped sources and readmes (#157).
 
-### Breaking Changes (0.5.0)
-- **`jxl-encoder-simd` 0.5.0 minimal-surface hard break (replaces #141):**
+### SIMD breaking changes
+- **`jxl-encoder-simd` 0.4.0 simplifies the public SIMD surface (replaces #141):**
   - Removed all 104 root token-taking tier exports (`*_avx2`, `*_neon`, `*_wasm128`) and all 4 re-exported `archmage` token/trait names (`SimdToken`, `X64V3Token`, `NeonToken`, `Wasm128Token`) with zero deprecation shims.
   - Preserved all 120 token-free runtime-dispatched and scalar root exports (plus `XybCubeRoot`, `EntropyCoeffResult`, and constants) and privatized the 4 `bench_cbrt::*_batch_impl` token-taking families.
   - Added a narrow `#[doc(hidden)] pub mod bench_neon` containing only the 17 token-free `#[archmage::attune(neon)]` hooks required by `benches/kernel_tiers.rs`.
@@ -346,7 +375,7 @@
 - Reject animation clocks outside numerator 1..=2^30 and denominator 1..=1024 before encoding and in the header writer. Previously larger `u32` values overflowed their bit fields and corrupted following metadata. Bounds match libjxl 0.12 `AnimationHeader::VisitFields`.
 - Fix malformed lossless animation headers when identical frames repeat on a 1×1 canvas. Omit the redundant full-canvas crop so Replace blending does not emit a partial-frame source field.
 
-### QUEUED BREAKING CHANGES
+### Breaking changes
 - `append_gain_map_box` returns `Result<Vec<u8>, EncodeError>` and rejects an existing direct/compressed gain map or malformed container boundaries; callers must handle or propagate the result (`feeb0007`).
 - `EncoderImprovementsCustom` gains `lossless_lz77_keep_best`; exhaustive struct literals must supply it or use `..Default::default()` (`45a6531f`).
 
@@ -443,8 +472,6 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
 - Single-worker lossless encodes no longer hold the full RCT trial wave at the peak (issue #99 lever 1): `select_best_rct`'s wave of 2 collected both in-flight whole-image clones through the reduce, which — once the patches-phase set was gone — WAS the sectioned t=1 peak on every content class (alloc-sites: nine i32 channel clones = 36 B/px + the 12 B/px `ModularImage`, 421,875 KiB at 12 MP). At `effective_threads() <= 1` (where the wave's `parallel_map` runs sequentially anyway) trials now fold one at a time, holding best + current only — byte-identical (same order, same strict-`<` reduce; verified across the measured grid and the full suite). t=1 sectioned peak_live: photo 12 MP 597,763 → 457,138 KiB (~36 B/px), imac_dark → 228,308, reddit → 422,495, rgba 3840×2160 → 421,304; every t ≥ 2 cell re-measured KiB-identical (`benchmarks/jxl_sectioned_rct_fold_2026-08-30.{tsv,meta}`). Estimator floors unchanged; t=1 measured-cell pins re-pinned
 - Lossless patches DETECTION no longer sits at the sectioned-mode encode peak on screen content (the "patches-phase lifetime" residual of imazen/jxl-encoder#96): detection now runs BEFORE the whole-image `ModularImage` is built (it reads only the raw input pixels; the gate is layout-derived and provably equal to the old image-derived gate), and the flood-fill BFS seed queue is sized exactly (`num_seeds × 16` entries — the former 2× factor was a leftover of the pre-2026-08-28 single-FIFO design and held a never-used ~65 MiB on a 5.6 MP screenshot at the peak instant). Byte-identical everywhere (105-cell grid incl. the content-adaptive e5/e6 arms and patch-heavy palette content; full `it` suite + hash locks green). Sectioned `On` peak_live at every thread count: gb82-sc imac_dark 349.5 → 274.4 MiB (−75 MiB, 62.2 → 48.2 B/px marginal), qoi reddit.com 650 → 511.4 MiB (−138.5 MiB, 61.9 → 48.0 B/px) — screen content now sits on the same ~48 B/px floor as photo (`benchmarks/jxl_sectioned_patches_lifetime_2026-08-30.{tsv,meta}`); the light-effort global-tree peaks that carried part of the detection set drop a few MiB (imac e6 −4.7). Estimator floors unchanged (68 B/px covers with ~1.4× headroom); measured-cell pins re-pinned (imac e9 t12 deliberately kept stale-high pending the per-thread-term refinement — see the pin comment and issue #99)
 - `mem_probe` gains per-site peak attribution: `JXL_ALLOC_SITES=1` (+ `_MIN` bytes, `_TOP` rows) captures a backtrace per ≥ 64 KiB allocation and snapshots the live map at every ≥ 8 MiB peak raise, reporting the top holdings AT the peak instant with symbols + file:line — the in-repo port of the zenjxl `mem_probe_encode` methodology (`benchmarks/jxl_alloc_sites_4k_2026-08-13.md`). This is what attributed the patches-phase excess (and identified `select_best_rct`'s nine whole-image channel clones as the next sectioned-peak lever, 193 MiB on imac_dark — issue #99)
-
-## [0.4.0] - UNRELEASED
 
 ### Changed
 - Whole-image lossless memory band recalibrated on a three-class grid (photo 64² → 12 MP, palette screenshot, web screenshot; e5–e10; rgb + rgba — `benchmarks/jxl_lossless_band_2026-08-28.{tsv,meta}`): e7–e8 128 B/px (was 540), e9 160, e10 160 + 160 MiB, e6 92 (was 235), alpha +72 B/px (was 230), effort-dependent intercepts. `LosslessConfig::estimate_encode` and `SectionedTrees::Auto`'s memory-pressure arm drop ~4× for tree-learning efforts (12 MP e7 TYP 6.4 → 1.6 GB against 1.14 GB measured); at the 8 GiB lossless default cap the whole-image path now admits up to ~65 MP at e7 instead of ~15.7 MP (#96)
@@ -631,7 +658,6 @@ published. See docs/RELEASE_0.4.0.md for the publish gates.)
   jxl-encoder-simd 0.3.0).
 
 ### BREAKING CHANGES (shipping together in this release)
-<!-- Formerly the [Unreleased] QUEUED BREAKING CHANGES batch. -->
 - **Public API narrowed to the intended surface (#76;
   22e16b3e/fdcf7a6d/32d76354/2df8c275/2f62079b).** The supported surface
   drops from 2,397 item lines / 46 pub modules to 1,256 lines / 7 pub

@@ -29,8 +29,8 @@ pub enum EncodeError {
     Internal { message: String },
     /// JPEG input could not be parsed for lossless transcoding.
     ///
-    /// Raised by [`crate::LosslessConfig::encode_jpeg_transcode`] and the bare
-    /// [`crate::LosslessConfig::encode_jpeg_transcode_codestream`] variant when
+    /// Raised by `crate::LosslessConfig::encode_jpeg_transcode` and the bare
+    /// `crate::LosslessConfig::encode_jpeg_transcode_codestream` variant when
     /// the supplied bytes are not a valid baseline-sequential JPEG, when
     /// the JPEG uses a feature unsupported by the transcoder (e.g.,
     /// arithmetic coding), or when the embedded decoder fails to extract

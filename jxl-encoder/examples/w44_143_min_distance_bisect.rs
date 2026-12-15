@@ -51,7 +51,7 @@ use imgref::Img;
 use jxl_encoder::api::{Limits, LossyConfig, PixelLayout};
 use rgb::RGB;
 use std::io::{Cursor, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 // ── Candidates (MIN_DISTANCE values for JXL_W44_143_MIN_DISTANCE env var) ──
@@ -150,6 +150,8 @@ fn encode_with_min_distance(
         .encode(rgb_u8)
         .expect("encode failed");
     let ms = t.elapsed().as_secs_f64() * 1000.0;
+    // SAFETY: The diagnostic changes process flags between synchronous calls.
+    // No worker is reading the environment at this point.
     unsafe {
         std::env::remove_var("JXL_W44_143_MIN_DISTANCE");
     }
@@ -166,7 +168,7 @@ fn compute_metrics(
     let dec_pix: Vec<RGB<f32>> = dec.chunks(3).map(|c| RGB::new(c[0], c[1], c[2])).collect();
     let dec_lin = Img::new(dec_pix, dw, dh);
     let bfly = butteraugli_linear(orig_lin.as_ref(), dec_lin.as_ref(), bparams)
-        .map(|r| r.score as f64)
+        .map(|r| r.score)
         .unwrap_or(f64::NAN);
     let dec_srgb: Vec<[u8; 3]> = dec
         .chunks(3)
@@ -186,7 +188,7 @@ fn compute_metrics(
     (bytes.len(), bfly, ssim2)
 }
 
-fn try_resolve(corpus: &PathBuf, name: &str) -> Option<PathBuf> {
+fn try_resolve(corpus: &Path, name: &str) -> Option<PathBuf> {
     let p1 = corpus.join("CID22/CID22-512/validation").join(name);
     if p1.exists() {
         return Some(p1);
@@ -201,7 +203,7 @@ fn try_resolve(corpus: &PathBuf, name: &str) -> Option<PathBuf> {
 fn load_cell(
     class: &'static str,
     label: &str,
-    corpus: &PathBuf,
+    corpus: &Path,
     effort: u8,
     distance: f32,
 ) -> Option<Cell> {
@@ -236,7 +238,7 @@ fn load_cell(
     })
 }
 
-fn build_cell_list(corpus: &PathBuf) -> Vec<Cell> {
+fn build_cell_list(corpus: &Path) -> Vec<Cell> {
     let mut cells: Vec<Cell> = Vec::new();
     for &e in CW_LOWD_EFFORTS {
         for &d in CW_LOWD_DISTANCES {

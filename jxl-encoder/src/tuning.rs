@@ -1294,7 +1294,7 @@ pub mod coupling {
     /// Note: an earlier W44-228b task draft documented an INCORRECT
     /// convention (`{very_high: d<1.5, high: [1.5, 3.0), mid: [3.0, 5.0),
     /// low: d>=5.0}`). The W44-217 / W44-228a convention is the one bound
-    /// to the data; this enum and [`Tier2Knobs::default_for_stratum`] are
+    /// to the data; this enum and `Tier2Knobs::default_for_stratum` are
     /// canonical against the TSV.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum ContentStratum {

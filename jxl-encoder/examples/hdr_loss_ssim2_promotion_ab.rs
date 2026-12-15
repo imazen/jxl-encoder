@@ -222,8 +222,7 @@ fn enumerate_cells() -> Vec<Cell> {
 
 fn encode_and_score(
     rgb: &[u8],
-    w: u32,
-    h: u32,
+    [w, h]: [u32; 2],
     orig_lin: &Img<Vec<RGB<f32>>>,
     orig_srgb: &Img<Vec<[u8; 3]>>,
     d: f32,
@@ -251,9 +250,7 @@ fn main() {
         .as_secs();
     let utc_label = format!("{now_secs}");
     let out_tmp = PathBuf::from(format!("/tmp/hdr_loss_ssim2_promotion_{utc_label}.tsv"));
-    let out_final = PathBuf::from(format!(
-        "benchmarks/hdr_loss_ssim2_promotion_2026-05-19.tsv"
-    ));
+    let out_final = PathBuf::from("benchmarks/hdr_loss_ssim2_promotion_2026-05-19.tsv".to_string());
     let meta_final = out_final.with_extension("meta");
 
     let cells = enumerate_cells();
@@ -291,7 +288,15 @@ fn main() {
             ("butteraugli", HdrLoss::Butteraugli),
             ("ssim2", HdrLoss::Ssim2),
         ] {
-            match encode_and_score(&rgb, w, h, &orig_lin, &orig_srgb, c.distance, EFFORT, loss) {
+            match encode_and_score(
+                &rgb,
+                [w, h],
+                &orig_lin,
+                &orig_srgb,
+                c.distance,
+                EFFORT,
+                loss,
+            ) {
                 Some((bytes, bfly, ssim2, enc_ms)) => {
                     let r = Row {
                         image: c.image.clone(),

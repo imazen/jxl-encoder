@@ -4,6 +4,7 @@ description = "Command-line JPEG XL encoder"
 readme = "README.md"
 documentation = "https://docs.rs/jxl-encoder-cli"
 version.workspace = true
+publish = false # Deferred to 0.3.0 pending png -> zenpng APNG migration
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -40,8 +41,6 @@ adaptive-rdo-cvvdp = ["jxl_encoder/adaptive-rdo-cvvdp"]
 adaptive-rdo-polish = ["jxl_encoder/adaptive-rdo-polish"]
 # Pure-Rust SIMD salience focus via zensally-micro (--salience-focus).
 saliency = ["jxl_encoder/saliency"]
-# Enable zensim quantization loop (alternative to butteraugli)
-zensim-loop = ["jxl_encoder/zensim-loop"]
 # Enable parallel group encoding with rayon
 parallel = ["jxl_encoder/parallel"]
 # Enable rayon-parallel tree learning in lossless modular path.
@@ -68,7 +67,7 @@ jpeg-reencoding = ["jxl_encoder/jpeg-reencoding"]
 brotli-metadata = ["jxl_encoder/brotli-metadata"]
 
 [dependencies]
-jxl_encoder = { package = "jxl-encoder", path = "../jxl-encoder", version = "0.5.0", default-features = false }
+jxl_encoder = { package = "jxl-encoder", path = "../jxl-encoder", version = "0.4.0", default-features = false }
 clap = { version = "4.6.1", features = ["derive"] }
 png = "0.18.1"
 

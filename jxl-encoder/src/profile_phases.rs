@@ -7,7 +7,7 @@
 //! Zero cost when the `profile-phases` feature is disabled: every public
 //! macro / accessor expands to a no-op or returns an empty snapshot.
 //!
-//! When the feature is enabled, [`profile_time!`] records nanoseconds
+//! When the feature is enabled, `profile_time!` records nanoseconds
 //! spent in each named phase into a process-global accumulator (mutex-
 //! guarded BTreeMap). The harness reads the accumulator with
 //! [`take_snapshot`] between encodes.

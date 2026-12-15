@@ -165,7 +165,7 @@ fn score_cell(
     let dec_linear_img = Img::new(dec_pixels, dw, dh);
     let params = ButteraugliParams::default();
     let bfly = butteraugli_linear(orig_linear_img.as_ref(), dec_linear_img.as_ref(), &params)
-        .map(|r| r.score as f64)
+        .map(|r| r.score)
         .unwrap_or(f64::NAN);
 
     let dec_srgb: Vec<[u8; 3]> = decoded_linear
@@ -202,10 +202,8 @@ fn main() {
         "image\tcorpus\teffort\tdistance\tclass\tA_bytes\tB_bytes\tbytes_delta_pct\tA_bfly\tB_bfly\tbfly_delta_pct\tA_ssim2\tB_ssim2\tssim2_delta_abs"
     );
 
-    let mut images_cache: BTreeMap<
-        String,
-        (u32, u32, Vec<u8>, Img<Vec<RGB<f32>>>, Img<Vec<[u8; 3]>>),
-    > = BTreeMap::new();
+    type ImageData = (u32, u32, Vec<u8>, Img<Vec<RGB<f32>>>, Img<Vec<[u8; 3]>>);
+    let mut images_cache: BTreeMap<String, ImageData> = BTreeMap::new();
 
     let n_cells = CELLS.len();
     let mut cells_with_data = 0usize;

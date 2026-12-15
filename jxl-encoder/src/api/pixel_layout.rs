@@ -71,7 +71,7 @@ pub enum PixelLayout {
     RgbaBt709F32,
     /// 8-bit CMYK, 4 bytes per pixel (C, M, Y, K). The C/M/Y planes
     /// are encoded as the frame's 3 color channels; the K (Black)
-    /// plane is encoded as an [`crate::headers::extra_channels::ExtraChannelType::Black`] extra
+    /// plane is encoded as an `crate::headers::extra_channels::ExtraChannelType::Black` extra
     /// channel. JXL convention is **`0 = full ink, 255 = no ink`**
     /// for all four planes (libjxl `enc_image_bundle.cc:65`); callers
     /// must pre-invert any "0 = no ink" CMYK input before encoding.
