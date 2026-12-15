@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+- Add `convenience::encode_rgb8_lossless_trials` behind `convenience` and
+  `__expert`. It tries extra configurations for palette and near-gray images
+  and returns the smallest lossless result.
+
 - Enable multicore encoding and parallel lossless tree learning by default.
   Use `.with_threads(1)` to request one worker, or disable default features
   and enable `std,butteraugli-loop,learned-admission` for the previous feature
