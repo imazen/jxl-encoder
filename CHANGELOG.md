@@ -2,6 +2,14 @@
 
 [![Commits since v0.3.4](https://img.shields.io/github/commits-since/imazen/jxl-encoder/v0.3.4?style=flat-square)](https://github.com/imazen/jxl-encoder/compare/v0.3.4...main)
 
+## [Unreleased]
+
+- Enable multicore encoding and parallel lossless tree learning by default.
+  Use `.with_threads(1)` to request one worker, or disable default features
+  and enable `std,butteraugli-loop,learned-admission` for the previous feature
+  set. At efforts 1–7, automatic lossless tree selection can change encoded bytes
+  with the worker count. Decoded pixels stay exact.
+
 ## [0.4.0] - 2026-12-15
 
 ### Highlights since v0.3.4
