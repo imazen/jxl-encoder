@@ -26,7 +26,7 @@ expected = {
     'QuantizedAcFullAc': ((2, [1], [(2, 0)]), (2, [1], [(2, 0)])),
     # Existing precision-split policy and native frequency-split CLI policy
     # intentionally have separate expectations; this gate does not equate them.
-    'DcVlfLfAc': ((3, [2, 0], [(8, 0), (4, 1)]),
+    'Quantized3Pass': ((3, [2, 0], [(8, 0), (4, 1)]),
                  (3, [0, 0], [(4, 0), (2, 1)])),
 }
 rows = []
