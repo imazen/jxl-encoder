@@ -1,3 +1,6 @@
+import builtins
+from types import SimpleNamespace
+
 import os
 import shutil
 import subprocess
@@ -16,8 +19,8 @@ import zenpsy
 
 
 def _djxl_bin() -> Path:
-    found = os.environ.get("DJXL_BIN") or shutil.which("djxl")
-    assert found, "djxl binary not found (set DJXL_BIN or put djxl on PATH)"
+    found = os.environ.get("DJXL_PATH") or os.environ.get("DJXL_BIN") or shutil.which("djxl")
+    assert found, "djxl binary not found (set DJXL_PATH or put djxl on PATH)"
     path = Path(found)
     assert path.is_file(), f"djxl oracle missing at {path}"
     return path
@@ -209,3 +212,177 @@ def test_pytorch_nn_module_regional_spatial_steering_and_djxl_decode():
     assert err_r_on_right < err_l_on_right, (
         f"expected right-weighted right MAE ({err_r_on_right:.3f}) < left-weighted right MAE ({err_l_on_right:.3f})"
     )
+
+
+@pytest.mark.parametrize(
+    "aliases,dtype,channels,options",
+    [
+        (("srgb8", "rgb8", "rgba8", "rgb8_srgb", "rgba8_srgb"), np.uint8, 4, {"lossless": True}),
+        (("linear_f32", "linear", "rgbf32_linear", "rgbaf32_linear", "f32"), np.float32, 4, {}),
+    ],
+)
+def test_format_aliases(aliases, dtype, channels, options):
+    image = np.full((16, 20, channels), 1, dtype=dtype)
+    first, *other_aliases = aliases
+    expect = jxl_encoder_py.encode(image, format=first, **options)
+    for alias in other_aliases:
+        assert jxl_encoder_py.encode(image, format=alias, **options) == expect
+    if dtype == np.float32:
+        frame = zenpixels.Frame.from_numpy(image, format="RGBAF32_LINEAR")
+        assert jxl_encoder_py.encode(frame) == expect
+    else:
+        np.testing.assert_array_equal(decode_with_djxl(expect), image)
+
+
+def test_array_coercion_protocols():
+    array = np.ones((3, 5), dtype=np.uint8)
+    for wrapped in (
+        SimpleNamespace(data=array),
+        SimpleNamespace(to_numpy=False, data=array),
+        SimpleNamespace(detach=lambda: SimpleNamespace(cpu=lambda: SimpleNamespace(numpy=lambda: array)),
+                        cpu=True, numpy=True),
+        array.tolist(),
+    ):
+        np.testing.assert_array_equal(jxl_encoder_py._to_numpy(wrapped), array)
+    with pytest.raises(TypeError, match="image must be"):
+        jxl_encoder_py._to_numpy(object())
+
+
+@pytest.mark.parametrize(
+    "image,fmt,error",
+    [
+        (np.zeros((2, 2)), "srgb8", "expected image shape"),
+        (np.zeros((2, 2, 2)), "srgb8", "expected image shape"),
+        (np.zeros((2, 2, 3)), "srgb8", "requires uint8"),
+        (np.zeros((2, 2, 3)), "linear_f32", "requires float32"),
+        (np.zeros((2, 2, 3)), "xyz", "unknown format"),
+        (np.zeros((0, 2, 3), dtype=np.uint8), "srgb8", "zero|dimension|empty"),
+    ],
+)
+def test_invalid_input(image, fmt, error):
+    with pytest.raises(ValueError, match=error):
+        jxl_encoder_py.encode(image, format=fmt)
+
+
+@pytest.mark.parametrize(
+    "steering",
+    [
+        None, "auto", "butteraugli", " Zensim-A ",
+        {"scale": 15.0, "exponent": 0.5, "block_p_norm": 2.0},
+        {"tile_scale": 1.0},
+        {"tile_scale": 1.0, "target_loss": 0.05},
+    ],
+)
+def test_steering_policies(steering):
+    image = make_textured_image(32, 40)
+
+    def evaluate(ref, cand, **kwargs):
+        diff = np.abs(ref - cand).mean(axis=2)
+        return diff.mean() if kwargs["want_score"] else None, {"diffmap": diff, "second": diff / 2}
+
+    wrapped = zenpsy.PyMetric(
+        "ordered_diff", evaluate, backend="cuda:0",
+        spatial_pooling="max" if steering == "butteraugli" else "lp(2)",
+        jxl_target={"scale": 0.05, "exponent": 1.0},
+    )
+    stream = jxl_encoder_py.encode(image, psy_metric=wrapped, steering=steering, target_score=0.08)
+    assert decode_with_djxl(stream).shape == image.shape
+
+
+@pytest.mark.parametrize(
+    "steering,exception",
+    [("invalid", ValueError), ({"exponent": 2}, ValueError), (42, TypeError), ({"scale": 2}, KeyError)],
+)
+def test_invalid_steering(steering, exception):
+    with pytest.raises(exception):
+        jxl_encoder_py.encode(make_textured_image(16, 16), steering=steering)
+
+
+def test_metric_callback_shapes_and_metadata():
+    a = np.zeros((3, 4, 3), dtype=np.float32)
+    b = np.ones_like(a)
+    spatial = np.mean(b, axis=2)
+    assert jxl_encoder_py._inspect_eval(iter) == (False, False, False, False)
+
+    def positional(ref, cand, diagnostics, /):
+        assert diagnostics
+        return np.mean(cand - ref), spatial
+
+    def keyword(ref, cand, *, want_map):
+        assert not want_map
+        return 1.0, None
+
+    def scalar(ref, cand):
+        return 2.0
+
+    for fn, want_map, expect in ((positional, True, 1.0), (keyword, False, 1.0), (scalar, False, 2.0)):
+        wrapped = jxl_encoder_py._adapt_metric(SimpleNamespace(
+            evaluate=fn, perfect=None, direction="higher", backend="vulkan:1",
+            spatial_pooling="max", map_normalization="diagnostic_field",
+        ))
+        assert wrapped[4] == [1, 2, 255, 5, 0]
+        assert wrapped[5] is None
+        value, maps = wrapped[2](a, b, want_map, True, None)
+        assert value == expect
+        assert len(maps) == int(want_map)
+        if want_map:
+            np.testing.assert_array_equal(maps[0][1], spatial)
+    assert jxl_encoder_py._encode_pool("lp(0)") == 1
+    assert jxl_encoder_py._encode_pool("lp(999)") == 254
+    assert jxl_encoder_py._encode_pool("lp(2") == 0
+    with pytest.raises(ValueError, match="non-empty 2D"):
+        jxl_encoder_py._to_2d_f32(np.empty((0, 2)))
+    with pytest.raises(ValueError, match="non-empty 2D"):
+        jxl_encoder_py._to_2d_f32(np.empty((2, 0)))
+    with pytest.raises(ValueError, match="non-empty 2D"):
+        jxl_encoder_py._to_2d_f32(b)
+    with pytest.raises(TypeError, match="psy_metric must be"):
+        jxl_encoder_py._adapt_metric(object())
+
+
+@pytest.mark.parametrize("missing", ["zenpsy", "dependency"])
+def test_optional_zenpsy_import(monkeypatch, missing):
+    real_import = builtins.__import__
+
+    def import_module(name, *args, **kwargs):
+        if name == "zenpsy":
+            raise ModuleNotFoundError(name=missing)
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", import_module)
+    if missing == "zenpsy":
+        with pytest.raises(TypeError, match="psy_metric must be"):
+            jxl_encoder_py._adapt_metric(object())
+        assert callable(jxl_encoder_py._adapt_metric(lambda r, c: 0.0)[2])
+    else:
+        with pytest.raises(ModuleNotFoundError) as error:
+            jxl_encoder_py._adapt_metric(object())
+        assert error.value.name == missing
+
+
+def test_rust_callback_and_layout_errors():
+    img = make_textured_image(32, 40)
+    raw = jxl_encoder_py._encode_raw
+    policy = (4, 1.0, 0.0, 0.0, None)
+    with pytest.raises(ValueError, match="invalid layout"):
+        raw(b"", (40, 32, 8, 7, False), 1.0, None, policy, None)
+
+    def broken_prepare(_):
+        raise RuntimeError("prepare failed")
+
+    with pytest.raises(ValueError, match="prepare failed"):
+        jxl_encoder_py.encode(img, psy_metric=zenpsy.PyMetric("broken", np.add, prepare_fn=broken_prepare))
+
+    def metric(callback):
+        return ("error", "diffmap", callback, None, [0, 0, 0, 0, 0], 0.0, [])
+
+    for score, shape, message in (
+        (0.1, (32, 40, 1), "expected 2D map"),
+        (0.1, (0, 40), "expected non-empty 2D map"),
+        (None, (32, 40), "None score"),
+    ):
+        def callback(*_):
+            return score, [("diffmap", np.ones(shape, dtype=np.float32))]
+
+        with pytest.raises(ValueError, match=message):
+            raw(img.tobytes(), (40, 32, 0, 7, False), 1.0, metric(callback), policy, None)

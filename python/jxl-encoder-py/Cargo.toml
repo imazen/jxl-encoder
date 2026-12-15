@@ -13,11 +13,13 @@ crate-type = ["cdylib"]
 
 [dependencies]
 jxl-encoder = { path = "../../jxl-encoder", features = ["psy-loop"] }
+linear-srgb = { version = "0.7.1", default-features = false, features = ["std"] }
 numpy = "0.30.0"
 pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py39"] }
 zenpsy-api = { version = "0.1.1", features = ["std", "implementer-helpers"] }
 
 [patch.crates-io]
+butteraugli = { git = "https://github.com/imazen/butteraugli", rev = "855009f80a439653fe0ba1ffef7ba7ce654db063" }
 zenanalyze = { git = "https://github.com/imazen/zenanalyze", rev = "d21abbdd718ca7c9624eec32af57998bce28b91b" }
 zenpixels = { git = "https://github.com/imazen/zenpixels.git", rev = "9ffa42cea296873dfef0aadf81db8ae4c8620df9" }
 zenpsy-api = { git = "https://github.com/imazen/zenpixels.git", rev = "9ffa42cea296873dfef0aadf81db8ae4c8620df9" }

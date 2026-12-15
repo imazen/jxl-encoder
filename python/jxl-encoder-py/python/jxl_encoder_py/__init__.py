@@ -11,6 +11,8 @@ from jxl_encoder_py._jxl_encoder_py import _encode_raw
 
 __all__ = ["encode"]
 
+_MAP_CODES = {"density": 0, "additive_share": 1, "diagnostic_field": 2}
+
 
 def _to_numpy(obj: Any) -> np.ndarray:
     if hasattr(obj, "to_numpy") and callable(obj.to_numpy):
@@ -93,13 +95,54 @@ def _encode_pool(s: str) -> int:
     return 0
 
 
+def _adapt_builtin_metric(metric: Any):
+    try:
+        import zenpsy
+    except ModuleNotFoundError as exc:
+        if exc.name != "zenpsy":
+            raise
+        return None
+
+    if not isinstance(metric, (zenpsy.Mse, zenpsy.MeanAbsDiff, zenpsy.Psnr)):
+        return None
+
+    # PSNR is a monotonic transform of MSE. Its squared error supplies both
+    # the finite encoder loss and the spatial information that PSNR lacks.
+    loss_metric = zenpsy.Mse() if isinstance(metric, zenpsy.Psnr) else metric
+    (score_spec,) = loss_metric.score_specs()
+    (map_spec,) = loss_metric.map_specs()
+
+    def prepare(ref):
+        return zenpsy.prepare_reference(loss_metric, (ref.transpose(2, 0, 1), "RGBF32_LINEAR"))
+
+    def evaluate(prepared, cand, want_map, want_score, map_keys):
+        result = prepared.score(
+            (cand.transpose(2, 0, 1), "RGBF32_LINEAR"), map_keys=map_keys, skip_scores=not want_score
+        )
+        value = result.primary_score().value if want_score else None
+        return value, [(m.key, m.to_numpy()) for m in result.maps()]
+
+    return (
+        score_spec.key,
+        map_spec.key,
+        evaluate,
+        prepare,
+        [0, _MAP_CODES[map_spec.map_normalization], _encode_pool(map_spec.spatial_pooling), 0, 0],
+        score_spec.perfect,
+        [],
+    )
+
+
 def _adapt_metric(metric: Any):
     eval_fn = getattr(metric, "evaluate_fn", None)
     if eval_fn is None:
         ev = getattr(metric, "evaluate", None)
         eval_fn = ev if callable(ev) else (metric if callable(metric) else None)
     if eval_fn is None:
-        raise TypeError("psy_metric must be a zenpsy.PyMetric, nn.Module, or callable")
+        builtin = _adapt_builtin_metric(metric)
+        if builtin is None:
+            raise TypeError("psy_metric must be a zenpsy metric, nn.Module, or callable")
+        return builtin
     prep_fn = getattr(metric, "prepare_fn", None)
     if prep_fn is None:
         pr = getattr(metric, "prepare", None)
@@ -150,19 +193,19 @@ def _adapt_metric(metric: Any):
             ("jxl.target.scale", str(float(jt["scale"]))),
             ("jxl.target.exponent", str(float(jt["exponent"]))),
         ]
-    norm_codes = {"density": 0, "additive_share": 1, "diagnostic_field": 2}
     back_codes = {"cpu": 0, "cuda": 1, "mps": 2, "metal": 3, "wgpu": 4}
     back_key = str(getattr(metric, "backend", "cpu") or "cpu").lower().split(":")[0]
-    norm_code = norm_codes.get(str(getattr(metric, "map_normalization", "density") or "density").lower(), 0)
+    norm_code = _MAP_CODES.get(str(getattr(metric, "map_normalization", "density") or "density").lower(), 0)
     pool_code = _encode_pool(str(getattr(metric, "spatial_pooling", "mean") or "mean"))
     back_code = back_codes.get(back_key, 5)
     higher = str(getattr(metric, "direction", "lower") or "lower").lower() == "higher"
+    srgb8 = getattr(metric, "input_format", None) == "srgb8"
     return (
         name,
         map_key,
         wrapped_eval,
         prep_fn,
-        [int(higher), norm_code, pool_code, back_code],
+        [int(higher), norm_code, pool_code, back_code, int(srgb8)],
         None if perfect is None else float(perfect),
         id_cfg,
     )

@@ -13,7 +13,7 @@ type MetricArg = (
     String,
     Py<PyAny>,
     Option<Py<PyAny>>,
-    [u8; 4],
+    [u8; 5],
     Option<f64>,
     Vec<(String, String)>,
 );
@@ -26,7 +26,11 @@ fn me(e: impl std::fmt::Display) -> whereat::At<MetricError> {
     whereat::at(MetricError::new(ErrorKind::Internal).with_message(e.to_string()))
 }
 
-fn planar_to_hwc<'py>(py: Python<'py>, f: &FrameView<'_>) -> PyResult<Bound<'py, PyAny>> {
+fn planar_to_hwc<'py>(
+    py: Python<'py>,
+    f: &FrameView<'_>,
+    srgb8: bool,
+) -> PyResult<Bound<'py, PyAny>> {
     let FrameView::Planar(p) = f else {
         return Err(ve("expected planar FrameView"));
     };
@@ -39,7 +43,14 @@ fn planar_to_hwc<'py>(py: Python<'py>, f: &FrameView<'_>) -> PyResult<Bound<'py,
             out[(y * w + x) * 3..][..3].copy_from_slice(&[r[x], g[x], b[x]]);
         }
     }
-    let arr = ArrayD::from_shape_vec(vec![h, w, 3], out).map_err(ve)?;
+    let shape = vec![h, w, 3];
+    if srgb8 {
+        let mut encoded = vec![0u8; out.len()];
+        linear_srgb::default::linear_to_srgb_u8_slice(&out, &mut encoded);
+        let arr = ArrayD::from_shape_vec(shape, encoded).map_err(ve)?;
+        return Ok(arr.into_pyarray(py).into_any());
+    }
+    let arr = ArrayD::from_shape_vec(shape, out).map_err(ve)?;
     Ok(arr.into_pyarray(py).into_any())
 }
 
@@ -48,16 +59,18 @@ struct PyMetric {
     eval_fn: Py<PyAny>,
     prep_fn: Option<Py<PyAny>>,
     specs: [ScoreSpec; 2],
+    srgb8: bool,
 }
 struct PyPrepared {
     eval_fn: Py<PyAny>,
     state: Py<PyAny>,
     specs: [ScoreSpec; 2],
+    srgb8: bool,
 }
 
 impl PyMetric {
     fn from_arg(arg: MetricArg) -> Self {
-        let (name, map_key, eval_fn, prep_fn, [hi, nc, pc, bc], perf, cfg) = arg;
+        let (name, map_key, eval_fn, prep_fn, [hi, nc, pc, bc, input_format], perf, cfg) = arg;
         let dir = if hi != 0 { D::Higher } else { D::Lower };
         let norm = [N::Density, N::AdditiveShare, N::DiagnosticField][usize::from(nc.min(2))];
         let pool = match pc {
@@ -85,6 +98,7 @@ impl PyMetric {
             eval_fn,
             prep_fn,
             specs,
+            srgb8: input_format != 0,
         }
     }
 }
@@ -120,7 +134,7 @@ impl PrepareReference for PyMetric {
     ) -> MetricResult<PyPrepared> {
         opts.checkpoint()?;
         let (state, eval_fn) = Python::attach(|py| -> PyResult<_> {
-            let r = planar_to_hwc(py, reference)?;
+            let r = planar_to_hwc(py, reference, self.srgb8)?;
             let st = match &self.prep_fn {
                 Some(f) => f.call1(py, (r,))?,
                 None => r.unbind(),
@@ -132,6 +146,7 @@ impl PrepareReference for PyMetric {
             eval_fn,
             state,
             specs: self.specs.clone(),
+            srgb8: self.srgb8,
         })
     }
 }
@@ -155,7 +170,7 @@ impl WarmReference for PyPrepared {
             _ => Some(vec![mspec.key()]),
         };
         let (scalar, maps) = Python::attach(|py| -> PyResult<_> {
-            let c = planar_to_hwc(py, cand)?;
+            let c = planar_to_hwc(py, cand, self.srgb8)?;
             let args = (
                 self.state.bind(py),
                 &c,
@@ -171,7 +186,12 @@ impl WarmReference for PyPrepared {
                 let [mh, mw] = *ro.shape() else {
                     return Err(ve("expected 2D map"));
                 };
-                let (cw, ch) = (w.div_ceil(mw as u32).max(1), h.div_ceil(mh as u32).max(1));
+                let mw_u32 = u32::try_from(mw).map_err(ve)?;
+                let mh_u32 = u32::try_from(mh).map_err(ve)?;
+                if mw_u32 == 0 || mh_u32 == 0 {
+                    return Err(ve("expected non-empty 2D map"));
+                }
+                let (cw, ch) = (w.div_ceil(mw_u32).max(1), h.div_ceil(mh_u32).max(1));
                 let grid = MapGrid::new(w, h)
                     .map_err(ve)?
                     .with_cells(0, 0, cw, ch)
