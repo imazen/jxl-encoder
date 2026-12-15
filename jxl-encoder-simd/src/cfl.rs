@@ -61,7 +61,7 @@ fn bias_and_quantize(x: f32) -> i8 {
 ///
 /// **W44-184 SALVAGE (Pass-2) + W44-195 EXTENSION (Pass-1) —
 /// `libjxl_parity = true` path**: the four-parameter libjxl Newton is wired,
-/// but ONLY when the caller selects [`crate::api::EncoderStrategy::Libjxl`]
+/// but ONLY when the caller selects `crate::api::EncoderStrategy::Libjxl`
 /// (the all-divergence libjxl-parity preset). Under that strategy the rest
 /// of the cost model is also flipped to libjxl-parity defaults (Section A
 /// effort gates widen, content-aware gates disable, etc.) so the +7.82%
@@ -658,7 +658,7 @@ pub fn find_best_multiplier_newton(
 /// `max_iters`; uses `NEWTON_EPS_LIBJXL` (100), `NEWTON_MAX_ITERS_LIBJXL`
 /// (20), starting `x = 0`, NO fallback (writes whatever `x` is at loop
 /// exit regardless of convergence). Wired only under
-/// [`crate::api::EncoderStrategy::Libjxl`] where the W44-29..W44-172
+/// `crate::api::EncoderStrategy::Libjxl` where the W44-29..W44-172
 /// downstream calibration is also turned off (Section A effort gates
 /// widen, content-aware gates disable) so the +7.82% SSIM2 regression
 /// observed at the default-path port does not apply.

@@ -8,8 +8,8 @@
 //! an error than have their input silently massaged can call
 //! [`crate::api::LossyConfig::validate`] /
 //! [`crate::api::LosslessConfig::validate`] (and, with the `__expert` cargo
-//! feature, [`crate::effort::LossyInternalParams::validate`] /
-//! [`crate::effort::LosslessInternalParams::validate`]) before invoking
+//! feature, `crate::effort::LossyInternalParams::validate` /
+//! `crate::effort::LosslessInternalParams::validate`) before invoking
 //! the encoder.
 //!
 //! Validation is conservative: ranges either come from libjxl reference
@@ -57,7 +57,7 @@ pub enum ValidationError {
     },
     /// `LossyConfig::with_force_strategy` was given a raw strategy code
     /// outside the implemented table. Valid codes are
-    /// `0..NUM_RAW_STRATEGIES` (see [`crate::vardct::ac_strategy`]); larger
+    /// `0..NUM_RAW_STRATEGIES` (see `crate::vardct::ac_strategy`); larger
     /// values would index past the per-strategy coverage tables and panic.
     #[error("force_strategy {value} out of range: valid raw strategy codes are 0..{max_exclusive}")]
     ForceStrategyOutOfRange { value: u8, max_exclusive: u8 },
@@ -310,9 +310,9 @@ impl crate::api::LossyConfig {
     /// is an implementation detail.
     ///
     /// When `__expert` is enabled and a `profile_override` has been applied
-    /// via [`Self::with_internal_params`], the resolved profile's fields are
+    /// via `Self::with_internal_params`, the resolved profile's fields are
     /// also checked against the same ranges
-    /// [`crate::effort::LossyInternalParams::validate`] would enforce.
+    /// `crate::effort::LossyInternalParams::validate` would enforce.
     pub fn validate(&self) -> Result<(), ValidationError> {
         let d = self.distance();
         if !d.is_finite() {

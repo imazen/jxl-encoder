@@ -9,7 +9,7 @@
 //! threshold curve is miscalibrated — the model was tuned on SDR display
 //! data.
 //!
-//! [`HdrLoss::Vdp2`] is the entry point for swapping in an HDR-VDP-2-style
+//! `HdrLoss::Vdp2` is the entry point for swapping in an HDR-VDP-2-style
 //! loss that adapts to the encoded `intensity_target` and signaled transfer
 //! function. Per EX-J11 in `JXL_ENCODER_LEARNINGS.md`:
 //!
@@ -20,7 +20,7 @@
 //!
 //! **Chunk 1** shipped only the API surface and dispatch wiring.
 //! **Chunk 2** landed the actual VDP2-lite maths in
-//! [`super::hdr_vdp2_lite`]:
+//! `super::hdr_vdp2_lite`:
 //! - BT.709 → display-luminance conversion using the encode's
 //!   `intensity_target` (replaces the SDR-only `peak = 80 nits` assumption).
 //! - 4-level Laplacian pyramid on log10(luminance).
@@ -30,23 +30,23 @@
 //!   existing tile-distance machinery unchanged.
 //!
 //! **W43-3 chunk 1 (this commit)** promotes the existing `ssim2-loop`
-//! feature-gated path to a first-class [`HdrLoss::Ssim2`] variant.
+//! feature-gated path to a first-class `HdrLoss::Ssim2` variant.
 //! Selecting `Ssim2` routes the buttloop dispatch through
-//! [`super::encoder::VarDctEncoder::ssim2_refine_quant_field`] —
+//! `super::encoder::VarDctEncoder::ssim2_refine_quant_field` —
 //! SSIMULACRA2 (Sneyers' JXL-tuned metric, the same code that
 //! powers libjxl's `ssimulacra2_main`) replaces butteraugli for
 //! the per-iter compare. Requires the `ssim2-loop` cargo feature;
-//! [`validate_loss`] surfaces [`HdrMetricError::Ssim2FeatureDisabled`]
-//! when the feature is off. The default [`HdrLoss::Auto`] keeps
-//! resolving to [`HdrLoss::Butteraugli`] for SDR (no behaviour change
+//! `validate_loss` surfaces `HdrMetricError::Ssim2FeatureDisabled`
+//! when the feature is off. The default `HdrLoss::Auto` keeps
+//! resolving to `HdrLoss::Butteraugli` for SDR (no behaviour change
 //! on the hash-lock corpus); a future chunk may flip `Auto`'s SDR
 //! branch to `Ssim2` if the A.9 decisive-rule eval (Mohammadi 6-stat
 //! panel) confirms a win across the full distance band.
 //!
-//! Selecting [`HdrLoss::Vdp2`] runs the VDP2-lite metric in-place of
+//! Selecting `HdrLoss::Vdp2` runs the VDP2-lite metric in-place of
 //! butteraugli inside the quantization loop; existing
 //! `HdrLoss::Butteraugli` calls stay byte-identical to every prior
-//! release. See module docs in [`super::hdr_vdp2_lite`] for the
+//! release. See module docs in `super::hdr_vdp2_lite` for the
 //! deviations from the full paper and the chunk-3 follow-on plan
 //! (cortex-channel decomposition, chromatic sensitivity, masking model).
 //!
@@ -93,7 +93,7 @@ pub enum HdrLoss {
     /// (PQ / HLG / BT.2100 panels). Chunk 2 ships a calibrated subset
     /// of the full HDR-VDP-2 paper — Mantiuk CSF + Laplacian pyramid +
     /// Minkowski p-norm pooling — sufficient for in-loop quality
-    /// steering. See [`super::hdr_vdp2_lite`] for the deviation list
+    /// steering. See `super::hdr_vdp2_lite` for the deviation list
     /// and the chunk-3 follow-on plan.
     Vdp2,
     /// **SSIMULACRA2** — Jon Sneyers' JXL-tuned perceptual metric
@@ -104,10 +104,10 @@ pub enum HdrLoss {
     /// content the encoder ships against.
     ///
     /// Selecting `Ssim2` routes the per-iter compare through
-    /// [`super::encoder::VarDctEncoder::ssim2_refine_quant_field`]
+    /// `super::encoder::VarDctEncoder::ssim2_refine_quant_field`
     /// (full-image SSIMULACRA2 score + per-block linear-RGB RMSE for
     /// the spatial error map). Requires the `ssim2-loop` cargo
-    /// feature — [`validate_loss`] returns
+    /// feature — `validate_loss` returns
     /// [`HdrMetricError::Ssim2FeatureDisabled`] when the feature is
     /// off so callers get a clear actionable error instead of a
     /// silent fallback to butteraugli.
@@ -193,7 +193,7 @@ pub enum HdrMetricError {
     Reserved,
     /// [`HdrLoss::Ssim2`] was selected but the `ssim2-loop` cargo
     /// feature is not compiled in. The user-visible message is
-    /// surfaced through [`crate::error::Error::NotImplemented`] —
+    /// surfaced through `crate::error::Error::NotImplemented` —
     /// callers should either rebuild with `--features ssim2-loop`
     /// or pick a different [`HdrLoss`] variant.
     Ssim2FeatureDisabled,

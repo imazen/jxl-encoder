@@ -761,7 +761,7 @@ pub fn is_bare_codestream(data: &[u8]) -> bool {
 /// `jhgm_payload` is the raw gain map bundle payload (ISO 21496-1).
 ///
 /// The box goes where libjxl puts a box queued before the frames (cjxl queues
-/// `jhgm` after Exif, XMP and JUMBF): see [`insert_box`]. A bare codestream
+/// `jhgm` after Exif, XMP and JUMBF): see `insert_box`. A bare codestream
 /// becomes a container first.
 ///
 /// This checks box boundaries and gain-map multiplicity. It does not validate
@@ -1255,7 +1255,7 @@ pub fn codestream_header_len(codestream: &[u8], icc: Option<&[u8]>) -> Option<us
 /// subtype defined by ISO/IEC 14496-12.
 ///
 /// Returns the 11-byte payload that should be passed to
-/// [`append_colr_box`]:
+/// `append_colr_box`:
 /// ```text
 /// colour_type        : 4 bytes ASCII "nclx"
 /// colour_primaries   : u16 BE  (CICP, ITU-T H.273 §8.1)
@@ -1266,7 +1266,7 @@ pub fn codestream_header_len(codestream: &[u8], icc: Option<&[u8]>) -> Option<us
 /// ```
 ///
 /// JPEG XL signals its primary colour information in-codestream via
-/// [`crate::headers::color_encoding::ColourEncoding`]. This box is an
+/// `crate::headers::color_encoding::ColourEncoding`. This box is an
 /// **alternative** descriptor that ISOBMFF-aware tools (HEIF/AVIF
 /// readers, container-level metadata extractors) can read without
 /// parsing the JXL codestream. Per JPEG XL spec clause 5, decoders MUST

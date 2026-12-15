@@ -27,10 +27,8 @@ autotests = false
 [dependencies]
 # W44-231: learned qf-seed sub-band admission (4-feature logistic on
 # zenanalyze features). Optional + default-on via `learned-admission`.
-# CI uses 0.2.0 (crates.io 0.1.0 is older) — workspace
-# [patch.crates-io] retains CI's exact source revision until 0.2.0 publishes.
 zenanalyze = { version = "0.2.0", optional = true }
-enough = "0.4.3"
+enough = "0.4.5"
 # CMYK profile conversion uses our pure-Rust Little CMS 2.20 port (imazen/lcms).
 lcms = { version = "0.1.2", optional = true }
 # Keep the float RGB ICC settings used before the pixel 0.5 migration.
@@ -59,23 +57,20 @@ brotli = { version = "9.0.0", default-features = false, features = ["std"], opti
 # so callers that don't ship YCbCr paths don't pull the extra binary.
 zenyuv = { version = "0.1.3", default-features = false, optional = true }
 # Optional zenpsy-api perceptual metric contract (feature `psy-loop`).
-zenpsy-api = { version = "0.1.0", default-features = false, optional = true }
+zenpsy-api = { version = "0.1.2", default-features = false, optional = true }
 # Pure-Rust SIMD saliency, person-matte, and face-landmark detector (feature `saliency`).
 zensally = { version = "0.2.0", default-features = false, optional = true }
 zensally-micro = { version = "0.2.0", default-features = false, features = ["std", "analyzer_v2"], optional = true }
 # Optional dependencies for butteraugli-loop and rate-control features.
-# Rate control uses the pinned current decoder through the existing alias.
+# Rate control uses the current decoder through the existing alias.
 # F32 chooses storage; the controller explicitly requests linear transfer and
 # converts parametric primaries into its linear-sRGB measurement domain.
 # The released decoder remains a separate development compatibility control.
 zensim-decoder = { package = "zenjxl-decoder", version = "0.4.0", optional = true }
-# 0.9.4 minimum is REAL: `ButteraugliReference::estimated_reference_bytes`
-# (the #93 buttloop budget guard, vardct/perceptual_loop.rs) ships in 0.9.4;
-# 0.9.3 fails to compile (verified 2026-08-29, #76 step 7 probe).
-butteraugli = { version = "0.9.4", optional = true }
+butteraugli = { version = "0.10.0", optional = true }
 imgref = { version = "1.12.3", optional = true }
 rgb = { version = "0.8.53", optional = true }
-fast-ssim2 = { version = "0.10.0", features = ["imgref"], optional = true }
+fast-ssim2 = { version = "0.10.1", features = ["imgref"], optional = true }
 # diffmap-RD worktree (2026-07-18): custom-profiles enables mounting arbitrary
 # bakes (ZensimProfile::Custom) + DiffmapWeighting::ModelSensitivity for the
 # model-map RD experiment. Worktree-only — do not land on main without review.
@@ -457,13 +452,13 @@ jxl_transforms = "0.4.0"
 jxl-oxide = "0.12.6"
 jxl-jbr = "0.2.1"
 # SSIMULACRA2 for perceptual quality metrics, plus its published zenpsy-api adapter.
-fast-ssim2 = { version = "0.10.0", features = ["imgref", "zenpsy"] }
+fast-ssim2 = { version = "0.10.1", features = ["imgref", "zenpsy"] }
 # Published zenpsy-api adapters exercised by the generic psy-loop integration tests.
 cvvdp = { version = "0.1.0", features = ["zenpsy"] }
-margarine = { version = "0.1.0", features = ["zenpsy"] }
+margarine = { git = "https://github.com/imazen/zenmetrics", rev = "85953482b22ba4203cc7edff302eeaf669b45226", features = ["zenpsy"] }
 yuvxyb = "0.5.0"
 # Butteraugli perceptual quality metric
-butteraugli = "0.9.4"
+butteraugli = "0.10.0"
 imgref = "1.12.3"
 rgb = "0.8.53"
 walkdir = "2.5.0"

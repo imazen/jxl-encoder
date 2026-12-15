@@ -5,7 +5,7 @@
 [![docs.rs](https://img.shields.io/docsrs/jxl-encoder/latest?style=flat-square)](https://docs.rs/jxl-encoder/latest/jxl_encoder/)
 [![MSRV](https://img.shields.io/badge/MSRV-1.93-52525b?style=flat-square)](https://github.com/imazen/jxl-encoder/blob/main/Cargo.toml)
 [![codecov](https://img.shields.io/codecov/c/github/imazen/jxl-encoder/main?style=flat-square)](https://codecov.io/gh/imazen/jxl-encoder)
-[![crates.io downloads](https://img.shields.io/crates/d/jxl-encoder?style=flat-square)](https://crates.io/crates/jxl-encoder)
+[![lib.rs](https://img.shields.io/badge/lib.rs-jxl--encoder-brightgreen?style=flat-square)](https://lib.rs/crates/jxl-encoder)
 <!-- crates.io:skip-end -->
 
 <a href="#license--support">
@@ -16,131 +16,32 @@
   </picture>
 </a>
 
-jxl-encoder is a pure-Rust [JPEG XL](https://jpeg.org/jpegxl/) encoder for both
-lossy (VarDCT) and lossless (Modular) images, built on the foundation of
-[libjxl](https://github.com/libjxl/libjxl) and targeting parity with it.
-`#![forbid(unsafe_code)]` by default; `no_std + alloc` capable (disable default
-features for the `alloc`-only build — `std` adds the `encode_to()` / `finish_to()`
-`Write`-target sinks).
-
-The reference encoder, cjxl (libjxl), is a well-engineered, mature C++ codebase.
-This crate exists because we wanted a pure-Rust encoder we could embed in
-[Imageflow](https://github.com/imazen/imageflow) with no C FFI, and a place to
-experiment with content-aware dispatch and alternative perceptual metrics. Our
-algorithms, quantization weights, cost models, and the bitstream format itself
-are derived from libjxl. Every encoded file in our test suite is verified against
-three independent decoders: [jxl-rs](https://github.com/libjxl/jxl-rs),
-[jxl-oxide](https://github.com/tirr-c/jxl-oxide), and djxl (libjxl).
-
-On a strict per-cell Pareto scoreboard cjxl still wins more cells overall and is
-measurably faster; this crate leads on 8-bit lossless and a fair slice of SDR
-lossy, and is pure-Rust and embeddable. The honest, measured breakdown is in
-[the benchmark index](https://github.com/imazen/jxl-encoder/blob/main/benchmarks/README.md)
-(and the scoreboard tables below on GitHub).
-
-<!-- crates.io:skip-start -->
-## Where it stands vs cjxl (the honest version)
-
-cjxl is the reference, and on a per-scenario basis it still wins more cells than
-we do today, and it is measurably faster. We track this with a strict per-cell
-Pareto scoreboard (`docs/GOAL_BEAT_CJXL.md`): a cell is "ours" only when we are
-no worse on bytes, no worse on perceptual quality, and within the wall budget.
-The numbers below are what that scoreboard reports — not aspirations.
-
-**Bytes + quality**, 280 cells across SDR lossy, SDR lossless, HDR lossy, and a
-fixed-overhead size axis (measured 2026-06-12, binary `3f025244`; cjxl =
-libjxl v0.12.0; reproduce with `scripts/scoreboard/run_scoreboard.py`,
-see [`benchmarks/README.md`](benchmarks/README.md)):
-
-| Verdict | Cells | Share |
-|---|---|---|
-| cjxl dominates | 105 | 38 % |
-| mixed (we win one axis, lose another) | 89 | 32 % |
-| we dominate | 78 | 28 % |
-| tie | 8 | 3 % |
-
-By content family (we-dominate / tie / mixed / cjxl-dominates), from
-`benchmarks/scoreboard/scoreboard_2026-06-12_run4_summary.md`:
-
-| Family | We | Tie | Mixed | cjxl |
-|---|---|---|---|---|
-| SDR lossless | 30 | 4 | 0 | 22 |
-| SDR lossy | 33 | 0 | 47 | 24 |
-| HDR lossy | 10 | 1 | 30 | 55 |
-| Size axis (64²/256²) | 5 | 3 | 12 | 4 |
-
-We lead on lossless graphics and photos at e7, and on a good chunk of SDR lossy
-content; HDR lossy is where cjxl wins most cells (small per-cell byte gaps at
-tied quality — the per-cell strictness counts every one). The smooth-gradient /
-HDR sky class is the historical loss locus and an open wedge.
-
-**Wall time is the weak axis, and there is no way to spin it.** On a 40-cell
-quiet-box grid (5 strata × e{5,7} × {1,8} threads × {lossy, lossless}, measured
-2026-06-12, binary `a5a9e4d6`, `benchmarks/scoreboard/wall_grid_2026-06-12.tsv`),
-**39 of 40 cells are over the ≤1.2× budget** — cjxl is faster on all but one
-(plots lossy e7 1T, 1.12×):
-
-| Mode | 1 thread | 8 threads |
-|---|---|---|
-| lossy | 1.12–2.17× cjxl | 1.57–3.76× cjxl |
-| lossless | 1.33–5.90× cjxl | 2.89–10.78× cjxl |
-
-Single-thread lossy is roughly competitive; everything else is slower, and the
-8T gap is the largest. cjxl scales ~4.6–5.5× from 1T→8T while we scale ~1.8–2.5×
-— that's both a serial-speed gap and a parallel-coverage gap (our AC-tile search
-is parallel, but XYB / adaptive-quant / gaborish / transform / tokenize are
-still serial, and cjxl parallelizes per 256² group). Closing this is the active
-workstream.
-
-### Lossless, in more detail
-
-8-bit lossless is where we are strongest. With the e5/e6 budgeted tree-learn
-lift (`benchmarks/lossless_8bit_tree_lift_2026-06-12.tsv`, 43 imazen-26 picks,
-djxl-verified pixel-exact on all 56 cells):
-
-- **e5**: vs cjxl mean −2.4 %, median −0.1 % bytes, 20/43 cells smaller (worst
-  +36.9 % on a noaa-documents scan).
-- **e6**: vs cjxl mean −10.7 %, median −7.0 % bytes, 11/13 cells smaller.
-
-16-bit lossless at low effort (e2/e4) still loses to cjxl on bytes, and the
-lossless wall gap is the widest of any mode (see the grid above).
-
-### HDR lossy, in more detail
-
-On 12 PQ/HLG crops × e{5,7} × d{0.5,1,2,4}
-(`benchmarks/hdr_lossy_parity_postdispatch_2026-06-12.tsv`, PQ-EOTF butteraugli
-@ 1000 nits), median bytes run **+1.2 % to +4.6 % over cjxl** at quality
-at-or-better than cjxl on 7 of 8 measured points. The QuantizeWP DC-shaping
-dispatch (keyed on the resolved transfer function) closed roughly half the
-median HDR byte gap; the smooth-sky residual remains.
-<!-- crates.io:skip-end -->
+jxl-encoder is a pure-Rust [JPEG XL](https://jpeg.org/jpegxl/) encoder for
+lossy (VarDCT) and lossless (Modular) images. Embed it in Rust, use the
+`cjxl-rs` command line, or encode from Python. The Rust library supports
+`no_std + alloc` when you disable default features. The default `std` feature
+adds writer-based output.
 
 ## Quick start
 
-```toml
-[dependencies]
-jxl-encoder = "0.5.0"
+```sh
+cargo add jxl-encoder
 ```
 
 ```rust
-use jxl_encoder::{LossyConfig, LosslessConfig, PixelLayout};
+use jxl_encoder::{LosslessConfig, LossyConfig, PixelLayout};
 
-// Lossy — distance 1.0 is visually lossless (lower distance = higher quality).
-let jxl = LossyConfig::new(1.0)
-    .encode(&pixels, width, height, PixelLayout::Rgb8)?;
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let (width, height) = (8, 8);
+    let pixels = [64u8, 128, 192].repeat((width * height) as usize);
 
-// Lossless — exact reconstruction.
-let jxl = LosslessConfig::new()
-    .encode(&pixels, width, height, PixelLayout::Rgb8)?;
+    let lossy = LossyConfig::new(1.0).encode(&pixels, width, height, PixelLayout::Rgb8)?;
+    std::fs::write("lossy.jxl", lossy)?;
 
-// Full control — per-knob overrides, then a request with limits / cancellation.
-use jxl_encoder::Limits;
-let jxl = LossyConfig::new(1.0)
-    .with_ans(true)
-    .with_gaborish(true)
-    .encode_request(width, height, PixelLayout::Rgba8)
-    .with_limits(&Limits::default())
-    .encode(&pixels)?;
+    let lossless = LosslessConfig::new().encode(&pixels, width, height, PixelLayout::Rgb8)?;
+    std::fs::write("lossless.jxl", lossless)?;
+    Ok(())
+}
 ```
 
 `std` is on by default. MSRV is Rust 1.93.
@@ -149,6 +50,20 @@ The default-off `rate-control` feature adds
 `EncodeRequest::with_rate_control(RateControlConfig)`. It keeps the normal
 request's source interpretation, metadata and limits; supported inputs and
 qualification gaps are in the [controller contract](https://github.com/imazen/jxl-encoder/blob/main/docs/RATE_CONTROL_CONTRACT.md).
+
+## New capabilities on main
+
+- Enable `psy-loop` and attach a [zenpsy-api 0.1.2](https://crates.io/crates/zenpsy-api/0.1.2)
+  metric with `EncodeRequest::with_psy_metric` to steer spatial quantization.
+  Role 5 uses `PsyJudgeConfig` to rank or veto AdaptiveRdo polish candidates.
+- `LossyTuning::AdaptiveRdo` searches a bounded set of rate–distortion
+  candidates for still images at effort 12 or 13.
+- `SalienceProgressiveConfig` prioritizes salient regions in progressive
+  VarDCT output. Supply a salience map or enable `saliency` to use the
+  built-in `zensally` and `zensally-micro` models.
+- [jxl-encoder-py](https://github.com/imazen/jxl-encoder/tree/main/python/jxl-encoder-py)
+  accepts NumPy, PyTorch, Pillow, and Zenpixels inputs. The examples show
+  metric-guided encoding with Zenpsy and PyTorch and readback with libjxl.
 
 ## Quality (distance) and effort
 
@@ -216,7 +131,7 @@ and use its `Stopper` — clone it to share, then call `.cancel()`:
 
 ```toml
 [dependencies]
-almost-enough = "0.4.4"
+almost-enough = "0.4.5"
 ```
 
 ```rust
@@ -387,10 +302,10 @@ fine-grained strategy search (step=1 for 32×32+ blocks).
 
 | Feature | libjxl | Notes |
 |---------|--------|-------|
-| Streaming frame encoding | Yes | Current impl buffers the full image; `estimate_peak_memory_bytes` lets callers plan around this. |
-| `ec_distance` (per-extra-channel quality) | Yes | Lossy alpha is currently encoded as a lossless modular extra channel. |
+| Bounded-memory frame encoding | Yes | Row input lets callers release submitted chunks. The encoder retains full-image buffers. Use `estimate_peak_memory_bytes` for planning. |
+| `ec_distance` (per-extra-channel quality) | Yes | Alpha is lossless by default. Use `with_alpha_distance` to request lossy alpha. |
 | `decoding_speed_tier` | Yes | We expose individual gating knobs that approximate the major effects. |
-| Wall-time parity | — | cjxl is faster on 39/40 measured cells; see the scoreboard on GitHub. |
+| Wall-time parity | — | cjxl was faster on 39/40 cells in the [June 2026 comparison](https://github.com/imazen/jxl-encoder/blob/main/benchmarks/scoreboard/wall_grid_2026-06-12.tsv). |
 
 <!-- crates.io:skip-start -->
 ### AC strategy coverage
@@ -454,12 +369,81 @@ available as a third quant-loop metric (`zensim-loop` / `zensim-loop-gpu`).
 
 ## Reproducible benchmarks
 
-Every comparison number above traces to a committed file under `benchmarks/`.
+The comparison results below trace to committed files under `benchmarks/`.
 [`benchmarks/README.md`](benchmarks/README.md) is the reproduction index: the
 exact command for each board, what corpus it uses, what it measures, and the
 quiet-box caveat for wall numbers. Bytes and quality are deterministic;
 **wall-time numbers are only disposition-grade on a quiet box** — the wall
 harness refuses to run under load for that reason.
+
+### Historical comparison with cjxl
+
+These June 2026 results use libjxl v0.12.0. Current CI uses
+[libjxl v0.13.0](https://github.com/libjxl/libjxl/releases/tag/v0.13.0).
+See the benchmark index for the configuration and reference revision of each run.
+
+**Bytes + quality**, 280 cells across SDR lossy, SDR lossless, HDR lossy, and a
+fixed-overhead size axis (measured 2026-06-12, binary `3f025244`; cjxl =
+libjxl v0.12.0; reproduce with `scripts/scoreboard/run_scoreboard.py`,
+see [`benchmarks/README.md`](benchmarks/README.md)):
+
+| Verdict | Cells | Share |
+|---|---|---|
+| cjxl dominates | 105 | 38 % |
+| mixed (we win one axis, lose another) | 89 | 32 % |
+| we dominate | 78 | 28 % |
+| tie | 8 | 3 % |
+
+By content family (we-dominate / tie / mixed / cjxl-dominates), from
+`benchmarks/scoreboard/scoreboard_2026-06-12_run4_summary.md`:
+
+| Family | We | Tie | Mixed | cjxl |
+|---|---|---|---|---|
+| SDR lossless | 30 | 4 | 0 | 22 |
+| SDR lossy | 33 | 0 | 47 | 24 |
+| HDR lossy | 10 | 1 | 30 | 55 |
+| Size axis (64²/256²) | 5 | 3 | 12 | 4 |
+
+We lead on lossless graphics and photos at e7, and on a good chunk of SDR lossy
+content; HDR lossy is where cjxl wins most cells (small per-cell byte gaps at
+tied quality — the per-cell strictness counts every one). The smooth-gradient /
+HDR sky class is the historical loss locus and an open wedge.
+
+**Wall time.** On a 40-cell
+quiet-box grid (5 strata × e{5,7} × {1,8} threads × {lossy, lossless}, measured
+2026-06-12, binary `a5a9e4d6`, `benchmarks/scoreboard/wall_grid_2026-06-12.tsv`),
+**39 of 40 cells are over the ≤1.2× budget** — cjxl is faster on all but one
+(plots lossy e7 1T, 1.12×):
+
+| Mode | 1 thread | 8 threads |
+|---|---|---|
+| lossy | 1.12–2.17× cjxl | 1.57–3.76× cjxl |
+| lossless | 1.33–5.90× cjxl | 2.89–10.78× cjxl |
+
+The eight-thread gap was largest in that run. cjxl scaled about 4.6–5.5×
+from one to eight threads, and jxl-encoder scaled about 1.8–2.5×.
+
+### Lossless, in more detail
+
+8-bit lossless is where we are strongest. With the e5/e6 budgeted tree-learn
+lift (`benchmarks/lossless_8bit_tree_lift_2026-06-12.tsv`, 43 imazen-26 picks,
+djxl-verified pixel-exact on all 56 cells):
+
+- **e5**: vs cjxl mean −2.4 %, median −0.1 % bytes, 20/43 cells smaller (worst
+  +36.9 % on a noaa-documents scan).
+- **e6**: vs cjxl mean −10.7 %, median −7.0 % bytes, 11/13 cells smaller.
+
+16-bit lossless at low effort (e2/e4) still loses to cjxl on bytes, and the
+lossless wall gap is the widest of any mode (see the grid above).
+
+### HDR lossy, in more detail
+
+On 12 PQ/HLG crops × e{5,7} × d{0.5,1,2,4}
+(`benchmarks/hdr_lossy_parity_postdispatch_2026-06-12.tsv`, PQ-EOTF butteraugli
+@ 1000 nits), median bytes run **+1.2 % to +4.6 % over cjxl** at quality
+at-or-better than cjxl on 7 of 8 measured points. The QuantizeWP DC-shaping
+dispatch (keyed on the resolved transfer function) closed roughly half the
+median HDR byte gap; the smooth-sky residual remains.
 
 ## Project structure
 
@@ -473,26 +457,47 @@ jxl-encoder/                    # workspace root (this repo)
 │       ├── entropy_coding/        # ANS, Huffman, HybridUint, LZ77
 │       └── headers/               # file / frame headers
 ├── jxl-encoder-simd/          # SIMD primitives (jxl-encoder-simd on crates.io)
-├── jxl-encoder-macros/        # internal proc-macros (jxl-encoder-macros on crates.io)
+├── jxl-encoder-macros/        # internal proc-macros
 └── jxl-encoder-cli/           # CLI tool: cjxl-rs (jxl-encoder-cli on crates.io)
 ```
 
+<!-- crates.io:skip-end -->
+
 ## Building
+
+Run these commands from a checkout of this repository.
 
 ```bash
 cargo build                                # debug
 cargo build --release -p jxl-encoder-cli   # release CLI
-cargo test --workspace --lib --tests       # all tests
+cargo test --workspace --lib --tests       # workspace libraries and integration tests
 cargo clippy --workspace -- -D warnings    # lint
 ```
-<!-- crates.io:skip-end -->
+
+### Production Supply Chain
+
+These are direct runtime and build dependencies. Development and benchmark
+dependencies are listed separately in the manifests.
+
+| Component | Dependencies |
+|---|---|
+| Encoder core | `archmage`, `bytemuck`, `enough`, `hashbrown`, `once_cell`, `thiserror`, `whereat`, `zenpixels-convert`, and the workspace SIMD and macro crates. |
+| Encoder features | `brotli`, `butteraugli`, `cvvdp`, `fast-ssim2`, `imgref`, `lcms`, `linear-srgb`, `moxcms`, `postcard`, `rayon`, `rgb`, `serde`, `serde_json`, `sha2`, `zenanalyze`, `zenjpeg`, `zenjxl-decoder`, `zenmeta`, `zenpredict`, `zenpsy-api`, `zensally`, `zensally-micro`, `zensim`, and `zenyuv`. |
+| Encoder GPU features | `butteraugli-gpu`, `cvvdp-gpu`, `zensim-gpu`, and `zenforks-cubecl`. |
+| SIMD and macros | `archmage`, `libm`, and `magetypes` for SIMD. `proc-macro2`, `quote`, and `syn` for macros. |
+| CLI | The encoder, `clap`, and `png`. |
+| Python adapter | The encoder, `linear-srgb`, `numpy`, `pyo3`, and `zenpsy-api`. |
+
+The workspace [lockfile](https://github.com/imazen/jxl-encoder/blob/main/Cargo.lock)
+records resolved versions and Git revisions. Each manifest specifies its feature
+requirements.
 
 ## When to reach for cjxl instead
 
 - **When encode speed matters more than the last few percent of bytes.** cjxl is
   faster on nearly every measured cell, especially multi-threaded.
-- **When you need streaming / bounded-memory encode of very large images** — not
-  yet implemented here; cjxl streams.
+- **When encoding very large images with a bounded memory budget.** cjxl
+  supports this mode. The row-input API here retains full-image buffers.
 - **For HDR / smooth-gradient lossy at the byte minimum** — cjxl wins most of
   those cells today.
 - This crate is pure-Rust, `forbid(unsafe_code)`, embeddable with no C FFI, and
@@ -522,7 +527,7 @@ cargo clippy --workspace -- -D warnings    # lint
 
 ## License & Support
 Dual-licensed:
-[AGPL-3.0-or-later](https://github.com/imazen/jxl-encoder/blob/main/LICENSE-AGPL3)
+[AGPL-3.0-only](https://github.com/imazen/jxl-encoder/blob/main/LICENSE-AGPL3)
 or
 [commercial](https://github.com/imazen/jxl-encoder/blob/main/LICENSE-COMMERCIAL).
 
@@ -548,7 +553,7 @@ for details. Upstream code from
 Use of `moxcms` is covered by the BSD-3-Clause terms in
 `LICENSE-BSD3-THIRD-PARTY`, `jxl-encoder/LICENSE-BSD3-THIRD-PARTY`, and
 `jxl-encoder-simd/LICENSE-BSD3-THIRD-PARTY`. Our additions are
-dual-licensed (AGPL-3.0-or-later or commercial) as above.
+dual-licensed under the terms above.
 
 ## Part of the Imazen Ecosystem
 

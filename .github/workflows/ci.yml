@@ -93,9 +93,11 @@ jobs:
   lint-and-wasm:
     name: Lint & WASM
     if: >-
-      github.event_name != 'pull_request' ||
-      github.event.label.name == 'run-ci' ||
-      github.event.label.name == 'run-ci-full'
+      github.repository_owner == 'imazen' && (
+        github.event_name != 'pull_request' ||
+        github.event.label.name == 'run-ci' ||
+        github.event.label.name == 'run-ci-full'
+      )
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -160,9 +162,11 @@ jobs:
   linux-x64:
     name: Linux x64
     if: >-
-      github.event_name != 'pull_request' ||
-      github.event.label.name == 'run-ci' ||
-      github.event.label.name == 'run-ci-full'
+      github.repository_owner == 'imazen' && (
+        github.event_name != 'pull_request' ||
+        github.event.label.name == 'run-ci' ||
+        github.event.label.name == 'run-ci-full'
+      )
     runs-on: ubuntu-latest
     env:
       RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
@@ -210,9 +214,11 @@ jobs:
   linux-arm64:
     name: Linux ARM64
     if: >-
-      github.event_name != 'pull_request' ||
-      github.event.label.name == 'run-ci' ||
-      github.event.label.name == 'run-ci-full'
+      github.repository_owner == 'imazen' && (
+        github.event_name != 'pull_request' ||
+        github.event.label.name == 'run-ci' ||
+        github.event.label.name == 'run-ci-full'
+      )
     runs-on: ubuntu-24.04-arm
     env:
       RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
@@ -259,10 +265,12 @@ jobs:
   full-contracts-core:
     name: Full contracts (core, MSRV, zensim)
     if: >-
-      startsWith(github.ref, 'refs/tags/v') ||
-      inputs.contracts == true ||
-      inputs.full == true ||
-      (github.event_name == 'pull_request' && github.event.label.name == 'run-ci-full')
+      github.repository_owner == 'imazen' && (
+        startsWith(github.ref, 'refs/tags/v') ||
+        inputs.contracts == true ||
+        inputs.full == true ||
+        (github.event_name == 'pull_request' && github.event.label.name == 'run-ci-full')
+      )
     runs-on: ubuntu-latest
     env:
       RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
@@ -342,10 +350,12 @@ jobs:
   full-contracts-matrix:
     name: Full contracts (alpha, geometry, color, CLI)
     if: >-
-      startsWith(github.ref, 'refs/tags/v') ||
-      inputs.contracts == true ||
-      inputs.full == true ||
-      (github.event_name == 'pull_request' && github.event.label.name == 'run-ci-full')
+      github.repository_owner == 'imazen' && (
+        startsWith(github.ref, 'refs/tags/v') ||
+        inputs.contracts == true ||
+        inputs.full == true ||
+        (github.event_name == 'pull_request' && github.event.label.name == 'run-ci-full')
+      )
     runs-on: ubuntu-latest
     env:
       RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
@@ -417,9 +427,11 @@ jobs:
   release-platforms:
     name: Release platform (${{ matrix.name }})
     if: >-
-      startsWith(github.ref, 'refs/tags/v') ||
-      inputs.full == true ||
-      (github.event_name == 'pull_request' && github.event.label.name == 'run-ci-full')
+      github.repository_owner == 'imazen' && (
+        startsWith(github.ref, 'refs/tags/v') ||
+        inputs.full == true ||
+        (github.event_name == 'pull_request' && github.event.label.name == 'run-ci-full')
+      )
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -459,9 +471,11 @@ jobs:
   cross-32bit:
     name: Cross 32-bit (i686 + armv7)
     if: >-
-      startsWith(github.ref, 'refs/tags/v') ||
-      inputs.full == true ||
-      (github.event_name == 'pull_request' && github.event.label.name == 'run-ci-full')
+      github.repository_owner == 'imazen' && (
+        startsWith(github.ref, 'refs/tags/v') ||
+        inputs.full == true ||
+        (github.event_name == 'pull_request' && github.event.label.name == 'run-ci-full')
+      )
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -498,7 +512,7 @@ jobs:
   # ==========================================================================
   coverage:
     name: Coverage
-    if: startsWith(github.ref, 'refs/tags/v') || inputs.coverage == true
+    if: github.repository_owner == 'imazen' && (startsWith(github.ref, 'refs/tags/v') || inputs.coverage == true)
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:

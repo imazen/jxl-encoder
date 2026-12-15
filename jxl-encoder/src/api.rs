@@ -212,7 +212,7 @@ impl EncodeStats {
     }
 
     /// Highest cumulative bytes reserved on the encoder's internal
-    /// [`MemoryBudget`](crate::budget) during this encode.
+    /// `MemoryBudget` during this encode.
     ///
     /// Tracks only the guarded dimension-driven allocation sites (XYB
     /// planes, group buffers, modular channels, butteraugli precompute…),
@@ -305,16 +305,16 @@ pub use salience::*;
 ///
 /// The following builders mirror libjxl `cparams` fields:
 ///
-/// - [`Self::with_force_rct`] — `cparams.colorspace`, force a
+/// - `Self::with_force_rct` — `cparams.colorspace`, force a
 ///   specific Reversible Color Transform (skip the per-effort
 ///   search). Use [`crate::RctType::YCOCG`] for screenshots.
-/// - [`Self::with_tree_learning_sample_fraction`] — override the
+/// - `Self::with_tree_learning_sample_fraction` — override the
 ///   effort-derived tree-learning sample fraction. Lower the
 ///   effort-7 cliff (#23) by setting `0.10..=0.20` for a
 ///   "tree-learning lite" trade.
-/// - [`Self::with_squeeze`] — Haar wavelet decomposition (libjxl
+/// - `Self::with_squeeze` — Haar wavelet decomposition (libjxl
 ///   `cparams.responsive`).
-/// - [`Self::with_lossy_palette`] — near-lossless delta palette
+/// - `Self::with_lossy_palette` — near-lossless delta palette
 ///   (libjxl `cparams.lossy_palette`).
 /// - [`EncodeRequest::with_brotli_metadata`] — Brotli-compress EXIF /
 ///   XMP into `brob` boxes (request-level, applies to both modes).
@@ -1318,7 +1318,7 @@ impl LosslessConfig {
     ///
     /// Sweep on 5 real photos (0.26 / 1.05 / 4.19 MP), single-thread
     /// release build, source data
-    /// [`benchmarks/lossless_e7_sample_fraction_sweep_2026-05-15.tsv`]:
+    /// `benchmarks/lossless_e7_sample_fraction_sweep_2026-05-15.tsv`:
     ///
     /// | fraction | bytes vs e7 default | encode time vs e7 default |
     /// |---------:|--------------------:|--------------------------:|
@@ -1459,7 +1459,7 @@ impl LosslessConfig {
     /// `cjxl -P` / `--modular_predictor`).
     ///
     /// `None` (default) lets the MA tree learner pick. `Some(n)` for
-    /// `n in 0..=13` corresponds to [`crate::modular::Predictor`]
+    /// `n in 0..=13` corresponds to `crate::modular::Predictor`
     /// variants `Zero..Average4` (see the enum in
     /// `jxl-encoder/src/modular/predictor.rs`).
     ///
@@ -1472,7 +1472,7 @@ impl LosslessConfig {
     /// on `|NW - W|` and `|W - WW|` thresholds. Encoder-only meta-mode
     /// — the wire bitstream uses only spec-conformant predictors and
     /// properties, so any JXL decoder rounds-trips pixel-exact. See
-    /// [`crate::modular::tree::riged_tree`] for the tree shape.
+    /// `crate::modular::tree::riged_tree` for the tree shape.
     ///
     /// Values outside `0..=15` are clamped silently.
     pub fn with_modular_predictor(mut self, p: Option<u8>) -> Self {
@@ -1489,7 +1489,7 @@ impl LosslessConfig {
     /// mirrors libjxl `cjxl --modular_palette_colors`).
     ///
     /// `None` (default) keeps the built-in
-    /// [`crate::modular::palette::MAX_PALETTE_COLORS`] (1024). `Some(0)`
+    /// `crate::modular::palette::MAX_PALETTE_COLORS` (1024). `Some(0)`
     /// disables palette detection. `Some(n)` for `n > 0` caps the
     /// palette-colour search.
     ///
@@ -1513,7 +1513,7 @@ impl LosslessConfig {
     /// --modular_channel_colors_global_percent`).
     ///
     /// `None` (default) keeps the built-in
-    /// [`crate::modular::palette::CHANNEL_COLORS_PERCENT`] (95.0).
+    /// `crate::modular::palette::CHANNEL_COLORS_PERCENT` (95.0).
     /// `Some(p)` for `p in 0.0..=100.0` overrides. Values outside that
     /// range are clamped silently.
     ///
@@ -2660,7 +2660,7 @@ pub struct LossyConfig {
 /// [`LossyConfig::butteraugli_iters`] > 0.
 ///
 /// All metrics share the
-/// [`PerceptualBackend`](crate::vardct::perceptual_backend::PerceptualBackend)
+/// `PerceptualBackend`
 /// trait surface — a per-cell `set_reference` followed by per-iter
 /// `compare_with_reference` calls that return a scalar score + per-pixel
 /// diffmap. The metric choice is fixed for the full encode; per-iter
@@ -2674,7 +2674,7 @@ pub struct LossyConfig {
 /// **`EncoderStrategy::Libjxl` invariant**: when the active strategy is
 /// [`EncoderStrategy::Libjxl`], the resolved metric is forced to
 /// [`Self::Butteraugli`] regardless of this field (W44-126 strict
-/// cjxl-parity invariant). See [`LossyConfig::resolve_perceptual_metric`].
+/// cjxl-parity invariant). See `LossyConfig::resolve_perceptual_metric`.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PerceptualMetric {
@@ -2795,13 +2795,13 @@ pub enum DisplayConfig {
     /// custom 1000 cd/m² peak is below the panel's 1590-2000 nit HDR
     /// peak because EDR sustained output for SDR content peaks around
     /// 1000 nits, not at HDR-mode peak. Custom-built via
-    /// [`cvvdp_gpu::params::DisplayModel::compute_y_refl`] because the
+    /// `cvvdp_gpu::params::DisplayModel::compute_y_refl` because the
     /// upstream `IPHONE_14_PRO_HDR` preset uses HLG/BT.2020 (wrong shape
     /// for SDR-on-HDR content).
     Phone,
 
     /// 2026 flagship HDR TV viewing HDR PQ content
-    /// ([`cvvdp_gpu::params::DisplayModel::LG_OLED_2026_HDR_PQ`]:
+    /// (`cvvdp_gpu::params::DisplayModel::LG_OLED_2026_HDR_PQ`:
     /// 3000 cd/m², PQ EOTF, BT.2020 primaries, OLED contrast,
     /// 5 lux dim viewing). Represents LG G5/C5-class and Sony A95L-class
     /// panels with native HDR content.
@@ -3632,7 +3632,7 @@ impl LossyConfig {
     /// 2026-05-17 photon-noise audit): one-shot
     /// [`EncodeRequest::encode`] (api.rs:4540), streaming
     /// [`LossyEncoder::finish`] (api.rs:5424), and animation
-    /// [`AnimationRequest::encode`] (api.rs:6901). The bitstream
+    /// `AnimationRequest::encode` (api.rs:6901). The bitstream
     /// emission gate is in `VarDctEncoder::encode`
     /// (vardct/encoder.rs:699) and `bitstream::write_animation_frame`
     /// (vardct/bitstream.rs:1274):
@@ -3739,7 +3739,7 @@ impl LossyConfig {
     /// Always wired through all three encode entry points: one-shot
     /// [`EncodeRequest::encode`] (api.rs:4539), streaming
     /// [`LossyEncoder::finish`] (api.rs:5422), and animation
-    /// [`AnimationRequest::encode`] (api.rs:6900). The bitstream
+    /// `AnimationRequest::encode` (api.rs:6900). The bitstream
     /// emission gate is in `VarDctEncoder::encode` (vardct/encoder.rs:690)
     /// and `bitstream::write_animation_frame` (vardct/bitstream.rs:1265):
     ///
@@ -4138,10 +4138,10 @@ impl LossyConfig {
     ///
     /// **W44-130 Chunk D**: this setter stores the strategy on the
     /// `LossyConfig`. At encoder construction time
-    /// [`EncoderStrategy::resolve`] is called once with the
+    /// `EncoderStrategy::resolve` is called once with the
     /// [`StrategyOverrides`] from
     /// [`Self::with_strategy_overrides`], and the resulting
-    /// [`ResolvedImprovements`] is stored on the encoder. The 8 call
+    /// `ResolvedImprovements` is stored on the encoder. The 8 call
     /// sites in `vardct/encoder.rs` + `vardct/butteraugli_loop.rs`
     /// read this directly. The Zenjxl default produces byte-identical
     /// output to pre-Chunk-D main on all 36 hash-lock fixtures.
@@ -4418,7 +4418,7 @@ impl LossyConfig {
     ///
     /// `factor` must be one of `1`, `2`, `4`, or `8` (the JPEG XL
     /// spec's permitted values). Any other value is silently clamped
-    /// to `1` (a future revision may surface a [`ValidationError`]).
+    /// to `1` (a future revision may surface a `ValidationError`).
     /// Default `1` (no resampling).
     ///
     /// When `factor > 1`, the encoder box-filters the input down by
@@ -4709,13 +4709,13 @@ impl LossyConfig {
     ///
     /// - `0`: no progressive DC (default).
     /// - `1`: one LfFrame ahead of the main VarDCT frame (same as
-    ///   [`Self::with_lf_frame(true)`]).
+    ///   `Self::with_lf_frame(true)`).
     /// - `2`: two nested LfFrames (libjxl path; our encoder currently
     ///   emits a single LfFrame and warns — the value is stored and
     ///   surfaced via [`Self::progressive_dc`] for forward compatibility).
     ///
     /// Values are clamped to `0..=`[`MAX_PROGRESSIVE_DC`]. Setting
-    /// any non-zero level implies [`Self::with_lf_frame(true)`], and like it
+    /// any non-zero level implies `Self::with_lf_frame(true)`, and like it
     /// is ignored when the frame is resampled. Animation encoding rejects an
     /// enabled LF frame; explicitly disabling it keeps animation available.
     pub fn with_progressive_dc(mut self, level: u8) -> Self {
@@ -4918,7 +4918,7 @@ impl LossyConfig {
     /// **Strategy-level override**: [`EncoderStrategy::Libjxl`] FORCES
     /// the resolved metric back to [`PerceptualMetric::Butteraugli`]
     /// regardless of this field (W44-126 strict cjxl-parity invariant
-    /// + RFC #1 §7.3). See [`Self::resolve_perceptual_metric`].
+    /// + RFC #1 §7.3). See `Self::resolve_perceptual_metric`.
     ///
     /// Requires the `butteraugli-loop` feature.
     #[cfg(feature = "butteraugli-loop")]
@@ -4929,7 +4929,7 @@ impl LossyConfig {
 
     /// Currently configured perceptual metric (Phase 0). May differ
     /// from the runtime-resolved value — call
-    /// [`Self::resolve_perceptual_metric`] to see what will actually
+    /// `Self::resolve_perceptual_metric` to see what will actually
     /// drive the loop after accounting for the Libjxl strict-parity
     /// invariant and per-metric cargo-feature gates.
     ///
@@ -5216,7 +5216,7 @@ impl LossyConfig {
     /// Currently configured CVVDP bytes-tighten opt-in (cvvdp-fork
     /// Phase 8d). May be `None` (default — auto-on inside the feature
     /// gate when cvvdp is the active metric) — use
-    /// [`Self::resolve_cvvdp_bytes_tighten`] to see the effective bool
+    /// `Self::resolve_cvvdp_bytes_tighten` to see the effective bool
     /// that actually drives the dispatch.
     ///
     /// Requires the `butteraugli-loop` feature.
@@ -5286,7 +5286,7 @@ impl LossyConfig {
     /// Currently configured target display (Phase 1). May differ from
     /// the runtime-resolved value when [`Self::strategy`] is
     /// [`EncoderStrategy::Libjxl`] (forces `WebSdr80` for strict
-    /// cjxl-parity) — call [`Self::resolve_target_display`] for the
+    /// cjxl-parity) — call `Self::resolve_target_display` for the
     /// effective value.
     pub fn target_display(&self) -> DisplayConfig {
         self.target_display
@@ -6973,7 +6973,7 @@ impl<'a> EncodeRequest<'a> {
     ///   explicit forms above.
     ///
     /// `On`/`Off` map directly onto
-    /// [`Self::with_premultiplied_alpha(true|false)`]. `Auto` records
+    /// `Self::with_premultiplied_alpha(true|false)`. `Auto` records
     /// the policy on the request; the encoder samples the input once
     /// before the encode loop and resolves it to `On` or `Off`.
     pub fn with_premultiplied_alpha_mode(mut self, mode: PremultipliedAlphaMode) -> Self {
@@ -10562,7 +10562,7 @@ impl LossyEncoder {
     ///
     /// **Streaming refactor #11 chunk 6**: this is the seek-aware
     /// finish path. Chunk-6 implementation routes through
-    /// [`Self::finish_inner`] like [`Self::finish_to`] — the buffered-
+    /// `Self::finish_inner` like [`Self::finish_to`] — the buffered-
     /// output one-shot bytes are computed in memory then written to
     /// the sink in a single pass. The seek capability is plumbed but
     /// **not yet exercised** because the level-3 streaming-output

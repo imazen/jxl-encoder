@@ -6,7 +6,7 @@
 //!
 //! `#[doc(hidden)]` — these exist so `examples/cbrt_candidates.rs` can time the
 //! candidates in the same `#[target_feature]` context production uses, on the
-//! same dispatch path. Production calls the inlined forms in [`crate::xyb`].
+//! same dispatch path. Production calls the inlined forms in `crate::xyb`.
 
 use archmage::prelude::*;
 

@@ -81,7 +81,7 @@ parquet = { version = "59.3.0", default-features = false, features = ["arrow", "
 # call-site never compiled against 0.8.0). `yuvxyb` dropped because
 # `compute_ssimulacra2` accepts `ImgRef<[u8; 3]>` directly without
 # the explicit RGB conversion the prior code did.
-butteraugli = { version = "0.9.2", optional = true }
+butteraugli = { version = "0.10.0", optional = true }
 fast-ssim2 = { version = "0.8.0", features = ["imgref"], optional = true }
 imgref = { version = "1.12.3", optional = true }
 rgb = { version = "0.8.53", optional = true }

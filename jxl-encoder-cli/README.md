@@ -1,8 +1,7 @@
 # cjxl-rs
 
 [![crates.io](https://img.shields.io/crates/v/jxl-encoder-cli.svg)](https://crates.io/crates/jxl-encoder-cli)
-[![CI](https://github.com/imazen/jxl-encoder/actions/workflows/ci.yml/badge.svg)](https://github.com/imazen/jxl-encoder/actions/workflows/ci.yml)
-[![MSRV](https://img.shields.io/badge/MSRV-1.89-blue.svg)](https://blog.rust-lang.org/)
+[![MSRV](https://img.shields.io/badge/MSRV-1.93-blue.svg)](https://github.com/imazen/jxl-encoder/blob/main/Cargo.toml)
 
 Command-line JPEG XL encoder. Pure Rust, `#![forbid(unsafe_code)]`.
 
@@ -75,12 +74,12 @@ over stock `--fast-decode -g 0`, and saves 17.10% median bytes. The
 ## Optional controller on the development branch
 
 Build with the `rate-control` Cargo feature to use `--rate-control` and
-`--rc-iterations N` (default3). The controller uses the same pixel request
+`--rc-iterations N` (default 3). The controller uses the same pixel request
 pipeline as ordinary encoding, retaining layouts, alpha, gamma, ICC and
 container metadata. Its iteration cap does not promise convergence.
 
 The implemented controller accepts lossy single-frame Full444 pixels at
-255nits and spatial factorone. Lossless pixel selection, APNG, JPEG transcode
+255 nits and spatial factor 1. Lossless pixel selection, APNG, JPEG transcode
 and JPEG coefficient coarsening return errors before replacing an existing
 destination. The library's trusted limits and caller coverage are documented
 in the [controller contract](../docs/RATE_CONTROL_CONTRACT.md).
@@ -91,7 +90,7 @@ in the [controller contract](../docs/RATE_CONTROL_CONTRACT.md).
 |------|---------|-------------|
 | `-d, --distance` | 1.0 | Butteraugli distance (0 = lossless, 1.0 = visually lossless) |
 | `-q, --quality` | 90 | Quality 0-100 (alternative to distance) |
-| `-e, --effort` | 7 | Effort 1-12 (higher = slower, better compression; e10/e11/e12 extends libjxl kTortoise=9 — e12 = 32 butteraugli iters) |
+| `-e, --effort` | 7 | Effort 1–13. Higher effort trades encode time for compression. |
 | `--lossless` | off | Lossless modular encoding |
 | `--rate-control` | off | Optional encode/decode controller; requires the Cargo feature |
 | `--rc-iterations N` | 3 | Controller iteration cap |
@@ -114,7 +113,7 @@ in the [controller contract](../docs/RATE_CONTROL_CONTRACT.md).
 
 ## License
 
-Dual-licensed: [AGPL-3.0](LICENSE-AGPL3) or [commercial](LICENSE-COMMERCIAL).
+Dual-licensed: [AGPL-3.0](https://github.com/imazen/jxl-encoder/blob/main/LICENSE-AGPL3) or [commercial](https://github.com/imazen/jxl-encoder/blob/main/LICENSE-COMMERCIAL).
 
 I've maintained and developed open-source image server software — and the 40+
 library ecosystem it depends on — full-time since 2011. Fifteen years of
@@ -135,7 +134,7 @@ Support sustainable and secure software; swap patch tuesday for patch leap-year.
   [Pricing & 60-day free trial →](https://www.imazen.io/pricing)
 - **AGPL v3** — Free and open. Share your source if you distribute.
 
-See [LICENSE-COMMERCIAL](LICENSE-COMMERCIAL) for details.
+See [LICENSE-COMMERCIAL](https://github.com/imazen/jxl-encoder/blob/main/LICENSE-COMMERCIAL) for details.
 
 ### Upstream
 

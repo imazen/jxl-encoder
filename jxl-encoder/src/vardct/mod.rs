@@ -344,7 +344,7 @@ pub mod __afv {
 /// hot-swap `cur_pow` / `max_increase` / split-distance values per
 /// regime without rebuilding. Production code never sets these — they
 /// default to the values documented in
-/// [`crate::vardct::butteraugli_loop`] (both regimes: `cur_pow=0.2`,
+/// `crate::vardct::butteraugli_loop` (both regimes: `cur_pow=0.2`,
 /// `max_increase=100.0` ≈ libjxl's "no cap"). The GPU's tuned LOW
 /// values (`cur_pow=0.5`, `max_increase=1.3`) regressed CPU
 /// RD-pareto in A/B and are NOT the CPU production default.
@@ -358,7 +358,7 @@ pub mod __afv {
 /// for the canonical harness.
 ///
 /// Gated behind `feature = "butteraugli-loop"` because every re-exported
-/// item lives in [`butteraugli_loop`]. Without this gate, `wasm32-wasip1`
+/// item lives in `butteraugli_loop`. Without this gate, `wasm32-wasip1`
 /// (and any other `--no-default-features --features "std"` build) fails
 /// to compile the `pub use` below.
 #[cfg(feature = "butteraugli-loop")]

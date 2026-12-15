@@ -17,7 +17,7 @@
 /// - [`Self::max_quant_loop_iters`] — the cap on
 ///   butteraugli/ssim2/zensim quantization-loop iterations. The
 ///   validator's hard upper bound is [`Self::DEFAULT_MAX_QUANT_LOOP_ITERS`]
-///   (= [`crate::validation::ITER_MAX`]); a caller may set a lower limit
+///   (= `crate::validation::ITER_MAX`); a caller may set a lower limit
 ///   here, but never a higher one. The encoder saturates at the lower of
 ///   `Limits.max_quant_loop_iters` (or its default) and the validator
 ///   max.
@@ -42,7 +42,7 @@ pub struct Limits {
 
 impl Limits {
     /// Hard upper bound for quantization-loop iterations. Mirrors
-    /// [`crate::validation::ITER_MAX`] so the validator and the encoder
+    /// `crate::validation::ITER_MAX` so the validator and the encoder
     /// agree on what counts as "too many iters".
     pub const DEFAULT_MAX_QUANT_LOOP_ITERS: u32 = crate::validation::ITER_MAX;
 
@@ -64,7 +64,7 @@ impl Limits {
     /// [`Self::with_max_memory_bytes`] is set. Lossless is a heavier
     /// memory regime than lossy at the same dimensions — MA tree-learning
     /// at effort ≥ 7 measures ~440 B/px (≈ 5 GB at 12 MP) vs lossy's
-    /// ~85–300 B/px (see [`crate::heuristics`]). A single 4 GiB default
+    /// ~85–300 B/px (see `crate::heuristics`). A single 4 GiB default
     /// rejected ordinary ≥ 9 MP lossless encodes, so the lossless default
     /// is 8 GiB. Still a fixed DoS ceiling (not scaled with dimensions);
     /// truly oversized untrusted input is still rejected, and trusted
@@ -73,7 +73,7 @@ impl Limits {
 
     /// Default pre-flight pixel cap (`width × height`) applied to the
     /// untrusted JPEG-transcode path
-    /// ([`crate::LosslessConfig::encode_jpeg_transcode`] and friends) when the
+    /// (`crate::LosslessConfig::encode_jpeg_transcode` and friends) when the
     /// caller sets no explicit [`Self::with_max_pixels`].
     ///
     /// Set to 120 MP — admits 108 MP phone photos while bounding a crafted
@@ -204,7 +204,7 @@ impl Limits {
     ///   single `calloc`, the faster path. An allocation that the OS cannot
     ///   satisfy aborts the process.
     /// - `true`: `try_reserve` — a failed allocation returns
-    ///   [`crate::EncodeError`] / [`crate::error::Error::OutOfMemory`] instead of
+    ///   [`crate::EncodeError`] / `crate::error::Error::OutOfMemory` instead of
     ///   aborting. Slightly slower, but a hostile-input image proxy stays up.
     ///
     /// Orthogonal to [`Self::with_max_memory_bytes`]: the budget *rejects*

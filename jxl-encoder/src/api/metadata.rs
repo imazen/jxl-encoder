@@ -129,7 +129,7 @@ impl<'a> ImageMetadata<'a> {
     /// payload from CICP enum values.
     ///
     /// JPEG XL signals its primary colour information in-codestream via
-    /// [`crate::headers::color_encoding::ColourEncoding`]; this box is
+    /// `crate::headers::color_encoding::ColourEncoding`; this box is
     /// an **alternative descriptor** for ISOBMFF-aware tooling
     /// (HEIF/AVIF metadata inspectors). Per JPEG XL spec clause 5,
     /// decoders MUST ignore boxes with unrecognised types — so emitting
@@ -156,7 +156,7 @@ impl<'a> ImageMetadata<'a> {
     /// volume + CTA-861.3 MaxCLL/MaxFALL).
     ///
     /// JPEG XL signals peak/min display luminance in-codestream via
-    /// [`crate::headers::color_encoding::ToneMapping`]
+    /// `crate::headers::color_encoding::ToneMapping`
     /// (`intensity_target`, `min_nits`). This box is an **alternative
     /// descriptor** for ISOBMFF-aware HDR tooling. Per JPEG XL spec
     /// clause 5, decoders MUST ignore boxes with unrecognised types —

@@ -1,21 +1,42 @@
 # Changelog
 
+[![Commits since v0.3.4](https://img.shields.io/github/commits-since/imazen/jxl-encoder/v0.3.4?style=flat-square)](https://github.com/imazen/jxl-encoder/compare/v0.3.4...main)
+
 ## [Unreleased]
+
+### Highlights since v0.3.4
+
+- Attach a Zenpsy metric with the `psy-loop` feature to steer perceptual
+  quantization through the zenpsy-api 0.1.2 contract (#158).
+- Try `LossyTuning::AdaptiveRdo` for still images at effort 12 or 13.
+  `PsyJudgeConfig` lets a caller rank or veto terminal candidates.
+  `SalienceProgressiveConfig` adds saliency-prioritized progressive JXL (#161).
+- Encode JPEG XL from Python using NumPy, PyTorch, Pillow, or Zenpixels
+  inputs. The adapter accepts Zenpsy metrics and Python callbacks. Its
+  integration tests cover the three-package encode and independent
+  decoder readback (#160, #162).
+- Tune early quantization with the `buttloop_good_block_pow` strategy gate.
+  Weight normalization now produces the same locked bitstream on AVX2
+  and NEON for the effort-11 noise case (#159).
 
 ### QUEUED BREAKING CHANGES
 
 #### jxl-encoder
 
-- Align native conversion, the shared Orientation identity and checked HDR
-  gain-map metadata with zenpixels 0.6. The serializer uses the matching
-  zenmeta 0.1 contract; historical development/oracle cohorts stay independent.
+- Align native pixel and HDR contracts with zenpixels 0.6, zencodec 0.2,
+  and zenmeta 0.1. This updates pixel descriptors, the shared orientation
+  type, and checked HDR gain-map metadata (#154, #155).
 
 ### Changes
 
-- Add `buttloop_good_block_pow` strategy gate (ON for `Zenjxl`/`Aggressive`, OFF for `Libjxl`/`LeanFaster`) using iteration-0/1 good-block exponent `ZENJXL_CUR_POW = 0.5` except on flat-colour dominated images (`flat_color_block_ratio >= 0.5`, keeping libjxl's `0.2`), plus the doc-hidden `vardct::__buttloop_overrides::LATE_CUR_POW_X1000` sweep override.
-- Pin development and optional research dependencies to the same immutable
-  revisions as CI, removing the need for sibling source paths without changing
-  feature definitions or encoder algorithms.
+- Resolve zenpsy-api 0.1.2, zenpixels 0.6, Butteraugli 0.10.0,
+  fast-ssim2 0.10.1, Enough 0.4.5, and the released ZenJPEG, ZenPNG,
+  ZenAnalyze, and ZenJXL decoder from crates.io where supported.
+- Scope encoder CI jobs to the repository’s canonical organization.
+  The PR matrix runs lint and WASM checks, Linux x64, and Linux ARM64
+  on the `run-ci` label (#156).
+- Use the published lcms 0.1.2 CMYK backend and keep package contents
+  focused on the shipped sources and readmes (#157).
 
 ### Breaking Changes (0.5.0)
 - **`jxl-encoder-simd` 0.5.0 minimal-surface hard break (replaces #141):**

@@ -89,7 +89,7 @@ pub(crate) const LIBJXL_INIT_MUL: f64 = 0.6;
 /// libjxl's `cur_pow` in the LOW regime
 /// (`target_distance < DEFAULT_DISTANCE_SPLIT`), used by the Libjxl and
 /// LeanFaster strategies and by Zenjxl on flat-colour dominated images
-/// (see [`zenjxl_good_block_pow`]). The earlier
+/// (see `zenjxl_good_block_pow`). The earlier
 /// `benchmarks/buttloop_distance_split_port_*.{tsv,meta}` A/B tested the
 /// GPU port's `0.5` together with a `max_increase` 1.3 cap at matched
 /// distance and measured 1-13 % worse butteraugli at d<2.0; at matched
@@ -161,9 +161,9 @@ pub const DEFAULT_MAX_INCREASE_HIGH: f64 = 100.0;
 pub const DEFAULT_MAX_INCREASE_HIGH_SCREENSHOT: f64 = 100.0;
 
 /// `median(mask1x1)` threshold above which the HIGH-regime buttloop
-/// reads the screenshot cap ([`MAX_INCREASE_X1000_HIGH_SCREENSHOT`] /
+/// reads the screenshot cap (`MAX_INCREASE_X1000_HIGH_SCREENSHOT` /
 /// [`DEFAULT_MAX_INCREASE_HIGH_SCREENSHOT`]) instead of the photo
-/// default ([`MAX_INCREASE_X1000_HIGH`] /
+/// default (`MAX_INCREASE_X1000_HIGH` /
 /// [`DEFAULT_MAX_INCREASE_HIGH`]).
 ///
 /// `95.0` matches the existing screenshot discriminator used by
@@ -172,7 +172,7 @@ pub const DEFAULT_MAX_INCREASE_HIGH_SCREENSHOT: f64 = 100.0;
 /// `splines::looks_like_screenshot` so we don't introduce a third
 /// boundary value. The classifier is computed once per encode on the
 /// pre-gaborish XYB Y plane (same as the existing
-/// `compute_mask1x1` call in [`super::encoder`]).
+/// `compute_mask1x1` call in `super::encoder`).
 pub const SCREENSHOT_MEDIAN_THRESHOLD: f32 = 95.0;
 
 /// Default split point between LOW and HIGH regimes.

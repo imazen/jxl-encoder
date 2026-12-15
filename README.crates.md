@@ -11,55 +11,32 @@
   </picture>
 </a>
 
-jxl-encoder is a pure-Rust [JPEG XL](https://jpeg.org/jpegxl/) encoder for both
-lossy (VarDCT) and lossless (Modular) images, built on the foundation of
-[libjxl](https://github.com/libjxl/libjxl) and targeting parity with it.
-`#![forbid(unsafe_code)]` by default; `no_std + alloc` capable (disable default
-features for the `alloc`-only build — `std` adds the `encode_to()` / `finish_to()`
-`Write`-target sinks).
-
-The reference encoder, cjxl (libjxl), is a well-engineered, mature C++ codebase.
-This crate exists because we wanted a pure-Rust encoder we could embed in
-[Imageflow](https://github.com/imazen/imageflow) with no C FFI, and a place to
-experiment with content-aware dispatch and alternative perceptual metrics. Our
-algorithms, quantization weights, cost models, and the bitstream format itself
-are derived from libjxl. Every encoded file in our test suite is verified against
-three independent decoders: [jxl-rs](https://github.com/libjxl/jxl-rs),
-[jxl-oxide](https://github.com/tirr-c/jxl-oxide), and djxl (libjxl).
-
-On a strict per-cell Pareto scoreboard cjxl still wins more cells overall and is
-measurably faster; this crate leads on 8-bit lossless and a fair slice of SDR
-lossy, and is pure-Rust and embeddable. The honest, measured breakdown is in
-[the benchmark index](https://github.com/imazen/jxl-encoder/blob/main/benchmarks/README.md)
-(and the scoreboard tables below on GitHub).
-
+jxl-encoder is a pure-Rust [JPEG XL](https://jpeg.org/jpegxl/) encoder for
+lossy (VarDCT) and lossless (Modular) images. Embed it in Rust, use the
+`cjxl-rs` command line, or encode from Python. The Rust library supports
+`no_std + alloc` when you disable default features. The default `std` feature
+adds writer-based output.
 
 ## Quick start
 
-```toml
-[dependencies]
-jxl-encoder = "0.5.0"
+```sh
+cargo add jxl-encoder
 ```
 
 ```rust
-use jxl_encoder::{LossyConfig, LosslessConfig, PixelLayout};
+use jxl_encoder::{LosslessConfig, LossyConfig, PixelLayout};
 
-// Lossy — distance 1.0 is visually lossless (lower distance = higher quality).
-let jxl = LossyConfig::new(1.0)
-    .encode(&pixels, width, height, PixelLayout::Rgb8)?;
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let (width, height) = (8, 8);
+    let pixels = [64u8, 128, 192].repeat((width * height) as usize);
 
-// Lossless — exact reconstruction.
-let jxl = LosslessConfig::new()
-    .encode(&pixels, width, height, PixelLayout::Rgb8)?;
+    let lossy = LossyConfig::new(1.0).encode(&pixels, width, height, PixelLayout::Rgb8)?;
+    std::fs::write("lossy.jxl", lossy)?;
 
-// Full control — per-knob overrides, then a request with limits / cancellation.
-use jxl_encoder::Limits;
-let jxl = LossyConfig::new(1.0)
-    .with_ans(true)
-    .with_gaborish(true)
-    .encode_request(width, height, PixelLayout::Rgba8)
-    .with_limits(&Limits::default())
-    .encode(&pixels)?;
+    let lossless = LosslessConfig::new().encode(&pixels, width, height, PixelLayout::Rgb8)?;
+    std::fs::write("lossless.jxl", lossless)?;
+    Ok(())
+}
 ```
 
 `std` is on by default. MSRV is Rust 1.93.
@@ -68,6 +45,20 @@ The default-off `rate-control` feature adds
 `EncodeRequest::with_rate_control(RateControlConfig)`. It keeps the normal
 request's source interpretation, metadata and limits; supported inputs and
 qualification gaps are in the [controller contract](https://github.com/imazen/jxl-encoder/blob/main/docs/RATE_CONTROL_CONTRACT.md).
+
+## New capabilities on main
+
+- Enable `psy-loop` and attach a [zenpsy-api 0.1.2](https://crates.io/crates/zenpsy-api/0.1.2)
+  metric with `EncodeRequest::with_psy_metric` to steer spatial quantization.
+  Role 5 uses `PsyJudgeConfig` to rank or veto AdaptiveRdo polish candidates.
+- `LossyTuning::AdaptiveRdo` searches a bounded set of rate–distortion
+  candidates for still images at effort 12 or 13.
+- `SalienceProgressiveConfig` prioritizes salient regions in progressive
+  VarDCT output. Supply a salience map or enable `saliency` to use the
+  built-in `zensally` and `zensally-micro` models.
+- [jxl-encoder-py](https://github.com/imazen/jxl-encoder/tree/main/python/jxl-encoder-py)
+  accepts NumPy, PyTorch, Pillow, and Zenpixels inputs. The examples show
+  metric-guided encoding with Zenpsy and PyTorch and readback with libjxl.
 
 ## Quality (distance) and effort
 
@@ -135,7 +126,7 @@ and use its `Stopper` — clone it to share, then call `.cancel()`:
 
 ```toml
 [dependencies]
-almost-enough = "0.4.4"
+almost-enough = "0.4.5"
 ```
 
 ```rust
@@ -306,10 +297,10 @@ fine-grained strategy search (step=1 for 32×32+ blocks).
 
 | Feature | libjxl | Notes |
 |---------|--------|-------|
-| Streaming frame encoding | Yes | Current impl buffers the full image; `estimate_peak_memory_bytes` lets callers plan around this. |
-| `ec_distance` (per-extra-channel quality) | Yes | Lossy alpha is currently encoded as a lossless modular extra channel. |
+| Bounded-memory frame encoding | Yes | Row input lets callers release submitted chunks. The encoder retains full-image buffers. Use `estimate_peak_memory_bytes` for planning. |
+| `ec_distance` (per-extra-channel quality) | Yes | Alpha is lossless by default. Use `with_alpha_distance` to request lossy alpha. |
 | `decoding_speed_tier` | Yes | We expose individual gating knobs that approximate the major effects. |
-| Wall-time parity | — | cjxl is faster on 39/40 measured cells; see the scoreboard on GitHub. |
+| Wall-time parity | — | cjxl was faster on 39/40 cells in the [June 2026 comparison](https://github.com/imazen/jxl-encoder/blob/main/benchmarks/scoreboard/wall_grid_2026-06-12.tsv). |
 
 
 ## CLI
@@ -332,12 +323,41 @@ cjxl-rs --help
 ```
 
 
+## Building
+
+Run these commands from a checkout of this repository.
+
+```bash
+cargo build                                # debug
+cargo build --release -p jxl-encoder-cli   # release CLI
+cargo test --workspace --lib --tests       # workspace libraries and integration tests
+cargo clippy --workspace -- -D warnings    # lint
+```
+
+### Production Supply Chain
+
+These are direct runtime and build dependencies. Development and benchmark
+dependencies are listed separately in the manifests.
+
+| Component | Dependencies |
+|---|---|
+| Encoder core | `archmage`, `bytemuck`, `enough`, `hashbrown`, `once_cell`, `thiserror`, `whereat`, `zenpixels-convert`, and the workspace SIMD and macro crates. |
+| Encoder features | `brotli`, `butteraugli`, `cvvdp`, `fast-ssim2`, `imgref`, `lcms`, `linear-srgb`, `moxcms`, `postcard`, `rayon`, `rgb`, `serde`, `serde_json`, `sha2`, `zenanalyze`, `zenjpeg`, `zenjxl-decoder`, `zenmeta`, `zenpredict`, `zenpsy-api`, `zensally`, `zensally-micro`, `zensim`, and `zenyuv`. |
+| Encoder GPU features | `butteraugli-gpu`, `cvvdp-gpu`, `zensim-gpu`, and `zenforks-cubecl`. |
+| SIMD and macros | `archmage`, `libm`, and `magetypes` for SIMD. `proc-macro2`, `quote`, and `syn` for macros. |
+| CLI | The encoder, `clap`, and `png`. |
+| Python adapter | The encoder, `linear-srgb`, `numpy`, `pyo3`, and `zenpsy-api`. |
+
+The workspace [lockfile](https://github.com/imazen/jxl-encoder/blob/main/Cargo.lock)
+records resolved versions and Git revisions. Each manifest specifies its feature
+requirements.
+
 ## When to reach for cjxl instead
 
 - **When encode speed matters more than the last few percent of bytes.** cjxl is
   faster on nearly every measured cell, especially multi-threaded.
-- **When you need streaming / bounded-memory encode of very large images** — not
-  yet implemented here; cjxl streams.
+- **When encoding very large images with a bounded memory budget.** cjxl
+  supports this mode. The row-input API here retains full-image buffers.
 - **For HDR / smooth-gradient lossy at the byte minimum** — cjxl wins most of
   those cells today.
 - This crate is pure-Rust, `forbid(unsafe_code)`, embeddable with no C FFI, and
@@ -367,7 +387,7 @@ cjxl-rs --help
 
 ## License & Support
 Dual-licensed:
-[AGPL-3.0-or-later](https://github.com/imazen/jxl-encoder/blob/main/LICENSE-AGPL3)
+[AGPL-3.0-only](https://github.com/imazen/jxl-encoder/blob/main/LICENSE-AGPL3)
 or
 [commercial](https://github.com/imazen/jxl-encoder/blob/main/LICENSE-COMMERCIAL).
 
@@ -391,8 +411,9 @@ See
 for details. Upstream code from
 [libjxl/libjxl](https://github.com/libjxl/libjxl) is licensed under BSD-3-Clause.
 Use of `moxcms` is covered by the BSD-3-Clause terms in
-`LICENSE-BSD3-THIRD-PARTY`. Our additions
-are dual-licensed (AGPL-3.0-or-later or commercial) as above.
+`LICENSE-BSD3-THIRD-PARTY`, `jxl-encoder/LICENSE-BSD3-THIRD-PARTY`, and
+`jxl-encoder-simd/LICENSE-BSD3-THIRD-PARTY`. Our additions are
+dual-licensed under the terms above.
 
 ## Part of the Imazen Ecosystem
 

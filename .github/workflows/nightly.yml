@@ -29,6 +29,7 @@ env:
 jobs:
   zenjxl-regression-gate:
     name: Zenjxl regression gate (W44-202 baseline lock)
+    if: github.repository_owner == 'imazen'
     runs-on: ubuntu-latest
     # 30 min budget: the 12-cell test runs in ~10s on the 7950X reference;
     # on GitHub-hosted ubuntu-latest (~3-4x slower) expect ~40-60s. The
@@ -212,6 +213,7 @@ jobs:
 
   encoder-fuzz:
     name: Encoder admission and streaming fuzz
+    if: github.repository_owner == 'imazen'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -266,6 +268,7 @@ jobs:
 
   exhaustive-contracts:
     name: Exhaustive CI contracts (daily)
+    if: github.repository_owner == 'imazen'
     uses: ./.github/workflows/ci.yml
     with:
       contracts: true
