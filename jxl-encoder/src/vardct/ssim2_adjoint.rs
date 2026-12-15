@@ -7399,28 +7399,29 @@ mod tests {
         let mut gb2 = vec![0.0f32; n];
         let mut curv2 = MultiScaleCurv::new(w, h, sref.scales.len());
 
-        // Test normalized gradient-aligned directional derivatives across X, Y, B.
+        // Test gradient-aligned directional derivatives across X, Y, B.
+        // Scale by the largest component so eps is the peak pixel step. Unit L2
+        // normalization spreads the step across the image and loses the small
+        // changes to rounding in the f32 color transforms and pyramid.
         let mut max_rel = 0.0f64;
         for c in 0..3 {
-            let mut dir = vec![0.0f32; n];
-            let g_norm = g_all[c]
+            let gradient = g_all[c];
+            let peak = gradient
                 .iter()
-                .map(|&v| (v as f64) * (v as f64))
-                .sum::<f64>()
-                .sqrt()
+                .map(|v| v.abs())
+                .fold(0.0f32, f32::max)
                 .max(1e-12);
-            let mut dot_an = 0.0f64;
-            for i in 0..n {
-                let v = (g_all[c][i] as f64 / g_norm) as f32;
-                dir[i] = v;
-                dot_an += g_all[c][i] as f64 * v as f64;
-            }
             for &eps in &[5e-5f32, 2e-4f32] {
                 let mut p_plus = rec_xyb.clone();
                 let mut p_minus = rec_xyb.clone();
+                let mut projected_change = 0.0f64;
                 for i in 0..n {
-                    p_plus[c][i] += eps * dir[i];
-                    p_minus[c][i] -= eps * dir[i];
+                    let step = eps * (gradient[i] / peak);
+                    p_plus[c][i] += step;
+                    p_minus[c][i] -= step;
+                    // Project onto the chord actually represented by the f32 endpoints.
+                    projected_change += f64::from(gradient[i])
+                        * (f64::from(p_plus[c][i]) - f64::from(p_minus[c][i]));
                 }
                 let (_, wp) = sref.eval_and_xyb_grad(
                     [&p_plus[0], &p_plus[1], &p_plus[2]],
@@ -7442,7 +7443,9 @@ mod tests {
                     &mut curv2,
                     &mut sc,
                 );
-                let dot_fd = (wp - wm) / (2.0 * eps as f64);
+                let span = 2.0 * f64::from(eps);
+                let dot_an = projected_change / span;
+                let dot_fd = (wp - wm) / span;
                 let rel = (dot_an - dot_fd).abs() / dot_fd.abs().max(1e-6);
                 std::eprintln!(
                     "256x256 ch={c} eps={eps:.0e}: an={dot_an:.6e} fd={dot_fd:.6e} rel={rel:.4e}"
