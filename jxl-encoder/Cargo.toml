@@ -37,11 +37,11 @@ zenpixels-convert = { version = ">=0.6.0, <0.7.0", default-features = false }
 once_cell = { version = "1.21.4", default-features = false, features = ["race", "alloc"] }
 hashbrown = { version = "0.17.1", default-features = false, features = ["default-hasher"] }
 # W44-192: strategy_def! proc-macro for declarative gate registries.
-jxl_encoder_macros = { package = "jxl-encoder-macros", version = "0.5.0", path = "../jxl-encoder-macros" }
+jxl_encoder_macros = { package = "jxl-encoder-macros", version = "0.4.0", path = "../jxl-encoder-macros" }
 whereat = { version = "0.1.5"}
 bytemuck = { version = "1.25.0", features = ["derive", "extern_crate_alloc"] }
 thiserror = { version = "2.0.18", default-features = false }
-jxl_simd = { package = "jxl-encoder-simd", version = "0.5.0", path = "../jxl-encoder-simd", default-features = false }
+jxl_simd = { package = "jxl-encoder-simd", version = "0.4.0", path = "../jxl-encoder-simd", default-features = false }
 # Kept in lockstep with jxl-encoder-simd's magetypes 0.9.27 floor (see that
 # crate's Cargo.toml comment) — archmage and magetypes ship from the same
 # monorepo and are always released together.
@@ -71,29 +71,8 @@ butteraugli = { version = "0.10.0", optional = true }
 imgref = { version = "1.12.3", optional = true }
 rgb = { version = "0.8.53", optional = true }
 fast-ssim2 = { version = "0.10.1", features = ["imgref"], optional = true }
-# diffmap-RD worktree (2026-07-18): custom-profiles enables mounting arbitrary
-# bakes (ZensimProfile::Custom) + DiffmapWeighting::ModelSensitivity for the
-# model-map RD experiment. Worktree-only — do not land on main without review.
-# 23shot-sota944 (2026-08-05): feature-regime-v2 enables the canonical folded
-# 720/924/944 extraction entries the folded-class loop score route calls
-# (compute_folded720_append2_features + siblings). Compile-time only for the
-# 372-class paths (substrate-probe gated).
-zensim = { version = "0.3.0", optional = true, features = ["custom-profiles", "feature-regime-v2"] }
-# Match zensim's runtime type; candidate inference stays on BakeScorer.
-zenpredict = { version = "0.2.0", optional = true }
 serde_json = { version = "1.0.150", optional = true }
 sha2 = { version = "0.11.0", optional = true }
-# zensim-fork Phase 3 (2026-05-25): GPU zensim backend for the perceptual
-# quantization loop (RFC `docs/RFC_ZENSIM_FORK_PLAN.md` §5). Opt-in via
-# the `zensim-loop-gpu` cargo feature; requires CUDA runtime at build +
-# load time. Path-patched in the workspace `[patch.crates-io]` to point
-# at `~/work/zen/zenmetrics/crates/zensim-gpu` because zensim-gpu 0.0.1
-# is `publish = false`. `cubecl-types` enables the
-# `score_from_linear_planes*` helpers we wrap; `cuda` selects the
-# CudaRuntime backend at build time. The `cubecl` direct dep is already
-# pulled in optionally for `gpu-butteraugli` / `cvvdp-loop` and is
-# reused here when `zensim-loop-gpu` is enabled.
-zensim-gpu = { version = "0.0.1", default-features = false, features = ["cuda", "cubecl-types"], optional = true }
 # ISO 21496-1 wire parsing & serialization for JXL `jhgm` gain-map bundles
 # and JPEG APP2 secondary gain maps.
 zenmeta = { version = ">=0.1.0, <0.2.0", default-features = false, features = ["gainmap"], optional = true }
@@ -104,35 +83,7 @@ linear-srgb = { version = "0.6.13", default-features = false, features = ["trans
 # `default-features = false` + minimal features so production builds
 # don't pull serde/postcard transitively unless the feature is enabled.
 serde = { version = "1.0", default-features = false, features = ["derive", "alloc"], optional = true }
-postcard = { version = "1.1.3", default-features = false, features = ["use-std"], optional = true }
-# W44-phase3-B1: GPU butteraugli backend (CUDA via CubeCL). Opt-in via the
-# `gpu-butteraugli` cargo feature; requires CUDA runtime at build + load
-# time. Revision-pinned in the workspace `[patch.crates-io]` because
-# butteraugli-gpu 0.0.1 is `publish = false`. CubeCL is pulled in as a direct dep so the
-# `CudaRuntime` type is reachable from the backend module.
-butteraugli-gpu = { version = "0.0.1", default-features = false, features = ["cuda", "cubecl-types", "internals"], optional = true }
-# Match the CubeCL revision in the pinned zenmetrics GPU dependencies so
-# their Runtime and CudaRuntime types have the same Cargo identity.
-cubecl = { package = "zenforks-cubecl", git = "https://github.com/imazen/zenforks-cubecl", rev = "9084240103f9104719f56bd27b8f9f614d5a1d12", default-features = false, features = ["std", "cuda"], optional = true }
-# cvvdp-fork Phase 3: GPU CVVDP backend for the perceptual quantization
-# loop (RFC `docs/RFC_CVVDP_FORK.md` §2.1, Phase 3 brief
-# `docs/RFC_CVVDP_PHASE3_BRIEF.md`). Opt-in via the `cvvdp-loop` cargo
-# feature; requires CUDA runtime at build + load time. Revision-pinned in
-# the workspace `[patch.crates-io]`. `cubecl-types` enables the
-# `score_from_linear_planes*` helpers we wrap; `cuda` selects the
-# CudaRuntime backend at build time. The `cubecl` direct dep is already
-# pulled in optionally for `gpu-butteraugli` and is reused here when
-# `cvvdp-loop` is enabled.
-cvvdp-gpu = { version = "0.0.1", default-features = false, features = ["cuda", "cubecl-types"], optional = true }
-# cvvdp-fork Phase 5 (2026-05-24): CPU CVVDP backend for the perceptual
-# quantization loop. Opt-in via the `cvvdp-loop-cpu` cargo feature.
-# Pure-Rust CPU port with safe runtime-dispatched SIMD; no CUDA. 2026-05-27:
-# zenmetrics renamed the crate `cvvdp-cpu` → package `cvvdp` (dir + package);
-# keep the jxl-encoder dep NAME `cvvdp-cpu` (so `dep:cvvdp` +
-# `cvvdp_cpu::` source are unchanged) via `package = "cvvdp"`. Default
-# features include `std` + `parallel` for the rayon-backed per-band fan-out
-# (matches the buttloop's rayon usage). Published cvvdp 0.1.0 replaces the
-# former immutable git source pin.
+postcard = { version = "1.1.3", default-features = false, features = ["use-std"], optional = true }# Published CPU CVVDP for the AdaptiveRdo polish veto.
 cvvdp = { version = "0.1.0", default-features = false, features = ["std", "parallel"], optional = true }
 
 [features]
@@ -173,54 +124,6 @@ debug-rect = []
 rate-control = ["dep:zensim-decoder", "dep:butteraugli", "dep:imgref", "dep:rgb"]
 # Butteraugli quantization loop: iteratively refines quant field using butteraugli distmap.
 butteraugli-loop = ["dep:butteraugli", "dep:imgref", "dep:rgb"]
-# W44-phase3-B1: GPU butteraugli backend for the buttloop. Implies
-# `butteraugli-loop` (the trait surface lives there). Opt-in only — when
-# enabled the caller still has to set `LossyConfig::with_gpu_butteraugli(true)`
-# AND CUDA must be present at runtime; otherwise the buttloop silently
-# falls back to the CPU backend.
-gpu-butteraugli = ["butteraugli-loop", "dep:butteraugli-gpu", "dep:cubecl"]
-# cvvdp-fork Phase 3: GPU CVVDP backend for the quantization loop.
-# Implies `butteraugli-loop` (the `PerceptualBackend` trait surface lives
-# there). Opt-in only — when enabled the caller still has to set
-# `LossyConfig::with_cvvdp_loop(Some(true))` AND CUDA must be present at
-# runtime; otherwise the buttloop silently falls back to the CPU
-# butteraugli backend (same defense-in-depth as `gpu-butteraugli`). See
-# RFC `docs/RFC_CVVDP_FORK.md` §2.1 + Phase 3 brief in `docs/`.
-#
-# Phase 3 ships the backend impl only — the buttloop body still consumes
-# butteraugli; Phase 4 will plumb the cvvdp signal into the per-iter
-# compare. Hash-locks stay byte-identical when this feature is OFF AND
-# when ON-but-no-caller-opts-in (`LossyConfig::cvvdp_loop` defaults
-# `None` ≡ "use butteraugli").
-cvvdp-loop = ["butteraugli-loop", "dep:cvvdp-gpu", "dep:cubecl"]
-# cvvdp-fork Phase 5 (2026-05-24): CPU CVVDP backend for the quantization
-# loop. Implies `cvvdp-loop` (shares the `PerceptualBackend` trait surface
-# + the per-distance JOD target table from Phase 4). Opt-in only — when
-# enabled the caller still has to set `LossyConfig::with_cvvdp_loop(Some(true))`
-# AND (when both backends are compiled in) either
-# `LossyConfig::with_cvvdp_use_cpu(Some(true))` OR a CUDA-init failure on
-# the GPU backend will trigger the CPU fallback. Default backend when
-# both are compiled remains **GPU** (Agent A's CPU port honest-stopped at
-# 4.4× off the SIMD floor, measured ~10× slower than cvvdp-gpu warm-ref);
-# the CPU backend exists for hosts without CUDA AND for callers who
-# explicitly opt in for deterministic-to-1e-4-JOD parity vs pycvvdp v0.5.4
-# goldens. See RFC `docs/RFC_CVVDP_FORK.md` §4 Phase 5 + Phase 5 brief.
-#
-# Hash-locks stay byte-identical when this feature is OFF AND when ON-but-
-# no-caller-opts-in. The CPU backend is reachable only via the explicit
-# `with_cvvdp_loop(Some(true))` opt-in, same as the GPU backend.
-cvvdp-loop-cpu = ["cvvdp-loop", "dep:cvvdp"]
-# cvvdp-fork Phase 8d (2026-05-25): post-convergence bytes-tighten exit
-# pass on the cvvdp loop. After the inner seed loop converges qac to hit
-# the cvvdp metric target, run a batched multiplicative bump pass that
-# loosens qac while the score still satisfies `target + epsilon`. Gives
-# back bytes the converged state had headroom for. Opt-in via the
-# `with_cvvdp_bytes_tighten(Some(true))` API; default `None` resolves to
-# true ONLY when both the feature is compiled AND `cvvdp_loop` is active.
-# Implies `cvvdp-loop` (the pass only runs on the cvvdp dispatch path —
-# tightening the butteraugli loop is a documented anti-pattern, see
-# `docs/RFC_CVVDP_PHASE8_PARETO_TARGETING.md` §3.3).
-cvvdp-loop-tighten = ["cvvdp-loop"]
 # Standalone SSIM2 quantization-loop refinement (predates the multi-metric
 # PerceptualBackend and is NOT a PerceptualMetric variant): extra quant-field
 # iterations scored with fast-ssim2, driven via
@@ -234,25 +137,6 @@ ssim2-loop = ["butteraugli-loop", "dep:fast-ssim2", "dep:imgref"]
 adaptive-rdo = ["std", "ssim2-loop", "__internal_recon_hook"]
 adaptive-rdo-cvvdp = ["adaptive-rdo", "dep:cvvdp"]
 adaptive-rdo-polish = ["adaptive-rdo-cvvdp"]
-zensim-loop = ["butteraugli-loop", "dep:zensim", "dep:zenpredict", "dep:serde", "dep:serde_json", "dep:sha2"]
-# zensim-fork Phase 3 (2026-05-25): GPU zensim backend for the perceptual
-# quantization loop. Implies `butteraugli-loop` (the `PerceptualBackend`
-# trait surface lives there). Opt-in only — when enabled the caller still
-# has to set
-# `LossyConfig::with_perceptual_metric(PerceptualMetric::Zensim)` AND
-# CUDA must be present at runtime; otherwise the buttloop silently falls
-# back to the CPU zensim backend (if `zensim-loop` is also compiled)
-# else the CPU butteraugli backend. See RFC
-# `docs/RFC_ZENSIM_FORK_PLAN.md` §5 + RFC `docs/RFC_ZENSIM_BUTTLOOP_AUDIT.md`
-# §3.1 (Phase 1 zensim-gpu surface that this wraps).
-#
-# Phase 3 ships the backend impl + dispatch only — the buttloop body
-# still consumes butteraugli-direction targets; Phase 4 will plumb the
-# zensim signal through `run_buttloop` via `vardct/zensim_targets.rs`.
-# Hash-locks stay byte-identical when this feature is OFF AND when
-# ON-but-no-caller-opts-in (`LossyConfig::perceptual_metric` defaults
-# to `PerceptualMetric::Butteraugli`).
-zensim-loop-gpu = ["butteraugli-loop", "dep:zensim-gpu", "dep:cubecl"]
 # Convenience encode functions that accept imgref::ImgRef with typed pixel formats.
 convenience = ["dep:imgref", "dep:rgb"]
 jpeg-reencoding = ["dep:zenjpeg", "dep:brotli", "brotli-metadata", "hdr-gainmap"]
@@ -486,7 +370,6 @@ zenbench = "0.1.12"
 # (used by `tests/nonfinite_xyb_repro.rs` to exercise scalar / SSE / AVX2 / etc.
 # fallback paths on the trigger fixtures).
 archmage = { version = "0.9.33", default-features = false, features = ["macros", "std"] }
-# cvvdp-gpu is an optional dependency behind the `cvvdp-loop` feature (GPU examples declare required-features).
 
 # codec-corpus uses fd-lock which doesn't compile on WASM
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
@@ -1762,138 +1645,6 @@ name = "w44_172_dc_tree_e8_predictor_set_ab"
 path = "examples/w44_172_dc_tree_e8_predictor_set_ab.rs"
 required-features = ["__expert", "parallel", "butteraugli-loop", "ssim2-loop"]
 
-# W44-phase3-B1: paired GPU vs CPU butteraugli backend A/B bench.
-# Single-threaded. Requires the `gpu-butteraugli` feature (which pulls in
-# butteraugli-gpu + cubecl-cuda) AND CUDA at /usr/local/cuda. CPU column
-# is the production default; GPU column opts in via
-# LossyConfig::with_gpu_butteraugli(true). Per-cell columns: bytes, wall
-# time, butteraugli, SSIM2, and the relative deltas.
-[[example]]
-name = "w44_phase3_b1_gpu_buttloop_ab"
-path = "examples/w44_phase3_b1_gpu_buttloop_ab.rs"
-required-features = ["gpu-butteraugli", "butteraugli-loop", "ssim2-loop", "parallel", "__expert"]
-
-# W44-phase3-B4: same 6-cell A/B as B1, re-run with the new
-# `set_reference_from_linear_planes` API wired into the GPU backend.
-# Identical source (no code change in the bench); the difference is at
-# the butteraugli-gpu API boundary — the bench uses the same
-# `LossyConfig::with_gpu_butteraugli(true)` toggle. Output path defaults
-# to the B4 TSV.
-[[example]]
-name = "w44_phase3_b4_gpu_linear_planes_ab"
-path = "examples/w44_phase3_b4_gpu_linear_planes_ab.rs"
-required-features = ["gpu-butteraugli", "butteraugli-loop", "ssim2-loop", "parallel", "__expert"]
-
-# W44-phase3-B5: wider 38-cell sweep of GPU butteraugli vs CPU baseline,
-# spanning 0.26-5.62 MP × e8/e9 × {0.5, 1.0, 2.0, 4.0, 5.0} × CID22/CLIC/gb82-sc.
-# Decides whether to default-flip `gpu-butteraugli` ON based on (a) zero >3% wall
-# regressions, (b) median speedup ≥ 1.05×, (c) bytes within ±0.5%, (d) ssim2
-# within ±0.5.
-[[example]]
-name = "w44_phase3_b5_gpu_wider_sweep"
-path = "examples/w44_phase3_b5_gpu_wider_sweep.rs"
-required-features = ["gpu-butteraugli", "butteraugli-loop", "ssim2-loop", "parallel", "__expert"]
-
-# W44-PHASE3-B5b: divergence-detector validation on the same 38-cell wider
-# sweep. Three modes per cell: CPU baseline, GPU without detector, GPU with
-# detector (env JXL_W44_PHASE3_B5B_DETECTOR=1). Acceptance: detector
-# triggers on 2/38 B5 divergent cells, does NOT trigger on the other 36,
-# bytes within ±0.5% on all 38 vs CPU, wall overhead ≤ +1.5% median.
-[[example]]
-name = "w44_phase3_b5b_divergence_detector_ab"
-path = "examples/w44_phase3_b5b_divergence_detector_ab.rs"
-required-features = ["gpu-butteraugli", "butteraugli-loop", "ssim2-loop", "parallel", "__expert"]
-
-# cvvdp-vs-buttloop tracking baseline (RFC `docs/RFC_CVVDP_FORK.md` §5).
-# Populates `benchmarks/cvvdp_vs_buttloop_tracking_<DATE>.tsv` with one row
-# per (image, distance, effort) using the existing butteraugli-default
-# encoder (`backend=B`). Scores every available perceptual metric
-# (butter_cpu / butter_gpu / cvvdp_gpu / ssim2). Requires CUDA at
-# /usr/local/cuda for the GPU metric columns; pass `--no-gpu-butter`
-# and/or `--no-cvvdp-gpu` to skip on CUDA-less hosts.
-[[example]]
-name = "cvvdp_track_baseline"
-path = "examples/cvvdp_track_baseline.rs"
-# Phase 6 (2026-05-24): added cvvdp-loop + cvvdp-loop-cpu so the
-# --backend {C_GPU,C_CPU} dispatch can actually wire the cvvdp backends.
-# The B and B_GPU paths don't need them but the example imports the
-# api setters under feature = "butteraugli-loop" only, so the extra
-# features are required-features-additive (no source #[cfg]).
-# Phase 8f (2026-05-25): added cvvdp-loop-tighten so `--backend C_GPU_v4`
-# can engage the Phase 8d tighten exit pass. C_GPU_v4 is the full
-# Phase 8c+8d+8g stack (the cvvdp-fork's shipped production default
-# when the cargo features are compiled in).
-# zensim-fork Phase 6 (2026-05-25): added zensim-loop + zensim-loop-gpu so
-# `--backend {Z_CPU, Z_GPU}` can wire the zensim backends. Same
-# additive-feature pattern as cvvdp — the example never #[cfg]s on
-# zensim-loop directly; the api dispatch handles silent fallback.
-required-features = ["gpu-butteraugli", "butteraugli-loop", "cvvdp-loop", "cvvdp-loop-cpu", "cvvdp-loop-tighten", "zensim-loop", "zensim-loop-gpu", "ssim2-loop", "parallel"]
-
-# Phase 2 display-config backfill (2026-05-26): re-score the per-cell
-# tracking corpus under each DisplayConfig so the Phase 1 heuristic
-# multipliers in vardct/cvvdp_targets.rs can be replaced with measured
-# per-distance tables. Encodes ONCE per (image, distance, effort) and
-# scores 3× per cell (one per DisplayConfig). Reads
-# benchmarks/cvvdp_vs_buttloop_tracking_2026-05-24.tsv to enumerate
-# cells.
-[[example]]
-name = "cvvdp_display_reseed"
-path = "examples/cvvdp_display_reseed.rs"
-required-features = ["__expert", "butteraugli-loop", "cvvdp-loop", "ssim2-loop", "parallel"]
-
-# Phase 2 multi-decoder spot-check (acceptance gate k): 3 cells × 3
-# DisplayConfigs × 3 decoders (jxl-oxide, djxl, jxl-rs) = 27 PASS
-# checks required.
-[[example]]
-name = "cvvdp_display_phase2_spotcheck"
-path = "examples/cvvdp_display_phase2_spotcheck.rs"
-required-features = ["__expert", "butteraugli-loop", "cvvdp-loop", "ssim2-loop", "parallel"]
-
-# cvvdp-fork Phase 6 (2026-05-24) multi-decoder spot-check (acceptance
-# gate (e)): encodes 20 cells with C_GPU and C_CPU at e8 d∈{1.0, 3.0}
-# and pipes each output through jxl-oxide + djxl + jxl-rs.
-[[example]]
-name = "cvvdp_phase6_decoder_spotcheck"
-path = "examples/cvvdp_phase6_decoder_spotcheck.rs"
-required-features = ["__expert", "butteraugli-loop", "cvvdp-loop", "cvvdp-loop-cpu", "ssim2-loop", "parallel"]
-
-# cvvdp-fork Phase 8f (2026-05-25) multi-decoder spot-check on the
-# C_GPU_v4 shipped stack (cvvdp-loop + bytes-tighten + Phase 8g
-# k_tile_norm=0.16). 10 cells × 3 decoders = 30 PASS checks required.
-[[example]]
-name = "cvvdp_phase8f_decoder_spotcheck"
-path = "examples/cvvdp_phase8f_decoder_spotcheck.rs"
-required-features = ["__expert", "butteraugli-loop", "cvvdp-loop", "cvvdp-loop-tighten", "ssim2-loop", "parallel"]
-
-# zensim-fork Phase 6 (2026-05-25) multi-decoder spot-check on the
-# Z_GPU + Z_CPU shipped backends (zensim-loop + zensim-loop-gpu +
-# Phase 4 per-distance calibration). 10 cells × 3 decoders = 30 PASS
-# checks required per acceptance gate (e).
-[[example]]
-name = "zensim_phase6_decoder_spotcheck"
-path = "examples/zensim_phase6_decoder_spotcheck.rs"
-required-features = ["__expert", "butteraugli-loop", "zensim-loop", "zensim-loop-gpu", "ssim2-loop", "parallel"]
-
-# cvvdp-fork Phase 4 (2026-05-24): 20-cell smoke bench producing the
-# `benchmarks/cvvdp_loop_smoke_<DATE>.tsv` file per the Phase 4 brief
-# Step 5. Self-contained synthetic fixtures (no codec-corpus dep);
-# silent-fallback to butteraugli when CUDA is missing.
-[[example]]
-name = "cvvdp_loop_smoke_bench"
-path = "examples/cvvdp_loop_smoke_bench.rs"
-required-features = ["__expert", "butteraugli-loop", "cvvdp-loop", "ssim2-loop", "parallel"]
-
-# zensim-fork Phase 4 (2026-05-25): calibration-seed generator. Encodes
-# a small held-out corpus with butteraugli-default at each distance,
-# decodes via jxl-oxide, scores with zensim::Zensim, and emits a TSV
-# that scripts/zensim_calibration_seed.py consumes to produce the
-# Rust array snippet for vardct/zensim_targets.rs. See the example
-# module docs for full methodology.
-[[example]]
-name = "zensim_calibration_seed"
-path = "examples/zensim_calibration_seed.rs"
-required-features = ["__expert", "butteraugli-loop", "cvvdp-loop", "zensim-loop", "ssim2-loop", "parallel"]
-
 # Diffmap RD harness (#38, 2026-05-27): encode a corpus with a chosen
 # perceptual-loop metric/diffmap, save decoded outputs + manifest for the
 # external independent panel (zen-metrics compare). `--metric cvvdp` needs
@@ -1910,137 +1661,6 @@ path = "examples/libjxl_header_split.rs"
 [[example]]
 name = "q2d_probe"
 path = "examples/q2d_probe.rs"
-
-[[example]]
-name = "zensim_diffmap_rd"
-path = "examples/zensim_diffmap_rd.rs"
-required-features = ["__expert", "butteraugli-loop", "zensim-loop", "ssim2-loop", "parallel"]
-
-# C3b (zensim task #67): env-gated attr-steering smoke test — its own
-# integration binary so the env mutation cannot race other tests.
-[[test]]
-name = "zensim_attr_smoke"
-path = "tests/zensim_attr_smoke.rs"
-required-features = ["butteraugli-loop", "zensim-loop", "parallel"]
-
-[[test]]
-name = "zensim_h_arms_smoke"
-path = "tests/zensim_h_arms_smoke.rs"
-required-features = ["butteraugli-loop", "zensim-loop", "parallel"]
-
-# zensim-fork Phase 4 (2026-05-25): 20-cell smoke bench mirroring
-# `cvvdp_loop_smoke_bench`. Encodes 5 synthetic fixtures × 4 distances
-# × 2 backends (B + Z_CPU) and writes a TSV in the tracking schema.
-[[example]]
-name = "zensim_loop_smoke_bench"
-path = "examples/zensim_loop_smoke_bench.rs"
-required-features = ["__expert", "butteraugli-loop", "zensim-loop", "ssim2-loop", "parallel"]
-
-# Config-over-flags Phase 1 (2026-08-31,
-# ~/work/zen-workspace/CONFIG_OVER_FLAGS_2026-08-31.md): byte-identity harness
-# for the zensim loop's configuration surface. NO hash lock covers that loop
-# (it needs `zensim-loop` AND an explicit `PerceptualMetric::Zensim` opt-in), so
-# the locks can only prove the absence of collateral damage — this prints a
-# per-cell SHA256 over a real corpus and is the direct evidence that a config
-# refactor moved zero bytes. Driver: `scripts/zensim-loop-eff/byte_identity_matrix.sh`.
-[[example]]
-name = "zensim_config_byte_identity"
-path = "examples/zensim_config_byte_identity.rs"
-required-features = ["zensim-loop"]
-
-# cvvdp-fork Phase 8b (2026-05-25): diffmap distribution capture
-# harness. Encodes 5 fixtures × 4 distances with both butteraugli + cvvdp
-# loops, dumping per-iter diffmap stats via the
-# `JXL_PHASE8B_DIFFMAP_DUMP` env hook in the backends. Output: scale
-# ratio TSV that seeds Phase 8c's `CVVDP_DIFFMAP_RENORM_SCALE` constant.
-[[example]]
-name = "cvvdp_phase8b_diffmap_distribution"
-path = "examples/cvvdp_phase8b_diffmap_distribution.rs"
-required-features = ["__expert", "butteraugli-loop", "cvvdp-loop", "ssim2-loop", "parallel"]
-
-# cvvdp-fork Phase 8c (2026-05-25): Pareto re-bench validating the
-# diffmap renormalization (scale 0.660). Encodes 5 fixtures × 4 distances
-# × 2 backends (B baseline + C_GPU_v2 post-renorm), scores each with
-# butteraugli + cvvdp-gpu + SSIMULACRA2 via jxl-oxide decode. Output
-# matches Phase 6 TSV schema for direct ingestion by
-# `scripts/cvvdp_pareto_diagnosis.py`.
-[[example]]
-name = "cvvdp_phase8c_pareto_rebench"
-path = "examples/cvvdp_phase8c_pareto_rebench.rs"
-required-features = ["__expert", "butteraugli-loop", "cvvdp-loop", "ssim2-loop", "parallel"]
-
-# cvvdp-fork Phase 8d (2026-05-25): Pareto re-bench with the bytes-tighten
-# exit pass active. 5 fixtures × 4 distances × 3 backends (B baseline +
-# C_GPU_v2 renorm-only + C_GPU_v3 renorm+tighten), scored via butteraugli
-# + cvvdp-gpu + SSIMULACRA2 through jxl-oxide. Output matches the Phase
-# 8c TSV schema; the new `C_GPU_v3` backend tag is independently
-# aggregated by `scripts/cvvdp_pareto_diagnosis.py`.
-[[example]]
-name = "cvvdp_phase8d_pareto_rebench"
-path = "examples/cvvdp_phase8d_pareto_rebench.rs"
-required-features = [
-    "__expert",
-    "butteraugli-loop",
-    "cvvdp-loop",
-    "cvvdp-loop-tighten",
-    "ssim2-loop",
-    "parallel",
-]
-
-# cvvdp-fork Phase 8d (2026-05-25): multi-decoder roundtrip spot-check
-# for the bytes-tighten exit pass. 6 cells × jxl-oxide + djxl + jxl-rs.
-# Hard acceptance gate (f): ANY decoder failure → revert.
-[[example]]
-name = "cvvdp_phase8d_decoder_roundtrip"
-path = "examples/cvvdp_phase8d_decoder_roundtrip.rs"
-required-features = [
-    "__expert",
-    "butteraugli-loop",
-    "cvvdp-loop",
-    "cvvdp-loop-tighten",
-    "parallel",
-]
-
-# cvvdp-fork Phase 8g (2026-05-25): per-block tile_dist distribution
-# capture for Intervention B per-block reducer constants refit.
-# Uses `JXL_PHASE8G_TILE_DIST_DUMP` env hook
-# (`maybe_dump_tile_dist_stats_phase8g` in `vardct/perceptual_loop.rs`)
-# to record per-iter tile_dist distribution + bad-block rate per backend.
-# Output: `benchmarks/cvvdp_block_signal_distribution_<DATE>.tsv`.
-[[example]]
-name = "cvvdp_phase8g_tile_dist_capture"
-path = "examples/cvvdp_phase8g_tile_dist_capture.rs"
-required-features = [
-    "__expert",
-    "butteraugli-loop",
-    "cvvdp-loop",
-    "ssim2-loop",
-    "parallel",
-]
-
-# cvvdp-fork Phase 8g Pareto re-bench. Mirror of phase8d_pareto_rebench
-# but emits C_GPU_v4 backend tag for the per-block constants refit run.
-[[example]]
-name = "cvvdp_phase8g_pareto_rebench"
-path = "examples/cvvdp_phase8g_pareto_rebench.rs"
-required-features = [
-    "__expert",
-    "butteraugli-loop",
-    "cvvdp-loop",
-    "ssim2-loop",
-    "parallel",
-]
-
-# cvvdp-fork Phase 5 (2026-05-24): 10-cell A/B bench comparing CPU
-# vs GPU CVVDP backends in the buttloop. Self-contained synthetic
-# fixtures; tolerates missing CUDA (falls back through
-# construct_backend's dispatch chain). Output:
-# `benchmarks/cvvdp_cpu_vs_gpu_buttloop_<DATE>.tsv`. Run via
-# `cargo run --release -p jxl-encoder --features '__expert butteraugli-loop cvvdp-loop cvvdp-loop-cpu ssim2-loop parallel' --example cvvdp_cpu_vs_gpu_bench`.
-[[example]]
-name = "cvvdp_cpu_vs_gpu_bench"
-path = "examples/cvvdp_cpu_vs_gpu_bench.rs"
-required-features = ["__expert", "butteraugli-loop", "cvvdp-loop-cpu", "ssim2-loop", "parallel"]
 
 # W44-175: parallel `transform_and_quantize_into` (buttloop per-iter group
 # fan-out) + parallel `find_best_split_variable` (DC tree property scan).
@@ -3241,19 +2861,6 @@ required-features = ["parallel", "butteraugli-loop", "ssim2-loop", "__expert"]
 
 [lints]
 workspace = true
-
-# cvvdp-fork Phase 8g (2026-05-25): smoke encoder for multi-decoder
-# spot-check (3 cells × 3 decoders). Output JXL files at /tmp/p8g_check_*.jxl
-# verified via jxl-oxide (in-process), jxl-rs (in-process), and djxl (CLI).
-[[example]]
-name = "cvvdp_phase8g_smoke_encode"
-path = "examples/cvvdp_phase8g_smoke_encode.rs"
-required-features = [
-    "__expert",
-    "butteraugli-loop",
-    "cvvdp-loop",
-    "parallel",
-]
 
 # Diagnostic: extract & parse the JBRD box from a JXL file (typically cjxl
 # output) and dump per-scan reset_points / extra_zero_runs counts. Standalone

@@ -7,7 +7,7 @@ name: CI
 #       2. `linux-x64` (unit tests, doctests, core roundtrips, fast contracts)
 #       3. `linux-arm64` (aarch64 clippy, unit tests, NEON parity, core roundtrips)
 #   - `/ci contracts` or nightly: +2 Linux x64 exhaustive contract workers
-#       4. `full-contracts-core` (full `it`, 15 modular observers, disabled-feature tests, MSRV, zensim-loop, WASM release)
+#       4. `full-contracts-core` (full `it`, 15 modular observers, disabled-feature tests, MSRV, psy-loop, adaptive-rdo-polish, saliency, WASM release)
 #       5. `full-contracts-matrix` (alpha, geometry, color, CLI/trybuild contracts)
 #   - `v*` release tags, `/ci full`, `run-ci-full` label: +4 cross-platform workers
 #       6-8. `release-platforms` (macOS ARM64, Windows ARM64, Windows x64)
@@ -28,7 +28,7 @@ on:
         type: string
         default: ""
       contracts:
-        description: "Run exhaustive Linux contract suites, MSRV, and zensim-loop"
+        description: "Run exhaustive Linux contract suites, MSRV, and psy-loop, adaptive-rdo-polish, saliency"
         required: false
         type: boolean
         default: false
@@ -50,7 +50,7 @@ on:
         type: string
         default: ""
       contracts:
-        description: "Run exhaustive Linux contract suites, MSRV, and zensim-loop"
+        description: "Run exhaustive Linux contract suites, MSRV, and psy-loop, adaptive-rdo-polish, saliency"
         required: false
         type: boolean
         default: false
@@ -263,7 +263,7 @@ jobs:
   # Reuses `v4-linux-x64` warm cache (`save-if: false`) to prevent cache thrash.
   # ==========================================================================
   full-contracts-core:
-    name: Full contracts (core, MSRV, zensim)
+    name: Full contracts (core, MSRV, perceptual loop)
     if: >-
       github.repository_owner == 'imazen' && (
         startsWith(github.ref, 'refs/tags/v') ||
@@ -322,10 +322,10 @@ jobs:
           cargo test --locked --release -p jxl-encoder --no-default-features --features __expert,jpeg-reencoding,chroma-subsampling --lib api::cms::
           cargo test --locked --release -p jxl-encoder --no-default-features --features std,rate-control,__expert --test rate_control_feature_contract
 
-      - name: Zensim-loop clippy and attribution smoke
+      - name: Perceptual-loop Clippy and integration tests
         run: |
-          cargo clippy --locked --workspace --all-targets --features zensim-loop -- -D warnings
-          cargo test --release --locked -p jxl-encoder --features zensim-loop,parallel --test zensim_attr_smoke --test zensim_h_arms_smoke -- --test-threads=1
+          cargo clippy --locked --workspace --all-targets --features psy-loop,adaptive-rdo-polish,saliency -- -D warnings
+          cargo test --release --locked -p jxl-encoder --features psy-loop,adaptive-rdo-polish,saliency,parallel --test psy_loop -- --test-threads=1
 
       - name: Tuning runner unit tests, debug-assert guards, MSRV, and WASM release builds
         env:

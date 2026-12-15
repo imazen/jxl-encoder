@@ -248,11 +248,7 @@ fn parse_sections(bytes: &[u8]) -> Option<Sections> {
     };
 
     let mut frame_idx: usize = 0;
-    loop {
-        let frame_header = match FrameHeader::parse(&mut bitstream, &image_header) {
-            Ok(h) => h,
-            Err(_) => break,
-        };
+    while let Ok(frame_header) = FrameHeader::parse(&mut bitstream, &image_header) {
         let toc = match Toc::parse(&mut bitstream, &frame_header) {
             Ok(t) => t,
             Err(_) => break,
@@ -394,7 +390,7 @@ fn discover_images(filter: &Option<Vec<String>>) -> Vec<ImageEntry> {
         }
     }
     if let Some(filt) = filter {
-        entries.retain(|e| filt.iter().any(|n| e.name == *n));
+        entries.retain(|e| filt.contains(&e.name));
     }
     entries
 }
@@ -444,18 +440,17 @@ fn make_reproducer(image: &str, effort: u8, distance: f32) -> String {
     )
 }
 
+type ImageData = (Vec<u8>, u32, u32, Img<Vec<RGB<f32>>>, Img<Vec<[u8; 3]>>);
+
 fn build_row(
     img: &ImageEntry,
     effort: u8,
     distance: f32,
-    rgb: &[u8],
-    w: u32,
-    h: u32,
-    orig_linear: &Img<Vec<RGB<f32>>>,
-    orig_srgb: &Img<Vec<[u8; 3]>>,
+    (rgb, w, h, orig_linear, orig_srgb): &ImageData,
     work_dir: &Path,
     git_rev: &str,
 ) -> Option<Row> {
+    let (w, h) = (*w, *h);
     let (j_bytes, j_ms) = encode_ours(rgb, w, h, distance, effort)?;
     let (c_bytes, c_ms) = encode_cjxl(&img.path, distance, effort, work_dir, &img.name)?;
     let (j_bfly, j_ssim2) = score_jxl(&j_bytes, orig_linear, orig_srgb, w, h)?;
@@ -864,16 +859,15 @@ fn main() {
     let started = Instant::now();
 
     // Cache decoded images per (image path).
-    let image_data: HashMap<String, (Vec<u8>, u32, u32, Img<Vec<RGB<f32>>>, Img<Vec<[u8; 3]>>)> =
-        images
-            .iter()
-            .filter_map(|img| {
-                let (rgb, w, h) = load_png(&img.path)?;
-                let lin = rgb_to_linear_img(&rgb, w, h);
-                let sr = rgb_to_srgb_arr3(&rgb, w, h);
-                Some((img.name.clone(), (rgb, w, h, lin, sr)))
-            })
-            .collect();
+    let image_data: HashMap<String, ImageData> = images
+        .iter()
+        .filter_map(|img| {
+            let (rgb, w, h) = load_png(&img.path)?;
+            let lin = rgb_to_linear_img(&rgb, w, h);
+            let sr = rgb_to_srgb_arr3(&rgb, w, h);
+            Some((img.name.clone(), (rgb, w, h, lin, sr)))
+        })
+        .collect();
 
     // Parallel encode. Use a Mutex on the rows map for atomic per-cell writes.
     let rows_mtx = Mutex::new(&mut existing_rows);
@@ -885,8 +879,7 @@ fn main() {
             Some(x) => x,
             None => return,
         };
-        let (rgb, w, h, lin, sr) = entry;
-        let row = match build_row(img, *e, *d, rgb, *w, *h, lin, sr, &work_dir, &git_rev) {
+        let row = match build_row(img, *e, *d, entry, &work_dir, &git_rev) {
             Some(r) => r,
             None => {
                 eprintln!("  ! cell failed: {} e{} d{}", img.name, e, d);
@@ -899,7 +892,7 @@ fn main() {
         guard.insert(key, line.trim_end().to_string());
         // Write the ledger atomically every N cells to survive crashes.
         let n = completed.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-        if n % 16 == 0 || n == total {
+        if n.is_multiple_of(16) || n == total {
             write_ledger(&args.output, &header_line, &guard);
             eprintln!(
                 "  [{}/{}] last: {} e{} d{} status={} bytes_delta={:.2}% bfly_delta={:.2}%",

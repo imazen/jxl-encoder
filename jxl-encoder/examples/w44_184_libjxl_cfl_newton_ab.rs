@@ -296,7 +296,7 @@ fn main() {
             // threads — instead, we rely on the gate test in
             // `test_resolve_cfl_newton_libjxl_parity_only_libjxl` and
             // here just check the Zenjxl byte stream looks normal.)
-            let bytes_identical_zenjxl_vs_no_w44184 = zenjxl_bytes.len() > 0; // surrogate, see meta
+            let bytes_identical_zenjxl_vs_no_w44184 = !zenjxl_bytes.is_empty(); // surrogate, see meta
 
             // Sanity check: Zenjxl vs Libjxl should differ on most cells
             // at this effort + distance (Newton parity affects cmap).

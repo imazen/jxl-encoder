@@ -245,7 +245,7 @@ mod inner {
             dec_lin_img.as_ref(),
             &ButteraugliParams::default(),
         )
-        .map(|r| r.score as f64)
+        .map(|r| r.score)
         .unwrap_or(f64::NAN);
 
         let dec_srgb: Vec<[u8; 3]> = dec_lin_interleaved
@@ -478,10 +478,10 @@ mod inner {
 
     // ── Source helpers ──────────────────────────────────────────────────────
 
+    type SourceImage = (Vec<u8>, Img<Vec<RGB<f32>>>, Img<Vec<[u8; 3]>>, u32, u32);
+
     /// Load an sRGB-u8 PNG and return (raw, linear-Img, srgb-Img, w, h).
-    fn load_source(
-        path: &Path,
-    ) -> Option<(Vec<u8>, Img<Vec<RGB<f32>>>, Img<Vec<[u8; 3]>>, u32, u32)> {
+    fn load_source(path: &Path) -> Option<SourceImage> {
         let img = image::open(path).ok()?;
         let (w, h) = (img.width(), img.height());
         let raw = img.to_rgb8().into_raw();

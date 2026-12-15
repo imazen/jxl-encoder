@@ -485,7 +485,7 @@ mod inner {
             let gab_label = if no_gab { "off" } else { "on" };
             println!(
                 "{}\t{:.2}\t{}\t{}\t{}\t{}\t\
-                 {}\t{}\t\
+                 anchor_internal_recon\t{}\t\
                  {:.6}\t{:.6}\t{:.6}\t\
                  {:.6}\t{:.6}\t{:.6}\t\
                  {:.6}\t{:.6}\t{:.6}\t\
@@ -496,7 +496,6 @@ mod inner {
                 w,
                 h,
                 gab_label,
-                "anchor_internal_recon",
                 1,
                 max_r,
                 max_g,

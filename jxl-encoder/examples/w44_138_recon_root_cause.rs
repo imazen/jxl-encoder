@@ -239,12 +239,8 @@ mod inner {
     /// Returns `(arg_x, arg_y, value)` for the location of the max-abs diff
     /// over all 3 channels. Useful for "where in the image is the bug?".
     fn arg_max_abs_xy(
-        ra: &[f32],
-        ga: &[f32],
-        ba: &[f32],
-        rb: &[f32],
-        gb: &[f32],
-        bb: &[f32],
+        [ra, ga, ba]: [&[f32]; 3],
+        [rb, gb, bb]: [&[f32]; 3],
         width: usize,
         height: usize,
     ) -> (usize, usize, f64, char) {
@@ -273,12 +269,8 @@ mod inner {
     /// Then aggregate by AC strategy.
     /// Returns: per-strategy (count, max_diff_overall, mean_of_per_block_maxes).
     fn aggregate_per_strategy(
-        ra: &[f32],
-        ga: &[f32],
-        ba: &[f32],
-        rb: &[f32],
-        gb: &[f32],
-        bb: &[f32],
+        [ra, ga, ba]: [&[f32]; 3],
+        [rb, gb, bb]: [&[f32]; 3],
         width: usize,
         height: usize,
         raw_strategy: &[u8],
@@ -526,7 +518,7 @@ mod inner {
                     max_overall - prev_max
                 };
                 let (argx, argy, argmag, argch) =
-                    arg_max_abs_xy(&r, &g, &b, &jxlrs_r, &jxlrs_g, &jxlrs_b, w, h);
+                    arg_max_abs_xy([&r, &g, &b], [&jxlrs_r, &jxlrs_g, &jxlrs_b], w, h);
                 stage_results.push(StageDiag {
                     step: step_name.to_string(),
                     ran: true,
@@ -570,12 +562,8 @@ mod inner {
         // Per-strategy aggregation of after_recon_xyb diff.
         let per_strategy = if let Some((r, g, b)) = after_recon_lin.as_ref() {
             aggregate_per_strategy(
-                r,
-                g,
-                b,
-                &jxlrs_r,
-                &jxlrs_g,
-                &jxlrs_b,
+                [r, g, b],
+                [&jxlrs_r, &jxlrs_g, &jxlrs_b],
                 w,
                 h,
                 &recon.raw_strategy,
@@ -701,7 +689,7 @@ mod inner {
                          {:.6}\t{:.6}\t{:.6}\t{:.6}\t\
                          {:.6}\t{:.6}\t{:.6}\t\
                          {:.6}\t\
-                         {}\t{}\t{}\t{:.6}\t\
+                         {}\t{}\t_\t{:.6}\t\
                          {}\t{}",
                         cell.image,
                         cell.distance,
@@ -720,7 +708,6 @@ mod inner {
                         *count as f64,
                         0,
                         0,
-                        '_',
                         f64::NAN,
                         first_nm,
                         result.bitstream_bytes,

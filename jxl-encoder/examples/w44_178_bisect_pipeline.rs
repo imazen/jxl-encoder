@@ -222,7 +222,7 @@ fn measure_cell(
             dec_lin_reg.as_ref(),
             &ButteraugliParams::default(),
         )
-        .map(|s| s.score as f64)
+        .map(|s| s.score)
         .unwrap_or(0.0);
 
         // Diff vs cjxl decoded for this region

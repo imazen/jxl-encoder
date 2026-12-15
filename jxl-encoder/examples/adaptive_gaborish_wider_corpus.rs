@@ -217,10 +217,10 @@ fn parse_args() -> (PathBuf, Option<usize>, Option<usize>) {
     let mut args = std::env::args().skip(1);
     let mut out = PathBuf::from("benchmarks/adaptive_gaborish_wider_corpus_2026-05-18.tsv");
     while let Some(a) = args.next() {
-        if a == "--out" {
-            if let Some(v) = args.next() {
-                out = PathBuf::from(v);
-            }
+        if a == "--out"
+            && let Some(v) = args.next()
+        {
+            out = PathBuf::from(v);
         }
     }
     let lim_img = std::env::var("ADAPT_GAB_LIMIT_IMAGES")
@@ -318,11 +318,11 @@ fn main() {
         for &d in DISTANCES {
             for &eff in EFFORTS {
                 for &mode in &["fixed", "adapt"] {
-                    if let Some(n) = lim_cells {
-                        if cells_written >= n {
-                            eprintln!("# cells limit hit: {}", cells_written);
-                            break 'outer;
-                        }
+                    if let Some(n) = lim_cells
+                        && cells_written >= n
+                    {
+                        eprintln!("# cells limit hit: {}", cells_written);
+                        break 'outer;
                     }
                     let key = format!("{}|{:.2}|{}|{}", src.label, d, eff, mode);
                     if seen.contains(&key) {

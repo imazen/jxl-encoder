@@ -45,9 +45,10 @@ excessive_precision = "allow"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
+unexpected_cfgs = { level = "allow", check-cfg = ['cfg(feature, values("zensim-loop", "zensim-loop-gpu", "gpu-butteraugli", "cvvdp-loop", "cvvdp-loop-cpu", "cvvdp-loop-tighten"))'] }
 
 [workspace.package]
-version = "0.5.0"
+version = "0.4.0"
 edition = "2024"
 license = "AGPL-3.0-only OR LicenseRef-Imazen-Commercial"
 repository = "https://github.com/imazen/jxl-encoder"
@@ -62,7 +63,7 @@ rust-version = "1.93"
 [patch.crates-io]
 # zenpixels 0.6.0, zenpixels-convert 0.6.1, zencodec 0.2.0, zenmeta 0.1.0,
 # garb 0.3.0, linear-srgb 0.7.1, and zenflate 0.6.0 resolve from crates.io.
-# Zensim target and optional zenmetrics GPU edges still require zenpixels 0.3.
+# The dev-only zensim-target dependency requires unpublished Zenpixels 0.3.1.
 zenpixels-03 = { package = "zenpixels", git = "https://github.com/imazen/zenpixels", rev = "fde59b96632557592cffa9b7301acd8db96ed078" }
 jxl-oxide = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395e61c1789f70bd1890fb29682e5aca274efa" }
 jxl-color = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395e61c1789f70bd1890fb29682e5aca274efa" }
@@ -77,10 +78,3 @@ jxl-vardct = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395e61c
 jxl-threadpool = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395e61c1789f70bd1890fb29682e5aca274efa" }
 jxl-jbr = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395e61c1789f70bd1890fb29682e5aca274efa" }
 jxl-oxide-common = { git = "https://github.com/imazen/jxl-oxide.git", rev = "08395e61c1789f70bd1890fb29682e5aca274efa" }
-# Optional research backends retain the exact source revisions used by the
-# existing CI sibling manifest, without requiring adjacent mutable checkouts.
-butteraugli-gpu = { git = "https://github.com/imazen/zenmetrics", rev = "168bd59be8a483acee29a1c1fea34997d687ba1f" }
-cvvdp-gpu = { git = "https://github.com/imazen/zenmetrics", rev = "168bd59be8a483acee29a1c1fea34997d687ba1f" }
-zensim-gpu = { git = "https://github.com/imazen/zenmetrics", rev = "168bd59be8a483acee29a1c1fea34997d687ba1f" }
-zensim = { git = "https://github.com/imazen/zensimx", rev = "ef588fcc30b0bde3c4469aa0f2a298b38070cce5" }
-zenpredict = { git = "https://github.com/imazen/zenanalyze", rev = "8bf61bc96ab05a7a88d2fa93c00cf0613eb24ae3" }

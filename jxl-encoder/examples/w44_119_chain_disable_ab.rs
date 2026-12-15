@@ -229,7 +229,7 @@ fn score_cell(
     let dec_linear_img = Img::new(dec_pixels, dw, dh);
     let params = ButteraugliParams::default();
     let bfly = butteraugli_linear(orig_linear_img.as_ref(), dec_linear_img.as_ref(), &params)
-        .map(|r| r.score as f64)
+        .map(|r| r.score)
         .unwrap_or(f64::NAN);
 
     let dec_srgb: Vec<[u8; 3]> = decoded_linear

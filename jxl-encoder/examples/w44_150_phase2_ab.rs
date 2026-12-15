@@ -134,11 +134,15 @@ enum Mode {
 }
 
 fn set_mode_env(mode: Mode) {
+    // SAFETY: The diagnostic changes process flags between synchronous calls.
+    // No worker is reading the environment at this point.
     unsafe {
         std::env::remove_var("JXL_W44_150_PHOTO_DISABLE");
         std::env::remove_var("JXL_W44_117_DISABLE");
     }
     match mode {
+        // SAFETY: The diagnostic changes process flags between synchronous calls.
+        // No worker is reading the environment at this point.
         Mode::A => unsafe { std::env::set_var("JXL_W44_150_PHOTO_DISABLE", "1") },
         Mode::B => {}
     }
@@ -222,7 +226,7 @@ fn score_cell(
     let dec_linear_img = Img::new(dec_pixels, dw, dh);
     let params = ButteraugliParams::default();
     let bfly = butteraugli_linear(orig_linear_img.as_ref(), dec_linear_img.as_ref(), &params)
-        .map(|r| r.score as f64)
+        .map(|r| r.score)
         .unwrap_or(f64::NAN);
     let dec_srgb: Vec<[u8; 3]> = decoded_linear
         .chunks(3)
@@ -255,10 +259,8 @@ fn main() {
         "image\teffort\tdistance\tA_bytes\tB_bytes\tBA_pct\tA_bfly\tB_bfly\tA_ssim2\tB_ssim2\tBA_ssim2"
     );
 
-    let mut images_cache: BTreeMap<
-        String,
-        (u32, u32, Vec<u8>, Img<Vec<RGB<f32>>>, Img<Vec<[u8; 3]>>),
-    > = BTreeMap::new();
+    type ImageData = (u32, u32, Vec<u8>, Img<Vec<RGB<f32>>>, Img<Vec<[u8; 3]>>);
+    let mut images_cache: BTreeMap<String, ImageData> = BTreeMap::new();
 
     let n_cells = CELLS.len();
     let mut byte_identical_count = 0usize;
