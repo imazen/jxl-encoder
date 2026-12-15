@@ -127,6 +127,7 @@ fn decode_djxl_rgb(data: &[u8], label: &str) -> (u32, u32, Vec<f32>) {
 
 fn decode_jxl_oxide_rgb(data: &[u8]) -> (u32, u32, Vec<f32>) {
     let image = jxl_oxide::JxlImage::builder()
+        .pool(jxl_oxide::JxlThreadPool::none())
         .read(std::io::Cursor::new(data))
         .expect("jxl-oxide header");
     let lf = image.frame(0).expect("LF frame").header();

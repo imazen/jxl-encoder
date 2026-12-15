@@ -74,11 +74,17 @@ testing. Large resource and quality probes retain their explicit nightly gates.
 
 Normal tests run with four libtest workers and two Rayon workers. Their artifact
 directories use atomic `run-N` allocation or distinct filenames. The explicit
-modular observer invocation stays serial because its captures and overrides are
-process-global. Zensim binding tests stay serial because they mutate process
-environment. The other isolated environment tests already share an in-binary
+modular observers run one exact test per process, with at most two processes
+active at once. The captures and overrides are process-global. Zensim binding
+tests stay serial because they mutate process environment. The other isolated environment tests already share an in-binary
 mutex. Progressive-alpha header validation finds the unique complete nine-cell
 run instead of depending on which parallel test allocated `run-0`.
+
+The core contracts job builds its three main test binaries together with the
+release profile. Older checkouts without the observer runner use serial
+libtest. The debug assertion checks use an unoptimized test profile. The hash locks
+and progressive DC tests render their jxl-oxide oracle on the calling thread.
+The decoder has stalled waiting for a frame on the shared two-worker Rayon pool.
 
 The libjxl cache contains tools and both native decoder oracles. Its exact key
 includes version, runner OS/architecture, the setup action hash, and CMake/oracle
