@@ -117,6 +117,7 @@ mod dc_rate_model;
 mod dc_tree_rate;
 #[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
 mod dc_x_step;
+mod effort_trial;
 pub(crate) mod jxl_psy;
 #[cfg(feature = "__internal_recon_hook")]
 mod local_lf_coding;
