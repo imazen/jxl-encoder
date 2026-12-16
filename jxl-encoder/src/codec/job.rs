@@ -286,6 +286,13 @@ impl Mode {
         }
     }
 
+    fn threads(&self) -> usize {
+        match self {
+            Self::Lossless(config) => config.threads(),
+            Self::Lossy(config) => config.threads(),
+        }
+    }
+
     pub(super) fn faster_decoding(&self) -> u8 {
         match self {
             Self::Lossless(config) => config.faster_decoding(),
@@ -327,6 +334,25 @@ impl JxlEncoderConfig {
     /// The default JPEG XL still encoder at Butteraugli distance 1.
     pub fn new() -> Self {
         Self::from(LossyConfig::new(1.0))
+    }
+
+    /// Fingerprint the native settings represented by an operating point.
+    ///
+    /// This is the legacy sweep/settings fingerprint. Pixel bytes, job limits,
+    /// and advanced native tools outside the operating-point controls need
+    /// independent identity checks when caching encoded output.
+    pub fn resolved_fingerprint(
+        &self,
+        image: &ImageCharacteristics,
+        gain_map_payload: Option<&[u8]>,
+    ) -> u64 {
+        let effort = self.effective_effort(
+            image
+                .pixels()
+                .saturating_mul(u64::from(image.frame_count())),
+        );
+        let mode = self.mode.clone().with_effort(effort);
+        super::operating::fingerprint(&mode, image.pixel_format(), gain_map_payload)
     }
 
     fn with_distance(self, distance: f32) -> Self {
@@ -480,6 +506,16 @@ impl EncoderConfig for JxlEncoderConfig {
         native_decode_level(complexity).map(|_| ())
     }
 
+    fn supported_efforts(&self) -> zencodec::encode::EffortSupport {
+        super::operating::effort_support(self.mode.kind())
+    }
+
+    fn supported_decode_complexities(
+        &self,
+    ) -> Cow<'static, [zencodec::encode::DecodeComplexityOption]> {
+        super::operating::decode_options(self.is_lossless())
+    }
+
     fn try_with_params(self, params: &EncodeParams) -> Result<Self, EncodeParamsError> {
         self.apply_params(params, &mut Vec::new())
     }
@@ -549,7 +585,8 @@ impl EncoderConfig for JxlEncoderConfig {
                 .pixels()
                 .saturating_mul(u64::from(image.frame_count())),
         );
-        let tier = self.mode.faster_decoding();
+        let mode = self.mode.clone().with_effort(effort);
+        let tier = mode.faster_decoding();
         let complexity = super::operating::decode_tier(tier);
         let fidelity = self
             .resolved_target_fidelity()
@@ -563,9 +600,11 @@ impl EncoderConfig for JxlEncoderConfig {
             .with_effective_decode_level(i32::from(tier))
             .with_effective_native_effort(i32::from(effort))
             .with_effective_effort(Effort::CodecSpecific(i32::from(effort)))
-            .with_resolved_custom(super::operating::describe(
-                &self.mode.clone().with_effort(effort),
-                effort,
+            .with_resolved_custom(super::operating::describe(&mode, effort))
+            .with_resolved_fingerprint(super::operating::fingerprint(
+                &mode,
+                image.pixel_format(),
+                None,
             ));
         if let Some(effort) = self.effort {
             point = point.with_requested_effort(effort);
@@ -573,7 +612,13 @@ impl EncoderConfig for JxlEncoderConfig {
         if let Some(decode) = self.decode {
             point = point.with_requested_decode_complexity(decode);
         }
-        Ok(point)
+        Ok(super::operating::add_evidence(
+            point,
+            &mode,
+            effort,
+            image,
+            self.effort,
+        ))
     }
 
     fn estimate_encode_resources(
@@ -586,11 +631,17 @@ impl EncoderConfig for JxlEncoderConfig {
                 .pixels()
                 .saturating_mul(u64::from(image.frame_count())),
         );
+        let requested = self.mode.threads();
+        let compute = if requested == 0 {
+            *compute
+        } else {
+            compute.with_cores(compute.cores().min(requested))
+        };
         estimate_resources(
             self.mode.kind(),
             effort,
             image,
-            compute,
+            &compute,
             ThreadingPolicy::Parallel,
         )
     }

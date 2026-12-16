@@ -13,6 +13,7 @@ use crate::EncodeMode;
 mod animation;
 mod color;
 mod common;
+mod fingerprint;
 mod job;
 mod operating;
 mod rows;

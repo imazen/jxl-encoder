@@ -1,18 +1,22 @@
 // Copyright (c) Imazen LLC and the JPEG XL Project Authors.
 // Licensed under AGPL-3.0-or-later. Commercial licenses at https://www.imazen.io/pricing
 
-use alloc::vec::Vec;
+use alloc::{borrow::Cow, vec::Vec};
+use core::hash::Hasher;
 
 use zencodec::ImageFormat;
 use zencodec::encode::{
     ConflictPolicy, ConflictResolution, CustomCodecParams, CustomParamsError, DecodeComplexity,
-    DecodeComplexityError, Effort, EffortError, EncodeParams, EncodeParamsError, EncoderConfig,
-    Fidelity, FidelityTargetError, LossyTarget, ResolutionAdjustment, ResolutionAxis,
-    custom_params_eq,
+    DecodeComplexityError, DecodeComplexityOption, Effort, EffortError, EffortStep, EffortSupport,
+    EncodeParams, EncodeParamsError, EncoderConfig, Fidelity, FidelityTargetError, LossyTarget,
+    OperatingPoint, ResolutionAdjustment, ResolutionAxis, custom_params_eq,
 };
+use zencodec::estimate::{ContentClass, ImageCharacteristics};
 
+use super::color::{default_pixel_color, strip_diffuse_white};
+use super::fingerprint::{ResolvedState, float_bits, gaborish};
 use super::job::{JxlEncoderConfig, Mode};
-use super::{max_effort, resolve_effort};
+use super::{ARCHIVAL, PRACTICAL, max_effort, resolve_effort};
 use crate::{ProgressiveMode, calibrated_jxl_quality, quality_to_distance};
 
 /// Native JPEG XL overrides for [`EncodeParams`].
@@ -194,13 +198,131 @@ pub(super) fn describe(mode: &Mode, effort: u8) -> JxlCustomParams {
                 .with_noise(config.noise())
                 .with_progressive(config.progressive())
                 .with_epf_level(config.epf_level());
-            if config.effective_distance() > 0.5 && config.faster_decoding() < 4 {
-                params.with_gaborish(config.gaborish())
+            if let Some(enabled) = gaborish(config) {
+                params.with_gaborish(enabled)
             } else {
                 params
             }
         }
     }
+}
+
+fn effort_level(mode: crate::EncodeMode, effort: i32) -> f32 {
+    if effort > 10 {
+        1.0 + (ARCHIVAL - 1.0) * Effort::normalize_from_range(effort, [10, max_effort(mode)])
+    } else {
+        Effort::normalize_from_range(effort, PRACTICAL)
+    }
+}
+
+pub(super) fn effort_support(mode: crate::EncodeMode) -> EffortSupport {
+    let max = max_effort(mode);
+    let step = |effort, label| {
+        EffortStep::new(Effort::Fixed(effort_level(mode, effort)), label)
+            .with_native_effort(effort)
+            .with_archival(effort > 10)
+    };
+    let mut steps = Vec::from([
+        step(1, "Fastest"),
+        step(3, "Fast"),
+        step(6, "Balanced"),
+        step(7, "Encoder default"),
+        step(8, "High"),
+        step(10, "Maximum practical"),
+        step(11, "Extended search"),
+    ]);
+    if max == 13 {
+        steps.push(step(12, "Multi-seed search"));
+    }
+    steps.push(step(max, "Archival"));
+    EffortSupport::new(steps)
+        .with_max_fixed(Some(ARCHIVAL))
+        .with_native_range([1, max])
+        .with_adaptive(true)
+}
+
+pub(super) fn decode_options(lossless: bool) -> Cow<'static, [DecodeComplexityOption]> {
+    Cow::Borrowed(if lossless {
+        &MODULAR_DECODE
+    } else {
+        &VARDCT_DECODE
+    })
+}
+
+pub(super) fn add_evidence(
+    mut point: OperatingPoint,
+    mode: &Mode,
+    effort: u8,
+    image: &ImageCharacteristics,
+    requested_effort: Option<Effort>,
+) -> OperatingPoint {
+    if matches!(requested_effort, Some(Effort::Fixed(level)) if level != effort_level(mode.kind(), i32::from(effort)))
+    {
+        point = point.with_adjustment(ResolutionAdjustment::Snapped {
+            axis: ResolutionAxis::Effort,
+            detail: "JXL fixed effort snapped to a discrete native preset",
+        });
+    }
+    let graphic = matches!(
+        image.content_class(),
+        Some(ContentClass::Graphic | ContentClass::Text)
+    );
+    let level = usize::from(mode.faster_decoding()).min(4);
+    let (cost, size) = match (mode, graphic) {
+        (Mode::Lossless(_), true) => (MODULAR_GRAPHIC_COST[level], MODULAR_GRAPHIC_SIZE[level]),
+        (Mode::Lossless(_), false) => (MODULAR_PHOTO_COST[level], MODULAR_PHOTO_SIZE[level]),
+        (Mode::Lossy(_), true) => (VARDCT_GRAPHIC_COST[level], VARDCT_GRAPHIC_SIZE[level]),
+        (Mode::Lossy(_), false) => (VARDCT_PHOTO_COST[level], VARDCT_PHOTO_SIZE[level]),
+    };
+    let baseline = match mode {
+        Mode::Lossless(config) => {
+            config.modular_predictor().is_none()
+                && config.modular_palette_colors().is_none()
+                && config.modular_group_size().is_none()
+        }
+        Mode::Lossy(config) => {
+            config.distance() == 1.0
+                && !config.noise()
+                && config.progressive() == ProgressiveMode::Single
+                && config.epf_level() == -1
+                && gaborish(config)
+                    == gaborish(
+                        &crate::LossyConfig::new(1.0)
+                            .with_effort(effort)
+                            .with_faster_decoding(config.faster_decoding()),
+                    )
+                && config.alpha_distance().is_none()
+        }
+    };
+    point = point.with_decode_cost(cost);
+    if effort == 7 && baseline && *image.pixel_format() == zenpixels::PixelFormat::RGB8_SRGB {
+        point = point.with_relative_file_size(size);
+    }
+    point
+}
+
+pub(super) fn fingerprint(
+    mode: &Mode,
+    format: &zenpixels::PixelFormat,
+    gain_map: Option<&[u8]>,
+) -> u64 {
+    let state = match mode {
+        Mode::Lossless(config) => ResolvedState::Modular(config),
+        Mode::Lossy(config) => ResolvedState::VarDct(config),
+    };
+    let mut color = format
+        .color()
+        .clone()
+        .with_alpha(zenpixels::AlphaMode::None);
+    strip_diffuse_white(&mut color);
+    let gray = matches!(
+        format.layout().order(),
+        zenpixels::ChannelOrder::Gray | zenpixels::ChannelOrder::GrayAlpha
+    );
+    let default = default_pixel_color(gray, format.layout().sample() == zenpixels::SampleType::F32);
+    state
+        .fingerprint((color != default).then_some(&color), gain_map)
+        .finish()
 }
 
 impl JxlEncoderConfig {
@@ -550,9 +672,51 @@ fn distance_for_fidelity(fidelity: Fidelity) -> Option<f32> {
     }
 }
 
-fn float_bits(value: f32) -> u32 {
-    if value == 0.0 { 0 } else { value.to_bits() }
-}
+// Rounded medians for native tiers 0 through 4. Three CLIC photographs and
+// three GB82 screenshots, RGB8 at 1024², effort 7, VarDCT distance 1.0.
+// CPU ratios use single-threaded libjxl 0.13 / libjpeg-turbo 3.2.1 baseline
+// 4:2:0 JPEG at quality 85, including RGB8 output. Size is relative to tier 0.
+const VARDCT_PHOTO_COST: [f32; 5] = [4.5, 4.3, 3.8, 3.8, 3.5];
+const VARDCT_GRAPHIC_COST: [f32; 5] = [5.8, 5.4, 4.2, 4.3, 3.6];
+const MODULAR_PHOTO_COST: [f32; 5] = [40.0, 21.0, 22.0, 6.6, 5.3];
+const MODULAR_GRAPHIC_COST: [f32; 5] = [44.0, 27.0, 26.0, 8.6, 6.7];
+const VARDCT_PHOTO_SIZE: [f32; 5] = [1.0, 1.016, 1.013, 1.014, 1.024];
+const VARDCT_GRAPHIC_SIZE: [f32; 5] = [1.0, 0.994, 1.216, 1.216, 0.917];
+const MODULAR_PHOTO_SIZE: [f32; 5] = [1.0, 1.051, 1.057, 1.175, 1.148];
+const MODULAR_GRAPHIC_SIZE: [f32; 5] = [1.0, 1.366, 1.388, 1.887, 1.973];
+
+const VARDCT_DECODE: [DecodeComplexityOption; 4] = [
+    DecodeComplexityOption::new(DecodeComplexity::Fastest, "Smaller transforms; no gaborish")
+        .with_native_level(4)
+        .with_decode_cost(VARDCT_PHOTO_COST[4]),
+    DecodeComplexityOption::new(
+        DecodeComplexity::Fast,
+        "Smaller groups and transform search",
+    )
+    .with_native_level(2)
+    .with_decode_cost(VARDCT_PHOTO_COST[2]),
+    DecodeComplexityOption::new(DecodeComplexity::Normal, "Simpler entropy contexts")
+        .with_native_level(1)
+        .with_decode_cost(VARDCT_PHOTO_COST[1]),
+    DecodeComplexityOption::new(DecodeComplexity::Unconstrained, "Default VarDCT")
+        .with_native_level(0)
+        .with_decode_cost(VARDCT_PHOTO_COST[0]),
+];
+
+const MODULAR_DECODE: [DecodeComplexityOption; 4] = [
+    DecodeComplexityOption::new(DecodeComplexity::Fastest, "Static gradient trees; no LZ77")
+        .with_native_level(4)
+        .with_decode_cost(MODULAR_PHOTO_COST[4]),
+    DecodeComplexityOption::new(DecodeComplexity::Fast, "Small groups and simpler trees")
+        .with_native_level(2)
+        .with_decode_cost(MODULAR_PHOTO_COST[2]),
+    DecodeComplexityOption::new(DecodeComplexity::Normal, "No weighted predictor")
+        .with_native_level(1)
+        .with_decode_cost(MODULAR_PHOTO_COST[1]),
+    DecodeComplexityOption::new(DecodeComplexity::Unconstrained, "Default Modular")
+        .with_native_level(0)
+        .with_decode_cost(MODULAR_PHOTO_COST[0]),
+];
 
 #[cfg(test)]
 mod tests {

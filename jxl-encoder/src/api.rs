@@ -1455,6 +1455,11 @@ impl LosslessConfig {
         self
     }
 
+    #[cfg(feature = "zencodec")]
+    pub(crate) fn codec_keeps_invisible(&self) -> bool {
+        !self.simplify_invisible
+    }
+
     /// Force a fixed modular predictor (CLI passthrough — mirrors libjxl
     /// `cjxl -P` / `--modular_predictor`).
     ///
@@ -3982,6 +3987,11 @@ impl LossyConfig {
     pub fn with_keep_invisible(mut self, keep: bool) -> Self {
         self.simplify_invisible = !keep;
         self
+    }
+
+    #[cfg(feature = "zencodec")]
+    pub(crate) fn codec_keeps_invisible(&self) -> bool {
+        !self.simplify_invisible
     }
 
     /// Enable exact two-pass input canonicalization (default: `false`).
