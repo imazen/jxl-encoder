@@ -10,6 +10,11 @@ use zencodec::estimate::{
 };
 
 use crate::EncodeMode;
+mod color;
+mod common;
+
+pub use color::{PreparedPixelMetadata, pixel_layout, prepare_pixel_metadata};
+use common::{CodecFailure, JXL_ENCODE_CAPS, invalid, unsupported};
 
 const PRACTICAL: [i32; 2] = [1, 10];
 const ARCHIVAL: f32 = 1.5;
