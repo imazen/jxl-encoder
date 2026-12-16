@@ -603,6 +603,12 @@ tokens. The finalization reserve is half the sample plus 500 µs and 1 µs per
 at a trial checkpoint discards the pending candidate. Mandatory writing
 can overrun and reports the measured overrun.
 
+When the encoder already has Zenanalyze-equivalent flatness statistics,
+the opt-in scheduler places clustering first for a flat-color block ratio
+of at least 0.5. The fixed order tries integer codes first. The request can
+use the fixed order for comparison. This consumes the existing source
+measurement and does not trigger another pixel pass.
+
 ### Explicit RGB8 ICC conversion backend (2026-11-22)
 
 For the optional subsampled RGB8 coefficient path, the `cms-lcms` feature

@@ -24,6 +24,7 @@ pub(super) struct Trials<'a> {
     pub single_section: bool,
     pub pixels: usize,
     pub code_build_time: Duration,
+    pub flatness: Option<f32>,
 }
 
 impl Trials<'_> {
@@ -88,7 +89,11 @@ impl Trials<'_> {
         // and output copy after optional work stops.
         let finalize =
             self.code_build_time / 2 + Duration::from_micros(500 + self.pixels as u64 / 128);
-        for (options, scale) in [(uint, 3), (cluster, 2)] {
+        let mut choices = [(uint, 3), (cluster, 2)];
+        if self.run.content_guidance && self.flatness.is_some_and(|flat| flat >= 0.5) {
+            choices.swap(0, 1);
+        }
+        for (options, scale) in choices {
             let Some(options) = options else { continue };
             let cost = self.code_build_time.saturating_mul(scale)
                 + Duration::from_micros(300 + tokens / 128);

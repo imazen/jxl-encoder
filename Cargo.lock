@@ -1148,6 +1148,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "how-far-along"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "341fd592ab88e539e66604194e7bdeabd057bb13ab7227ef1f6c929617d70da9"
+dependencies = [
+ "critical-section",
+ "enough",
+ "how-far",
+]
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1361,6 +1372,8 @@ dependencies = [
  "fast-ssim2 0.10.1",
  "fastrand",
  "hashbrown",
+ "how-far",
+ "how-far-along",
  "image",
  "imgref",
  "jxl 0.4.3",

@@ -5,8 +5,14 @@ use core::sync::atomic::{AtomicU8, Ordering};
 use core::time::Duration;
 
 mod deadline;
+#[cfg(feature = "std")]
+mod progress;
 use deadline::Deadline;
 pub(crate) use deadline::TrialTime;
+#[cfg(feature = "std")]
+pub(crate) use progress::Phase;
+#[cfg(feature = "std")]
+use progress::{Progress, ProgressEvents};
 
 #[derive(Clone, Copy)]
 pub(crate) enum TrialPermit {
@@ -58,11 +64,25 @@ impl AdaptiveControl {
 }
 
 /// Per-encode settings for [`EncodeRequest::encode_adaptive`].
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct AdaptiveOptions<'a> {
     control: &'a AdaptiveControl,
     max_effort: Option<u8>,
     time_budget: Option<Duration>,
+    content_guidance: bool,
+    #[cfg(feature = "std")]
+    pulse: Option<&'a dyn how_far::Pulse>,
+}
+
+impl core::fmt::Debug for AdaptiveOptions<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("AdaptiveOptions")
+            .field("control", &self.control)
+            .field("max_effort", &self.max_effort)
+            .field("time_budget", &self.time_budget)
+            .field("content_guidance", &self.content_guidance)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'a> AdaptiveOptions<'a> {
@@ -72,6 +92,9 @@ impl<'a> AdaptiveOptions<'a> {
             control,
             max_effort: None,
             time_budget: None,
+            content_guidance: true,
+            #[cfg(feature = "std")]
+            pulse: None,
         }
     }
 
@@ -93,6 +116,21 @@ impl<'a> AdaptiveOptions<'a> {
     ))]
     pub const fn with_time_budget(mut self, time_budget: Duration) -> Self {
         self.time_budget = Some(time_budget);
+        self
+    }
+
+    /// Order optional trials using source flatness when the encoder already
+    /// has those measurements. Disable to use the fixed trial order.
+    pub const fn with_content_guidance(mut self, enabled: bool) -> Self {
+        self.content_guidance = enabled;
+        self
+    }
+
+    /// Report completed work and estimates through `how-far`. The pulse also
+    /// participates in cancellation alongside the control and request token.
+    #[cfg(feature = "std")]
+    pub const fn with_progress(mut self, pulse: &'a dyn how_far::Pulse) -> Self {
+        self.pulse = Some(pulse);
         self
     }
 }
@@ -174,6 +212,9 @@ pub(crate) struct AdaptiveRun<'a> {
     completed: AtomicU8,
     accepted: AtomicU8,
     deadline: Option<Deadline<'a>>,
+    pub(crate) content_guidance: bool,
+    #[cfg(feature = "std")]
+    progress: Option<&'a dyn ProgressEvents>,
 }
 
 impl AdaptiveRun<'_> {
@@ -196,6 +237,8 @@ impl AdaptiveRun<'_> {
             None => TrialPermit::Untimed,
         };
         self.started.fetch_add(1, Ordering::Relaxed);
+        #[cfg(feature = "std")]
+        self.progress_to(Phase::Refinement);
         Some(timing)
     }
 
@@ -214,18 +257,35 @@ impl AdaptiveRun<'_> {
         self.completed.fetch_add(1, Ordering::Relaxed);
         self.accepted
             .fetch_add(u8::from(accepted), Ordering::Relaxed);
+        #[cfg(feature = "std")]
+        if let Some(progress) = &self.progress {
+            progress.trial_completed();
+        }
+    }
+
+    #[cfg(feature = "std")]
+    pub(crate) fn progress_to(&self, phase: Phase) {
+        if let Some(progress) = &self.progress {
+            progress.reach(phase);
+        }
     }
 }
 
 struct AdaptiveStop<'a> {
     control: &'a AdaptiveControl,
     external: Option<&'a dyn Stop>,
+    #[cfg(feature = "std")]
+    pulse: Option<&'a dyn how_far::Pulse>,
 }
 
 impl Stop for AdaptiveStop<'_> {
     fn check(&self) -> core::result::Result<(), enough::StopReason> {
         if let Some(external) = self.external {
             external.check()?;
+        }
+        #[cfg(feature = "std")]
+        if let Some(pulse) = self.pulse {
+            pulse.check()?;
         }
         self.control.check()
     }
@@ -292,9 +352,18 @@ impl EncodeRequest<'_> {
                     .into(),
             }));
         }
+        #[cfg(feature = "std")]
+        let progress = options.pulse.and_then(|pulse| {
+            Progress::new(pulse, u64::from(self.height), (max_effort - effort).min(2))
+        });
         let run = AdaptiveRun {
             control,
             max_trials: max_effort - effort,
+            content_guidance: options.content_guidance,
+            #[cfg(feature = "std")]
+            progress: progress
+                .as_ref()
+                .map(|progress| progress as &dyn ProgressEvents),
             started: AtomicU8::new(0),
             completed: AtomicU8::new(0),
             accepted: AtomicU8::new(0),
@@ -305,13 +374,24 @@ impl EncodeRequest<'_> {
         let stop = AdaptiveStop {
             control,
             external: self.stop,
+            #[cfg(feature = "std")]
+            pulse: options.pulse,
         };
-        let result = EncodeRequest {
+        let mut result = EncodeRequest {
             adaptive: Some(&run),
             ..self.with_stop(&stop)
         }
         .encode_with_stats(pixels);
-        control.check().map_err(|_| at!(EncodeError::Cancelled))?;
+        if control.check().is_err() {
+            result = Err(at!(EncodeError::Cancelled));
+        }
+        #[cfg(feature = "std")]
+        if let Some(progress) = &progress {
+            let outcome = how_far::Outcome::from_result(&result, |error| {
+                matches!(error.error(), EncodeError::Cancelled)
+            });
+            progress.complete(outcome);
+        }
         let mut result = result?;
         result.stats.adaptive = Some(AdaptiveStats {
             baseline_effort: effort,
@@ -463,6 +543,67 @@ mod tests {
             let timing = stats.timing().unwrap();
             assert!(timing.deadline_limited());
             assert_eq!(timing.overrun(), Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn progress_observes_finish_during_trial_and_cancel_during_output() {
+        use alloc::sync::Arc;
+        use how_far::{Outcome, Total};
+        use how_far_along::{FnPulse, Status};
+
+        let (width, height) = (275, 259);
+        let pixels = textured_pixels(width, height);
+        for threads in [1, 4] {
+            let config = LossyConfig::new(1.5).with_effort(5).with_threads(threads);
+            let request = || config.encode_request(width, height, PixelLayout::Rgb8);
+            let baseline = request().encode(&pixels).unwrap();
+            for cancel_output in [false, true] {
+                let control = Arc::new(AdaptiveControl::new());
+                let signals = Arc::clone(&control);
+                let pulse = FnPulse::new("still", move |checkpoint| {
+                    let snapshot = checkpoint.snapshot();
+                    if let [_, _, trial, output] = snapshot.children.as_slice() {
+                        if trial.status == Status::Running {
+                            signals.finish_soon();
+                        }
+                        if cancel_output && output.status == Status::Running {
+                            signals.cancel();
+                        }
+                    }
+                    Ok(())
+                });
+                let result = request().encode_adaptive(
+                    &pixels,
+                    AdaptiveOptions::new(&control)
+                        .with_max_effort(7)
+                        .with_progress(&pulse),
+                );
+                let observer = pulse.observer();
+                let status = if cancel_output {
+                    let err = result.unwrap_err();
+                    assert!(matches!(err.error(), EncodeError::Cancelled));
+                    Outcome::Cancelled
+                } else {
+                    let result = result.unwrap();
+                    assert_eq!(result.data().unwrap(), baseline);
+                    let stats = result.stats().adaptive().unwrap();
+                    assert_eq!((stats.trials_started(), stats.trials_completed()), (1, 0));
+                    Outcome::Succeeded
+                };
+                pulse.finish(status).unwrap();
+                let snapshot = observer.snapshot();
+                let [input, baseline, refinement, output] = snapshot.children.as_slice() else {
+                    panic!("the adaptive request must publish four phases");
+                };
+                assert_eq!(input.completed, u64::from(height));
+                assert_eq!(baseline.status, Status::Finished(Outcome::Succeeded));
+                assert_eq!(refinement.initial_total, Total::Estimated(2));
+                assert_eq!(refinement.total, Total::Exact(0));
+                assert_eq!(refinement.status, Status::Finished(Outcome::Skipped));
+                assert_eq!(output.status, Status::Finished(status));
+                assert_eq!(output.completed, u64::from(!cancel_output));
+            }
         }
     }
 
