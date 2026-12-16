@@ -5,7 +5,7 @@ use alloc::{borrow::Cow, string::ToString, vec::Vec};
 use zencodec::encode::{
     DecodeComplexity, DecodeComplexityError, Effort, EffortError, EncodeCapabilities, EncodeJob,
     EncodeOutput, EncodeParamsError, EncodePolicy, Encoder, EncoderConfig, Fidelity, LossyTarget,
-    OperatingPoint, Unsupported,
+    OperatingPoint,
 };
 use zencodec::errors::ErrorCategory;
 use zencodec::estimate::{ComputeEnvironment, ImageCharacteristics, ResourceEstimate};
@@ -509,6 +509,7 @@ impl EncoderConfig for JxlEncoderConfig {
             policy: EncodePolicy::none(),
             gain_map: None,
             retained_input_bytes: 0,
+            loop_count: None,
         }
     }
 }
@@ -522,9 +523,14 @@ pub struct JxlEncodeJob {
     pub(super) policy: EncodePolicy,
     gain_map: Option<Vec<u8>>,
     pub(super) retained_input_bytes: u64,
+    loop_count: Option<u32>,
 }
 
 impl JxlEncodeJob {
+    pub(super) fn kind(&self) -> EncodeMode {
+        self.config.mode.kind()
+    }
+
     /// Encode one image using this job's limits, color policy and cancellation.
     pub fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, CodecFailure> {
         Encoder::encode(self, pixels)
@@ -606,7 +612,7 @@ impl EncodeJob for JxlEncodeJob {
     type Error = CodecFailure;
     type Enc = Self;
     type RowEnc = super::JxlRowEncoder;
-    type AnimationFrameEnc = Unsupported<Self::Error>;
+    type AnimationFrameEnc = super::JxlAnimationFrameEncoder;
 
     fn with_pulse(mut self, pulse: SharedPulse) -> Self {
         self.pulse = Some(pulse);
@@ -624,6 +630,11 @@ impl EncodeJob for JxlEncodeJob {
 
     fn with_unfiltered_metadata(mut self, metadata: Metadata) -> Self {
         self.metadata = Some(metadata);
+        self
+    }
+
+    fn with_loop_count(mut self, count: Option<u32>) -> Self {
+        self.loop_count = count;
         self
     }
 
@@ -658,7 +669,8 @@ impl EncodeJob for JxlEncodeJob {
     }
 
     fn animation_frame_encoder(self) -> Result<Self::AnimationFrameEnc, Self::Error> {
-        Err(unsupported(UnsupportedOperation::AnimationEncode))
+        let loop_count = self.loop_count;
+        Ok(Self::AnimationFrameEnc::from_encoder(self, loop_count))
     }
 }
 
