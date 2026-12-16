@@ -83,6 +83,11 @@ pub(crate) fn cast_pixel_lanes<T: bytemuck::AnyBitPattern>(
 
 // ── Error type ──────────────────────────────────────────────────────────────
 
+mod adaptive;
+#[cfg(feature = "std")]
+pub(crate) use adaptive::Phase as AdaptivePhase;
+pub use adaptive::{AdaptiveControl, AdaptiveOptions, AdaptiveStats, AdaptiveTiming};
+pub(crate) use adaptive::{AdaptiveRun, TrialPermit};
 mod errors;
 pub(crate) use errors::at_from;
 pub use errors::*;
@@ -168,9 +173,15 @@ pub struct EncodeStats {
     /// violates the level it declares.
     needs_modular_32bit: bool,
     needs_frame_level10: bool,
+    adaptive: Option<AdaptiveStats>,
 }
 
 impl EncodeStats {
+    /// Work performed by an opt-in adaptive still request.
+    pub fn adaptive(&self) -> Option<&AdaptiveStats> {
+        self.adaptive.as_ref()
+    }
+
     /// Size of the JXL codestream in bytes (before container wrapping).
     pub fn codestream_size(&self) -> usize {
         self.codestream_size
@@ -1780,6 +1791,7 @@ impl LosslessConfig {
     ) -> EncodeRequest<'_> {
         EncodeRequest {
             config: ConfigRef::Lossless(self),
+            adaptive: None,
             width,
             height,
             layout,
@@ -5732,6 +5744,7 @@ impl LossyConfig {
     ) -> EncodeRequest<'_> {
         EncodeRequest {
             config: ConfigRef::Lossy(self),
+            adaptive: None,
             width,
             height,
             layout,
@@ -6020,6 +6033,7 @@ pub use size_target::SizeTargetOutcome;
 #[derive(Clone)]
 pub struct EncodeRequest<'a> {
     config: ConfigRef<'a>,
+    adaptive: Option<&'a AdaptiveRun<'a>>,
     width: u32,
     height: u32,
     layout: PixelLayout,
@@ -7536,6 +7550,11 @@ impl<'a> EncodeRequest<'a> {
         // extras for ISOBMFF-aware tooling; per JPEG XL spec clause 5 a
         // decoder MUST ignore unrecognised boxes so this never alters
         // decoded pixels.
+        #[cfg(feature = "std")]
+        if let Some(run) = self.adaptive {
+            run.progress_to(AdaptivePhase::Output);
+            crate::error::check_stop(self.stop).map_err(at_from)?;
+        }
         let output = wrap_metadata_container(
             codestream,
             self.metadata.and_then(|m| m.icc_profile),
@@ -10074,6 +10093,11 @@ impl<'a> EncodeRequest<'a> {
             enc.enable_adaptive_gaborish = false;
             enc.profile.extra_dc_precision = 0;
         }
+        #[cfg(feature = "std")]
+        if let Some(run) = self.adaptive {
+            run.progress_to(AdaptivePhase::Baseline);
+            crate::error::check_stop(self.stop)?;
+        }
         #[cfg(feature = "rate-control")]
         let rate_tracked = self
             .rate_control
@@ -10100,6 +10124,7 @@ impl<'a> EncodeRequest<'a> {
                 crate::vardct::encoder::LinearSource::Owned(encode_rgb),
                 &extras_vec,
                 self.stop,
+                self.adaptive,
             )
             .map_err(EncodeError::from)
         };

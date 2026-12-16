@@ -584,6 +584,36 @@ VarDCT route caps its search at the encoder's supported distance 25. libjxl
 exposes a fixed-distance pixel encode, without this relative-quality search
 or the coefficient-domain route.
 
+### Adaptive still effort window (#166)
+
+`EncodeRequest::encode_adaptive` can try alternate ANS codes after the
+ordinary lossy still encode settles its coefficients. Each effort level
+above the configured baseline allows one trial, up to the available
+integer-code and histogram-clustering alternatives. The trial requires
+a single AC pass using ANS without LZ77, a non-parity entropy profile at
+decode-speed tier zero, and the ordinary AC sections and context map.
+
+The trials reuse the live AC tokens and do not change scans, coefficients,
+quantization or filters. Selection requires a reduction of at least eight
+bits after accounting for affected section padding and TOC widths, enough
+to reduce the complete output through the final byte alignment. The memory
+budget can decline optional scratch. Libjxl chooses these coding options
+from its configured speed tier. Status is intentional and opt-in.
+
+With an explicit soft time budget, the deadline covers preparation through
+container output. The preceding DC/AC code build supplies an in-job timing
+sample. The predictor budgets three times that sample for integer-code
+search and twice for enhanced clustering, plus 300 µs and 1 µs per 128
+tokens. The finalization reserve is half the sample plus 500 µs and 1 µs per
+128 pixels. These are conservative estimates for trial admission. Expiry
+at a trial checkpoint discards the pending candidate. Mandatory writing
+can overrun and reports the measured overrun.
+
+The fixed order tries integer coding first. Explicit content guidance uses
+existing Zenanalyze-equivalent statistics and places clustering first for
+a flat-color block ratio of at least 0.5. The
+[real-image one-trial ablation](ADAPTIVE_STILLS.md) accounts for why the
+fixed order is the default.
 
 ### Explicit RGB8 ICC conversion backend (2026-11-22)
 

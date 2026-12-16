@@ -17,7 +17,7 @@
 #   inherent methods                          496
 #   struct fields                            1079
 #   enum variants                             102
-#   trait roster entries (type × trait)       341
+#   trait roster entries (type × trait)       344
 #   auto-trait-complete types                  64
 #   auto-trait exceptions                       8
 #
@@ -2143,8 +2143,11 @@ pub trait ExternalLoopMetric: core::marker::Send [also: loop_metric]
 pub trait rdo_oracle::CropOracle: core::marker::Send [also: vardct::rdo_oracle]
 pub trait rdo_oracle::RdoOracle: core::marker::Send + core::marker::Sync [also: vardct::rdo_oracle]
 
-## trait impls (113 types)
+## trait impls (116 types)
 
+AdaptiveOptions<'a>: TrivialClone
+AdaptiveStats: TrivialClone
+AdaptiveTiming: TrivialClone
 BlendMode: TrivialClone
 CIExy: TrivialClone
 ColorSpace: TrivialClone

@@ -31,6 +31,7 @@ zenpixels = { version = "0.6.0", default-features = false, optional = true }
 # zenanalyze features). Optional + default-on via `learned-admission`.
 zenanalyze = { version = "0.2.0", optional = true }
 enough = "0.4.5"
+how-far = { version = "0.1.0", optional = true }
 # CMYK profile conversion uses our pure-Rust Little CMS 2.20 port (imazen/lcms).
 lcms = { version = "0.1.2", optional = true }
 # Keep the float RGB ICC settings used before the pixel 0.5 migration.
@@ -93,7 +94,7 @@ cvvdp = { version = "0.1.0", default-features = false, features = ["std", "paral
 zencodec = ["dep:zencodec", "dep:zenpixels", "zenpixels-convert/icc-db"]
 # W44-231 learned qf-seed sub-band admission (see vardct/learned_admission.rs)
 learned-admission = ["dep:zenanalyze", "std"]
-std = ["thiserror/std", "archmage/std", "jxl_simd/std", "dep:lcms"]
+std = ["thiserror/std", "archmage/std", "jxl_simd/std", "dep:lcms", "dep:how-far"]
 # Dev-only: archmage/testable_dispatch lets benches/tier_isolation.rs disable
 # the baseline SIMD token (NEON on aarch64) so the scalar arm is real rather
 # than a second measurement of the SIMD path.
@@ -304,6 +305,8 @@ path = "examples/sectioned_k_corpus.rs"
 required-features = ["std", "parallel"]
 
 [dev-dependencies]
+how-far-along = "0.1.0"
+how-far-really = "0.1.0"
 # Explicit first-party transfer reference for private intervention inputs.
 linear-srgb = { version = "0.7.1", default-features = false, features = ["std"] }
 anyhow = "1.0.102"
@@ -3138,3 +3141,8 @@ path = "tests/salience_focus.rs"
 [[test]]
 name = "progressive_saliency"
 path = "tests/progressive_saliency.rs"
+
+[[example]]
+name = "adaptive_still_panel"
+path = "examples/adaptive_still_panel.rs"
+required-features = ["std", "parallel"]
