@@ -47,6 +47,11 @@ pub(super) fn unsupported(op: UnsupportedOperation) -> CodecFailure {
 }
 
 #[track_caller]
+pub(super) fn stop_error(reason: enough::StopReason) -> CodecFailure {
+    at!(CodecError::new(Some("jxl-encoder"), reason.into()))
+}
+
+#[track_caller]
 pub(super) fn invalid(message: String) -> CodecFailure {
     CodecError::of(at!(EncodeError::InvalidInput { message }))
 }

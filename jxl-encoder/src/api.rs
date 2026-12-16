@@ -5449,6 +5449,12 @@ impl LossyConfig {
         self.distance
     }
 
+    #[cfg(feature = "zencodec")]
+    pub(crate) fn with_codec_distance(mut self, distance: f32) -> Self {
+        self.distance = distance;
+        self
+    }
+
     /// Current effort level.
     pub fn effort(&self) -> u8 {
         self.effort
