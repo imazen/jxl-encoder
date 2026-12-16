@@ -736,6 +736,15 @@ seeds, budgets 1/2/3 and H3 gains 0/10 on witnessed targets, retaining fixed
 unwitnessed requests and original negative-score units. These measures do
 not waive the existing independent-judge RD or model qualification gates.
 
+### Caller-defined file-size search
+
+`EncodeRequest::encode_to_size` is an opt-in native still API. It tries the
+caller's distances in ascending order and selects the first complete file that
+fits the byte cap. The check includes container and metadata bytes. An exhausted
+ladder reports its smallest observed file size. Each trial uses native request
+admission and cancellation. The search adds no automatic rate or distance
+selection to the ordinary encoder or its libjxl strategy.
+
 ### Registered September 8: complete candidate scalar/spatial serving
 
 For `JXL_ZENSIM_RD_PROFILE=bake:<path>`, replace the width-probed custom

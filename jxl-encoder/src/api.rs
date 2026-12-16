@@ -5992,10 +5992,13 @@ mod request_stop_tests {
 
 mod resolved;
 pub use resolved::{EncodeAdmission, ResolvedEncodeJob};
+mod size_target;
+pub use size_target::SizeTargetOutcome;
 
 /// An encoding request — binds config + image dimensions + pixel layout.
 ///
 /// Created via [`LosslessConfig::encode_request`] or [`LossyConfig::encode_request`].
+#[derive(Clone)]
 pub struct EncodeRequest<'a> {
     config: ConfigRef<'a>,
     width: u32,

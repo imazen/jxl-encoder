@@ -146,8 +146,8 @@ pub use api::{
     EncoderMode, ImageMetadata, Limits, LosslessConfig, LosslessEncoder, LossyConfig, LossyEncoder,
     LossyTuning, Lz77Method, MAX_FASTER_DECODING, MAX_PROGRESSIVE_DC, NonFiniteAction, PixelLayout,
     PremultipliedAlphaMode, ProgressiveMode, Quality, ResolvedEncodeJob, ResultAtExt,
-    SalienceFaceRect, SalienceFocusConfig, SalienceMap, SalienceProgressiveConfig, Stop,
-    Unstoppable, at, calibrated_jxl_quality, quality_to_distance,
+    SalienceFaceRect, SalienceFocusConfig, SalienceMap, SalienceProgressiveConfig,
+    SizeTargetOutcome, Stop, Unstoppable, at, calibrated_jxl_quality, quality_to_distance,
 };
 #[doc(hidden)]
 pub use api::{
