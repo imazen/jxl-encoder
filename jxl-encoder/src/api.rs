@@ -5974,6 +5974,9 @@ mod request_stop_tests {
     }
 }
 
+mod resolved;
+pub use resolved::{EncodeAdmission, ResolvedEncodeJob};
+
 /// An encoding request — binds config + image dimensions + pixel layout.
 ///
 /// Created via [`LosslessConfig::encode_request`] or [`LossyConfig::encode_request`].
@@ -7092,7 +7095,7 @@ impl<'a> EncodeRequest<'a> {
     /// Encode pixels and return the JXL bytes.
     #[track_caller]
     pub fn encode(self, pixels: &[u8]) -> Result<Vec<u8>> {
-        self.encode_inner(pixels)
+        self.encode_inner(pixels, None)
             .map(|mut r| r.take_data().unwrap())
             .at()
     }
@@ -7100,13 +7103,13 @@ impl<'a> EncodeRequest<'a> {
     /// Encode pixels and return the JXL bytes together with [`EncodeStats`].
     #[track_caller]
     pub fn encode_with_stats(self, pixels: &[u8]) -> Result<EncodeResult> {
-        self.encode_inner(pixels).at()
+        self.encode_inner(pixels, None).at()
     }
 
     /// Encode pixels, appending to an existing buffer. Returns metrics.
     #[track_caller]
     pub fn encode_into(self, pixels: &[u8], out: &mut Vec<u8>) -> Result<EncodeResult> {
-        let mut result = self.encode_inner(pixels).at()?;
+        let mut result = self.encode_inner(pixels, None).at()?;
         if let Some(data) = result.data.take() {
             out.extend_from_slice(&data);
         }
@@ -7117,27 +7120,73 @@ impl<'a> EncodeRequest<'a> {
     #[cfg(feature = "std")]
     #[track_caller]
     pub fn encode_to(self, pixels: &[u8], mut dest: impl std::io::Write) -> Result<EncodeResult> {
-        let mut result = self.encode_inner(pixels).at()?;
+        let mut result = self.encode_inner(pixels, None).at()?;
         if let Some(data) = result.data.take() {
             dest.write_all(&data).map_err(at_from)?;
         }
         Ok(result)
     }
 
-    fn encode_inner(self, pixels: &[u8]) -> Result<EncodeResult> {
+    /// Admit a still image from its declaration and bind the worker and memory decisions.
+    ///
+    /// The ambient pool is sampled here. The job keeps its selected width if
+    /// executed from another pool. Buffer contents and metadata are validated
+    /// by [`ResolvedEncodeJob::encode`].
+    pub fn resolve(self) -> Result<ResolvedEncodeJob<'a>> {
+        if let Some(stop) = self.stop {
+            stop.check().map_err(|_| at!(EncodeError::Cancelled))?;
+        }
+        validate_dims(self.width, self.height).at()?;
+        self.check_limits()?;
+        self.validate_request_config()?;
+        let mut preflight = self.preflight(true)?;
+        preflight.bound = true;
+        let requested_threads = match self.config {
+            ConfigRef::Lossless(config) => config.threads,
+            ConfigRef::Lossy(config) => config.threads,
+        };
+        let admission = EncodeAdmission {
+            dimensions: (self.width, self.height),
+            layout: self.layout,
+            effort: match self.config {
+                ConfigRef::Lossless(config) => config.effort,
+                ConfigRef::Lossy(config) => config.effort,
+            },
+            requested_threads,
+            effective_threads: preflight.effective_threads,
+            memory_cap: preflight.budget.cap(),
+            estimated_peak_bytes: preflight.estimated_peak_bytes,
+            sectioned_tree_estimate: preflight.sectioned_tree_estimate,
+        };
+        Ok(ResolvedEncodeJob {
+            request: self,
+            admission,
+            preflight,
+        })
+    }
+
+    fn encode_inner(
+        self,
+        pixels: &[u8],
+        preflight: Option<EncodePreflight>,
+    ) -> Result<EncodeResult> {
         let stop = self.stop.map(RequestStop::new);
         let result = EncodeRequest {
             stop: stop.as_ref().map(|s| s as &dyn Stop),
             ..self
         }
-        .encode_inner_with_stop(pixels);
+        .encode_inner_with_stop(pixels, preflight);
         match stop.as_ref() {
             Some(stop) => stop.finish(result),
             None => result,
         }
     }
 
-    fn encode_inner_with_stop(self, pixels: &[u8]) -> Result<EncodeResult> {
+    fn encode_inner_with_stop(
+        self,
+        pixels: &[u8],
+        preflight: Option<EncodePreflight>,
+    ) -> Result<EncodeResult> {
         if let Some(stop) = self.stop {
             stop.check().map_err(|_| at!(EncodeError::Cancelled))?;
         }
@@ -7158,17 +7207,7 @@ impl<'a> EncodeRequest<'a> {
         self.check_limits()?;
         #[cfg(feature = "rate-control")]
         self.validate_rate_control()?;
-        // Run the full config validator (distance, effort, iter
-        // counts, mutual exclusivity, etc.). This was previously
-        // opt-in via `cfg.validate()`; auto-calling it on the encode
-        // path means callers no longer have to remember to invoke it.
-        match self.config {
-            ConfigRef::Lossy(cfg) => {
-                cfg.validate().map_err(at_from)?;
-                validate_lossy_manual_splines(cfg)?;
-            }
-            ConfigRef::Lossless(cfg) => cfg.validate().map_err(at_from)?,
-        }
+        self.validate_request_config()?;
         // W44-222: install Tier-2 knobs (if any) into the runtime-tuning
         // override before encoding starts. Default knobs (the round-trip
         // case) are detected by comparing against `Tier2Knobs::default()`
@@ -7242,45 +7281,10 @@ impl<'a> EncodeRequest<'a> {
         validate_source_gamma(self.source_gamma)?;
         validate_intrinsic_size(self.metadata.and_then(|m| m.intrinsic_size))?;
 
-        // Build the per-encode allocation budget + choose the worker
-        // thread count. Caller-supplied Limits.max_memory_bytes wins;
-        // otherwise Limits provides its path-aware soft-default cap. The
-        // budget is threaded through to major dimension-driven allocation
-        // sites (XYB planes, padded scratch, group buffers, modular
-        // channels) via RAII guards; peak working-set is observable
-        // post-encode via `EncodeStats::budget_peak_bytes`.
-        //
-        // The up-front check uses the calibrated path/effort/thread-aware
-        // estimate (`heuristics::estimate_encode_threaded`): threads are
-        // walked down until the estimate fits the cap (and the detected
-        // available RAM × 0.8), and the encode is rejected only when even
-        // the single-threaded estimate exceeds the cap — an early,
-        // meaningful bail-out for absurd dimensions instead of a
-        // confusing mid-encode failure (or a kernel OOM kill).
-        let (is_lossless, effort, requested_threads) = match self.config {
-            ConfigRef::Lossless(cfg) => (true, cfg.effort, cfg.threads),
-            ConfigRef::Lossy(cfg) => (false, cfg.effort, cfg.threads),
+        let preflight = match preflight {
+            Some(preflight) => preflight,
+            None => self.preflight(false)?,
         };
-        // Sectioned local trees (imazen/jxl-encoder#96): a lossless config
-        // whose knob can engage per-group trees is admitted and estimated
-        // on the sectioned band where the frame encoder's gate will pick
-        // it (see `encode_preflight_with_sectioned`).
-        let sectioned = match self.config {
-            ConfigRef::Lossless(cfg) => cfg.sectioned_trees(),
-            ConfigRef::Lossy(_) => SectionedTrees::Off,
-        };
-        let preflight = encode_preflight_with_sectioned(
-            self.width,
-            self.height,
-            self.layout.bytes_per_pixel() as u8,
-            self.layout.has_alpha(),
-            is_lossless,
-            effort,
-            requested_threads,
-            false,
-            self.limits,
-            sectioned,
-        )?;
         if matches!(self.config, ConfigRef::Lossy(cfg) if cfg.canonicalize_input) {
             let canonical = canonicalize::prepare(&self, pixels, &preflight.budget)?;
             if let Some((buffer, layout, _guard)) = canonical {
@@ -7316,6 +7320,52 @@ impl<'a> EncodeRequest<'a> {
         self.encode_prepared(pixels, preflight)
     }
 
+    fn validate_request_config(&self) -> Result<()> {
+        // Run the full config validator (distance, effort, iter
+        // counts, mutual exclusivity, etc.). This was previously
+        // opt-in via `cfg.validate()`; auto-calling it on the encode
+        // path means callers no longer have to remember to invoke it.
+        match self.config {
+            ConfigRef::Lossy(cfg) => {
+                cfg.validate().map_err(at_from)?;
+                validate_lossy_manual_splines(cfg)?;
+            }
+            ConfigRef::Lossless(cfg) => cfg.validate().map_err(at_from)?,
+        }
+        Ok(())
+    }
+
+    fn preflight(&self, bound: bool) -> Result<EncodePreflight> {
+        let (is_lossless, effort, requested_threads) = match self.config {
+            ConfigRef::Lossless(cfg) => (true, cfg.effort, cfg.threads),
+            ConfigRef::Lossy(cfg) => (false, cfg.effort, cfg.threads),
+        };
+        // Sectioned local trees (imazen/jxl-encoder#96): a lossless config
+        // whose knob can engage per-group trees is admitted and estimated
+        // on the sectioned band where the frame encoder's gate will pick
+        // it (see `encode_preflight_with_sectioned`).
+        let sectioned = match self.config {
+            ConfigRef::Lossless(cfg) => cfg.sectioned_trees(),
+            ConfigRef::Lossy(_) => SectionedTrees::Off,
+        };
+        encode_preflight_with_sectioned(
+            self.width,
+            self.height,
+            self.layout.bytes_per_pixel() as u8,
+            self.layout.has_alpha(),
+            is_lossless,
+            effort,
+            if bound && !cfg!(feature = "parallel") {
+                1
+            } else {
+                requested_threads
+            },
+            false,
+            self.limits,
+            sectioned,
+        )
+    }
+
     fn encode_prepared(&self, pixels: &[u8], preflight: EncodePreflight) -> Result<EncodeResult> {
         // Canonicalization can remove layout alpha. Count implicit channels
         // on the prepared layout, while retaining every caller-supplied extra.
@@ -7329,6 +7379,7 @@ impl<'a> EncodeRequest<'a> {
             budget,
             threads,
             estimated_peak_bytes,
+            ..
         } = preflight;
 
         // Repack strided input into a tightly-packed buffer once.
@@ -7350,15 +7401,26 @@ impl<'a> EncodeRequest<'a> {
             pixels
         };
 
-        let (codestream, mut stats) = run_with_threads(threads, || match self.config {
+        let pool_threads = if preflight.bound
+            && threads == 0
+            && ambient_thread_count() != preflight.effective_threads
+        {
+            preflight.effective_threads
+        } else {
+            threads
+        };
+        let encode = || match self.config {
             ConfigRef::Lossless(cfg) => self.encode_lossless(cfg, pixels, &budget),
             ConfigRef::Lossy(cfg) => self.encode_lossy(cfg, pixels, &budget),
-        })
-        .map_err(at_from)?;
+        };
+        let (codestream, mut stats) =
+            run_with_threads_policy(pool_threads, preflight.bound, encode)
+                .map_err(at_from)?
+                .map_err(at_from)?;
 
         stats.codestream_size = codestream.len();
         stats.budget_peak_bytes = budget.peak();
-        stats.threads_used = threads as u32;
+        stats.threads_used = pool_threads as u32;
         stats.estimated_peak_bytes = estimated_peak_bytes;
 
         // Pick the codestream level: 5 for baseline-fits images, 10
@@ -10661,7 +10723,7 @@ impl LossyEncoder {
         request.premultiplied_alpha = self.premultiplied_alpha;
         request.bits_per_sample = self.bits_per_sample;
         request.brotli_metadata_quality = self.brotli_metadata_quality;
-        request.encode_inner(&self.source_pixels)
+        request.encode_inner(&self.source_pixels, None)
     }
 }
 
@@ -11341,6 +11403,7 @@ impl LosslessEncoder {
             budget,
             threads,
             estimated_peak_bytes,
+            ..
         } = preflight;
 
         let mut image = ModularImage {
@@ -11835,6 +11898,9 @@ pub(crate) struct EncodePreflight {
     pub(crate) threads: usize,
     /// Calibrated peak estimate (bytes) at the chosen thread count.
     pub(crate) estimated_peak_bytes: u64,
+    effective_threads: usize,
+    sectioned_tree_estimate: bool,
+    bound: bool,
 }
 
 /// Detected available system RAM in bytes (Linux `/proc/meminfo`
@@ -11998,13 +12064,8 @@ pub(crate) fn encode_preflight_with_sectioned(
     let sectioned_arm = is_lossless
         && crate::heuristics::sectioned_estimate_available(effort)
         && matches!(sectioned, SectionedTrees::On | SectionedTrees::Auto);
-    // Mirror of the frame encoder's `Auto` gate
-    // (`modular::frame::auto_tree_mode` + its `memory_pressure` input,
-    // which estimates at the same 3-byte input term regardless of layout):
-    // sectioned when the whole-image estimate does not fit the cap, or at
-    // effort <= 7 with more than one worker (2026-08-19 policy). Without
-    // the `parallel` feature the encoder's effective thread count is
-    // always 1, so the thread arm cannot fire there.
+    // Match the frame encoder's pressure input, which uses the same
+    // three-byte input term regardless of layout.
     let auto_pressure = sectioned_arm
         && matches!(sectioned, SectionedTrees::Auto)
         && crate::heuristics::estimate_encode(width, height, 3, has_alpha, true, effort)
@@ -12014,8 +12075,14 @@ pub(crate) fn encode_preflight_with_sectioned(
             && match sectioned {
                 SectionedTrees::On => true,
                 SectionedTrees::Auto => {
-                    auto_pressure
-                        || (cfg!(feature = "parallel") && effort <= 7 && threads.max(1) > 1)
+                    use crate::modular::frame::{TreeMode, auto_tree_mode};
+
+                    let effective_threads = if cfg!(feature = "parallel") {
+                        threads
+                    } else {
+                        1
+                    };
+                    auto_tree_mode(effort, effective_threads, auto_pressure) == TreeMode::Sectioned
                 }
                 SectionedTrees::Off | SectionedTrees::Hybrid => false,
             }
@@ -12076,8 +12143,8 @@ pub(crate) fn encode_preflight_with_sectioned(
         }));
     }
 
-    let (threads, estimated_peak_bytes) = if admission_only {
-        (requested_threads, est_t1)
+    let (threads, estimate_threads, estimated_peak_bytes) = if admission_only {
+        (requested_threads, 1, est_t1)
     } else {
         // Thread choice target: the budget cap, additionally soft-capped
         // by detected available RAM × 0.8 (availability shapes the thread
@@ -12114,9 +12181,9 @@ pub(crate) fn encode_preflight_with_sectioned(
             // (notably 0 = ambient pool, which `run_with_threads` treats
             // specially — byte-and-pool-identical to the pre-existing
             // behaviour).
-            (requested_threads, est)
+            (requested_threads, t, est)
         } else {
-            (t, est)
+            (t, t, est)
         }
     };
 
@@ -12124,38 +12191,40 @@ pub(crate) fn encode_preflight_with_sectioned(
         budget: crate::budget::MemoryBudget::with_alloc_policy(budget_cap, fallible),
         threads,
         estimated_peak_bytes,
+        effective_threads: if cfg!(feature = "parallel") {
+            estimate_threads
+        } else {
+            1
+        },
+        sectioned_tree_estimate: sectioned_engages(estimate_threads),
+        bound: false,
     })
 }
 
 // ── Thread pool helper ──────────────────────────────────────────────────────
 
-/// Run a closure inside a rayon thread pool when the `parallel` feature
-/// is enabled and `threads > 1`. Otherwise, just call the closure directly.
-///
-/// - `threads == 0`: use the ambient rayon pool (caller controls via
-///   `pool.install()` or the global default).
-/// - `threads == 1`: direct call — note the encode body's internal
-///   `parallel_map` / `par_sort` still target the AMBIENT pool, so `1`
-///   does NOT mean sequential internals (historic behaviour; output is
-///   thread-count byte-invariant — 4-way sha256 check, 2026-06-10).
-///   Two alternatives were measured and REJECTED
-///   (`benchmarks/perf_pool1t_2026-06-10.meta`): a true one-worker pool
-///   (+70..+195 % wall — the ambient-width parallelism dwarfs the
-///   per-call cold-bridge toll) and a `rayon::join` warm entry
-///   (+1.7..+3.7 % on 3 of 4 cells). The `Registry::in_worker_cold` /
-///   `LockLatch` frames in profiles are bridge FRAMES carrying the
-///   enclosed work's samples, not recoverable overhead — don't respawn
-///   this without new structure.
-/// - `threads >= 2`: create a dedicated pool with that many threads.
+/// Run a closure on the ambient pool for zero, or a dedicated pool otherwise.
 #[cfg(feature = "parallel")]
 fn run_with_threads<T>(threads: usize, f: impl FnOnce() -> T + Send) -> T
+where
+    T: Send,
+{
+    run_with_threads_policy(threads, false, f).expect("legacy pool fallback is enabled")
+}
+
+#[cfg(feature = "parallel")]
+fn run_with_threads_policy<T>(
+    threads: usize,
+    bound: bool,
+    f: impl FnOnce() -> T + Send,
+) -> core::result::Result<T, EncodeError>
 where
     T: Send,
 {
     if threads == 0 {
         // Documented contract: ambient rayon pool (caller controls via
         // pool.install around the encode call).
-        return f();
+        return Ok(f());
     }
     // threads >= 1: dedicated pool of exactly that size. `threads == 1`
     // MUST install a 1-thread pool — the pre-2026-06-12 early-return ran
@@ -12167,16 +12236,17 @@ where
         Ok(pool) => {
             #[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
             let objective = crate::vardct::rdo_oracle::current_rdo_objective();
-            pool.install(move || {
+            Ok(pool.install(move || {
                 // The preflight can select a private pool for an ambient
                 // request. The configured objective belongs to this encode.
                 #[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
                 let _objective =
                     objective.map(|obj| crate::vardct::rdo_oracle::set_rdo_objective(Some(obj)));
                 f()
-            })
+            }))
         }
-        Err(_) => f(),
+        Err(error) if bound => Err(EncodeError::from(std::io::Error::other(error))),
+        Err(_) => Ok(f()),
     }
 }
 
@@ -12203,6 +12273,15 @@ fn dedicated_encode_pool_retains_the_callers_rdo_objective() {
 #[cfg(not(feature = "parallel"))]
 fn run_with_threads<T>(_threads: usize, f: impl FnOnce() -> T) -> T {
     f()
+}
+
+#[cfg(not(feature = "parallel"))]
+fn run_with_threads_policy<T>(
+    _threads: usize,
+    _bound: bool,
+    f: impl FnOnce() -> T,
+) -> core::result::Result<T, EncodeError> {
+    Ok(f())
 }
 
 // ── Animation encode implementations ────────────────────────────────────────
