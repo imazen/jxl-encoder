@@ -12,9 +12,12 @@ use zencodec::estimate::{
 use crate::EncodeMode;
 mod color;
 mod common;
+mod job;
 
 pub use color::{PreparedPixelMetadata, pixel_layout, prepare_pixel_metadata};
+use common::codec_error;
 use common::{CodecFailure, JXL_ENCODE_CAPS, invalid, unsupported};
+pub use job::{JxlEncodeJob, JxlEncoderConfig};
 
 const PRACTICAL: [i32; 2] = [1, 10];
 const ARCHIVAL: f32 = 1.5;
