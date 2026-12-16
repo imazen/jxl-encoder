@@ -83,6 +83,8 @@ pub(crate) fn cast_pixel_lanes<T: bytemuck::AnyBitPattern>(
 
 // ── Error type ──────────────────────────────────────────────────────────────
 
+mod adaptive;
+pub use adaptive::{AdaptiveControl, AdaptiveOptions};
 mod errors;
 pub(crate) use errors::at_from;
 pub use errors::*;
