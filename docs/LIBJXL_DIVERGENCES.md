@@ -594,6 +594,15 @@ to reduce the complete output through the final byte alignment. The memory
 budget can decline optional scratch. Libjxl chooses these coding options
 from its configured speed tier. Status is intentional and opt-in.
 
+With an explicit soft time budget, the deadline covers preparation through
+container output. The preceding DC/AC code build supplies an in-job timing
+sample. The predictor budgets three times that sample for integer-code
+search and twice for enhanced clustering, plus 300 µs and 1 µs per 128
+tokens. The finalization reserve is half the sample plus 500 µs and 1 µs per
+128 pixels. These are conservative estimates for trial admission. Expiry
+at a trial checkpoint discards the pending candidate. Mandatory writing
+can overrun and reports the measured overrun.
+
 ### Explicit RGB8 ICC conversion backend (2026-11-22)
 
 For the optional subsampled RGB8 coefficient path, the `cms-lcms` feature
