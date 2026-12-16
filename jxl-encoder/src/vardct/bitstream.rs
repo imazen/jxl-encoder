@@ -3600,6 +3600,7 @@ impl VarDctEncoder {
             None,
             writer,
             stop,
+            None,
         )?;
 
         crate::error::check_stop(stop)?;
@@ -3620,6 +3621,29 @@ impl VarDctEncoder {
     }
 
     #[allow(clippy::too_many_arguments)]
+    pub(super) fn encode_two_pass_with_trials(
+        &self,
+        frame: &PreparedVarDctFrame<'_>,
+        extras: &[super::extras::VardctExtra<'_>],
+        patches: Option<&super::patches::PatchesData>,
+        splines: Option<&super::splines::SplinesData>,
+        float_dc: Option<&[Vec<f32>; 3]>,
+        stop: Option<&dyn enough::Stop>,
+        adaptive: &crate::api::AdaptiveRun<'_>,
+    ) -> Result<FrameBytes> {
+        self.encode_two_pass_impl(
+            frame,
+            extras,
+            patches,
+            splines,
+            float_dc,
+            None,
+            stop,
+            Some(adaptive),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn encode_two_pass_observed(
         &self,
         frame: &PreparedVarDctFrame<'_>,
@@ -3629,6 +3653,23 @@ impl VarDctEncoder {
         float_dc: Option<&[Vec<f32>; 3]>,
         written_dc: Option<&mut WrittenDc>,
         stop: Option<&dyn enough::Stop>,
+    ) -> Result<FrameBytes> {
+        self.encode_two_pass_impl(
+            frame, extras, patches, splines, float_dc, written_dc, stop, None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_two_pass_impl(
+        &self,
+        frame: &PreparedVarDctFrame<'_>,
+        extras: &[super::extras::VardctExtra<'_>],
+        patches: Option<&super::patches::PatchesData>,
+        splines: Option<&super::splines::SplinesData>,
+        float_dc: Option<&[Vec<f32>; 3]>,
+        written_dc: Option<&mut WrittenDc>,
+        stop: Option<&dyn enough::Stop>,
+        adaptive: Option<&crate::api::AdaptiveRun<'_>>,
     ) -> Result<FrameBytes> {
         let PreparedVarDctFrame {
             width,
@@ -3722,6 +3763,7 @@ impl VarDctEncoder {
             written_dc,
             &mut writer,
             stop,
+            adaptive,
         )?;
 
         let frame_level = self.output_frame_level(&writer, width, height)?;
@@ -3748,6 +3790,7 @@ impl VarDctEncoder {
         #[allow(unused_mut)] mut written_dc: Option<&mut WrittenDc>,
         writer: &mut BitWriter,
         stop: Option<&dyn enough::Stop>,
+        adaptive: Option<&crate::api::AdaptiveRun<'_>>,
     ) -> Result<()> {
         #[cfg(all(
             feature = "std",
@@ -8859,6 +8902,51 @@ impl VarDctEncoder {
                     block_ctx_map.num_ctxs
                 );
             }
+        }
+
+        if let Some(run) = adaptive
+            && num_passes == 1
+            && !self.profile.entropy_codes_libjxl_parity
+            && extras.is_empty()
+            && ac_lz77_params_per_pass[0].is_none()
+            && raced_ac_sections.is_none()
+            && final_ac_context_map.is_none()
+            && final_ac_context_maps_per_pass.is_empty()
+        {
+            let trials = super::effort_trial::Trials {
+                run,
+                groups: &ac_section_tokens_per_pass[0],
+                budget: self.budget.as_ref(),
+                stop,
+                single_section: num_groups == 1 && num_dc_groups == 1,
+            };
+            trials.refine(
+                &mut ac_built_codes[0],
+                crate::entropy_coding::encode::AnsBuildOptions {
+                    enhanced_clustering: self.profile.enhanced_clustering_vardct,
+                    optimize_uint_configs: self.profile.optimize_uint_configs_vardct,
+                    total_pixel_hint: Some(width * height),
+                    ans_strategy: self.profile.ans_histogram_strategy_vardct,
+                    libjxl_params: false,
+                },
+                |code| {
+                    let mut global = BitWriter::with_capacity(4096);
+                    self.write_ac_global_with_tuning(
+                        num_groups,
+                        core::slice::from_ref(code),
+                        used_orders,
+                        coeff_order_tokens.as_deref(),
+                        &ac_lz77_params_per_pass,
+                        &mut global,
+                        tuning_hfglobal_parity,
+                        params.custom_dequant.as_deref(),
+                        super::quant::active_slot_mask(ac_strategy),
+                        None,
+                    )?;
+                    Ok(global.bits_written())
+                },
+                toc_entry_bits,
+            )?;
         }
 
         // ── Pass 2: Write bitstream ──

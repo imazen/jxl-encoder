@@ -139,10 +139,10 @@ pub use loop_trace::{LoopFrame, LoopTrace};
 pub use zenpixels_convert::Orientation;
 // Re-export new API as primary
 pub use api::{
-    AdaptiveControl, AdaptiveOptions, AnimationFrame, AnimationParams, At, BlendMode, Buffering,
-    ChromaSubsampling, ContainerMode, EncodeError, EncodeMode, EncodeRequest, EncodeResult,
-    EncodeStats, EncoderMode, ImageMetadata, Limits, LosslessConfig, LosslessEncoder, LossyConfig,
-    LossyEncoder, LossyTuning, Lz77Method, MAX_FASTER_DECODING, MAX_PROGRESSIVE_DC,
+    AdaptiveControl, AdaptiveOptions, AdaptiveStats, AnimationFrame, AnimationParams, At,
+    BlendMode, Buffering, ChromaSubsampling, ContainerMode, EncodeError, EncodeMode, EncodeRequest,
+    EncodeResult, EncodeStats, EncoderMode, ImageMetadata, Limits, LosslessConfig, LosslessEncoder,
+    LossyConfig, LossyEncoder, LossyTuning, Lz77Method, MAX_FASTER_DECODING, MAX_PROGRESSIVE_DC,
     NonFiniteAction, PixelLayout, PremultipliedAlphaMode, ProgressiveMode, Quality, ResultAtExt,
     SalienceFaceRect, SalienceFocusConfig, SalienceMap, SalienceProgressiveConfig, Stop,
     Unstoppable, at, calibrated_jxl_quality, quality_to_distance,

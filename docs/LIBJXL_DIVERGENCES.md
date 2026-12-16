@@ -578,6 +578,22 @@ VarDCT stream learner. See [lossless tracking](LIBJXL_PARITY_TRACKING.md).
 
 ## E. Per-API behavior divergences (opt-in)
 
+### Adaptive still effort window (#166)
+
+`EncodeRequest::encode_adaptive` can try alternate ANS codes after the
+ordinary lossy still encode settles its coefficients. Each effort level
+above the configured baseline allows one trial, up to the available
+integer-code and histogram-clustering alternatives. The trial requires
+a single AC pass using ANS without LZ77, a non-parity entropy profile,
+and no separately selected AC sections or context-map override.
+
+The trials reuse the live AC tokens and do not change scans, coefficients,
+quantization or filters. Selection requires a reduction of at least eight
+bits after accounting for affected section padding and TOC widths, enough
+to reduce the complete output through the final byte alignment. The memory
+budget can decline optional scratch. Libjxl chooses these coding options
+from its configured speed tier. Status is intentional and opt-in.
+
 ### Explicit RGB8 ICC conversion backend (2026-11-22)
 
 For the optional subsampled RGB8 coefficient path, the `cms-lcms` feature

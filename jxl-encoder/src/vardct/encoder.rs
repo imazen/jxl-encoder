@@ -3698,6 +3698,7 @@ impl VarDctEncoder {
                     LinearSource::Borrowed(linear_rgb),
                     &[ec],
                     stop,
+                    None,
                 )
                 .map(|tracked| tracked.output)
             }
@@ -3741,8 +3742,9 @@ impl VarDctEncoder {
         linear_src: LinearSource<'_>,
         extras: &[crate::api::ExtraChannel<'_>],
         stop: Option<&dyn Stop>,
+        adaptive: Option<&crate::api::AdaptiveRun<'_>>,
     ) -> Result<TrackedVarDctOutput> {
-        self.encode_with_extras_stop_impl(width, height, linear_src, extras, stop)
+        self.encode_with_extras_stop_impl(width, height, linear_src, extras, stop, adaptive)
     }
 
     /// Like [`encode_with_extras`](Self::encode_with_extras) but polls `stop`
@@ -3762,6 +3764,7 @@ impl VarDctEncoder {
             LinearSource::Borrowed(linear_rgb),
             extras,
             stop,
+            None,
         )
         .map(|tracked| tracked.output)
     }
@@ -3788,6 +3791,7 @@ impl VarDctEncoder {
         linear_src: LinearSource<'_>,
         extras: &[crate::api::ExtraChannel<'_>],
         stop: Option<&dyn Stop>,
+        adaptive: Option<&crate::api::AdaptiveRun<'_>>,
     ) -> Result<TrackedVarDctOutput> {
         // Materialize the internal `VardctExtra` views, validating
         // dimensions + bit depth + dim_shift up-front before any work.
@@ -3817,7 +3821,7 @@ impl VarDctEncoder {
         }
 
         self.check_alpha_squeeze_supported(&views, Some((width, height)))?;
-        self.encode_inner(width, height, linear_src, &views, stop)
+        self.encode_inner(width, height, linear_src, &views, stop, adaptive)
     }
 
     /// Chunk-2.b gate (multi-group + dim_shift consolidation).
@@ -4005,6 +4009,7 @@ impl VarDctEncoder {
         mut linear_src: LinearSource<'_>,
         extras: &[super::extras::VardctExtra<'_>],
         stop: Option<&dyn Stop>,
+        adaptive: Option<&crate::api::AdaptiveRun<'_>>,
     ) -> Result<TrackedVarDctOutput> {
         let linear_rgb = linear_src.slice();
         // Earliest cancellation checkpoint — polled BEFORE any encode work, on
@@ -9125,14 +9130,26 @@ impl VarDctEncoder {
         if optimize_codes_effective {
             let strategy_counts = ac_strategy.strategy_histogram();
             let encode_baseline = || {
-                self.encode_two_pass(
-                    &prepared_frame,
-                    extras,
-                    patches_data.as_ref(),
-                    splines_data.as_ref(),
-                    Some(&transform_out.float_dc),
-                    stop,
-                )
+                if let Some(adaptive) = adaptive.filter(|run| run.can_trial()) {
+                    self.encode_two_pass_with_trials(
+                        &prepared_frame,
+                        extras,
+                        patches_data.as_ref(),
+                        splines_data.as_ref(),
+                        Some(&transform_out.float_dc),
+                        stop,
+                        adaptive,
+                    )
+                } else {
+                    self.encode_two_pass(
+                        &prepared_frame,
+                        extras,
+                        patches_data.as_ref(),
+                        splines_data.as_ref(),
+                        Some(&transform_out.float_dc),
+                        stop,
+                    )
+                }
             };
             #[cfg(all(
                 feature = "std",

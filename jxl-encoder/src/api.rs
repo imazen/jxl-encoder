@@ -84,7 +84,8 @@ pub(crate) fn cast_pixel_lanes<T: bytemuck::AnyBitPattern>(
 // ── Error type ──────────────────────────────────────────────────────────────
 
 mod adaptive;
-pub use adaptive::{AdaptiveControl, AdaptiveOptions};
+pub(crate) use adaptive::AdaptiveRun;
+pub use adaptive::{AdaptiveControl, AdaptiveOptions, AdaptiveStats};
 mod errors;
 pub(crate) use errors::at_from;
 pub use errors::*;
@@ -170,9 +171,15 @@ pub struct EncodeStats {
     /// violates the level it declares.
     needs_modular_32bit: bool,
     needs_frame_level10: bool,
+    adaptive: Option<AdaptiveStats>,
 }
 
 impl EncodeStats {
+    /// Work performed by an opt-in adaptive still request.
+    pub fn adaptive(&self) -> Option<&AdaptiveStats> {
+        self.adaptive.as_ref()
+    }
+
     /// Size of the JXL codestream in bytes (before container wrapping).
     pub fn codestream_size(&self) -> usize {
         self.codestream_size
@@ -1777,6 +1784,7 @@ impl LosslessConfig {
     ) -> EncodeRequest<'_> {
         EncodeRequest {
             config: ConfigRef::Lossless(self),
+            adaptive: None,
             width,
             height,
             layout,
@@ -5718,6 +5726,7 @@ impl LossyConfig {
     ) -> EncodeRequest<'_> {
         EncodeRequest {
             config: ConfigRef::Lossy(self),
+            adaptive: None,
             width,
             height,
             layout,
@@ -5981,6 +5990,7 @@ mod request_stop_tests {
 /// Created via [`LosslessConfig::encode_request`] or [`LossyConfig::encode_request`].
 pub struct EncodeRequest<'a> {
     config: ConfigRef<'a>,
+    adaptive: Option<&'a AdaptiveRun<'a>>,
     width: u32,
     height: u32,
     layout: PixelLayout,
@@ -9967,6 +9977,7 @@ impl<'a> EncodeRequest<'a> {
                 crate::vardct::encoder::LinearSource::Owned(encode_rgb),
                 &extras_vec,
                 self.stop,
+                self.adaptive,
             )
             .map_err(EncodeError::from)
         };
