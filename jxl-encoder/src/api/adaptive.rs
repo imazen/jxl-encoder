@@ -383,7 +383,8 @@ impl EncodeRequest<'_> {
             adaptive: Some(&run),
             ..self.with_stop(&stop)
         }
-        .encode_with_stats(pixels);
+        .resolve()
+        .and_then(|job| job.encode(pixels));
         if control.check().is_err() {
             result = Err(at!(EncodeError::Cancelled));
         }
@@ -420,6 +421,44 @@ mod tests {
                 })
             })
             .collect()
+    }
+
+    #[test]
+    fn adaptive_baseline_uses_the_bound_resource_decision() {
+        let (width, height) = (257, 259);
+        let pixels = textured_pixels(width, height);
+        let base = LossyConfig::new(1.0).with_effort(3).with_threads(1);
+        let serial = base
+            .encode_request(width, height, PixelLayout::Rgb8)
+            .resolve()
+            .unwrap();
+        let cap = super::super::Limits::new()
+            .with_max_memory_bytes(serial.admission().estimated_peak_bytes());
+        let config = base.with_threads(4);
+        let request = || {
+            config
+                .encode_request(width, height, PixelLayout::Rgb8)
+                .with_limits(&cap)
+        };
+        let bound = request().resolve().unwrap();
+        let decision = *bound.admission();
+        assert_eq!(decision.effective_threads(), 1);
+        let expected = bound.encode(&pixels).unwrap();
+        let control = AdaptiveControl::new();
+        control.finish_soon();
+        let actual = request()
+            .encode_adaptive(&pixels, AdaptiveOptions::new(&control))
+            .unwrap();
+        assert_eq!(
+            actual.stats().threads_used() as usize,
+            decision.effective_threads()
+        );
+        assert_eq!(
+            actual.stats().estimated_peak_bytes(),
+            decision.estimated_peak_bytes()
+        );
+        assert_eq!(actual.data(), expected.data());
+        assert_eq!(actual.stats().adaptive().unwrap().trials_started(), 0);
     }
 
     #[test]
