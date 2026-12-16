@@ -36,6 +36,8 @@ extern crate alloc;
 whereat::define_at_crate_info!(path = "jxl-encoder/");
 
 pub mod api;
+#[cfg(feature = "zencodec")]
+pub mod codec;
 // #76 (0.4.0): the modules below are the encoder's internal machinery
 // and instrumentation. The supported surface is `api` plus the crate-root
 // re-exports; a small set of extra entry points survives as doc-hidden
