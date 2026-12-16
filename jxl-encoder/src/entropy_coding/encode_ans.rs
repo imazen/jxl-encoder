@@ -349,7 +349,9 @@ pub fn build_entropy_code_from_accumulated_ans_with_strategy(
         false,
         None,
         0.0,
+        None,
     )
+    .expect("uncancelled ANS code build failed")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -365,15 +367,14 @@ fn build_entropy_code_from_accumulated_ans_inner(
     coarse_ans_clustering: bool,
     max_histograms_cap: Option<usize>,
     cm_merge_bonus_bits: f32,
-) -> OwnedAnsEntropyCode {
-    use crate::entropy_coding::cluster::{
-        ClusteringType, EntropyType, cluster_histograms as enhanced_cluster,
-        cluster_histograms_with_merge_bonus,
-    };
+    stop: Option<&dyn enough::Stop>,
+) -> Result<OwnedAnsEntropyCode> {
+    use crate::entropy_coding::cluster::{ClusteringType, EntropyType, cluster_histograms_stop};
     use crate::entropy_coding::histogram::Histogram as EnhancedHistogram;
 
     let num_contexts = data.num_contexts;
 
+    crate::error::check_stop(stop)?;
     // Cluster histograms
     let cluster_type = if enhanced_clustering {
         ClusteringType::Best
@@ -399,19 +400,20 @@ fn build_entropy_code_from_accumulated_ans_inner(
     } else {
         EntropyType::Ans
     };
-    let result = if cm_merge_bonus_bits > 0.0 {
-        cluster_histograms_with_merge_bonus(
-            cluster_type,
-            entropy_type,
-            &data.histograms,
-            max_histograms,
-            cm_merge_bonus_bits,
-        )
-    } else {
-        enhanced_cluster(cluster_type, entropy_type, &data.histograms, max_histograms)
-    }
-    .expect("ANS clustering failed");
+    let result = cluster_histograms_stop(
+        cluster_type,
+        entropy_type,
+        &data.histograms,
+        max_histograms,
+        if cm_merge_bonus_bits > 0.0 {
+            cm_merge_bonus_bits
+        } else {
+            0.0
+        },
+        stop,
+    )?;
 
+    crate::error::check_stop(stop)?;
     let context_map: Vec<u8> = result.symbols.iter().map(|&s| s as u8).collect();
     debug_assert_eq!(context_map.len(), num_contexts);
 
@@ -446,6 +448,7 @@ fn build_entropy_code_from_accumulated_ans_inner(
         }
     }
 
+    crate::error::check_stop(stop)?;
     // Optimize per-histogram HybridUint configs from merged value frequencies.
     // libjxl uses uint_method=kNone (no optimization) for VarDCT AC/DC at effort < 9.
     // The fast optimization can pick non-default configs whose signaling overhead
@@ -462,6 +465,7 @@ fn build_entropy_code_from_accumulated_ans_inner(
         optimize_uint_configs_fast_from_freqs(&merged_value_freqs, lz77, libjxl_params)
     };
 
+    crate::error::check_stop(stop)?;
     // Build ANS histograms with the optimized configs. Per-histogram
     // independent: each iteration reads merged_value_freqs[h],
     // merged_lz77_freqs[h], uint_configs[h] and the read-only
@@ -570,6 +574,7 @@ fn build_entropy_code_from_accumulated_ans_inner(
             .expect("ANS histogram normalization failed")
         });
 
+    crate::error::check_stop(stop)?;
     // Compute global log_alpha_size
     let max_alphabet_size = ans_histograms
         .iter()
@@ -609,14 +614,15 @@ fn build_entropy_code_from_accumulated_ans_inner(
             .expect("ANS distribution building failed")
         });
 
-    OwnedAnsEntropyCode {
+    crate::error::check_stop(stop)?;
+    Ok(OwnedAnsEntropyCode {
         context_map,
         histograms: ans_histograms,
         distributions: ans_distributions,
         log_alpha_size,
         uint_configs,
         libjxl_log_alpha: libjxl_params,
-    }
+    })
 }
 
 /// Build an ANS entropy code from collected tokens.
@@ -797,17 +803,20 @@ pub(crate) fn build_entropy_code_ans_from_token_groups_with_cluster_tuning(
         false,
         max_histograms_cap,
         cm_merge_bonus_bits,
+        None,
     )
+    .expect("uncancelled ANS code build failed")
 }
 
 /// Like [`build_entropy_code_ans_from_token_groups_with_strategy`] but uses
 /// `COARSE_SHIFT = 3` (`EntropyType::AnsCoarse`) for histogram clustering.
-pub(crate) fn build_entropy_code_ans_from_token_groups_coarse(
+pub(crate) fn build_entropy_code_ans_from_token_groups_coarse_stop(
     groups: &[&[Token]],
     num_contexts: usize,
     lz77: Option<&Lz77Params>,
     options: AnsBuildOptions,
-) -> OwnedAnsEntropyCode {
+    stop: Option<&dyn enough::Stop>,
+) -> Result<OwnedAnsEntropyCode> {
     let AnsBuildOptions {
         enhanced_clustering,
         optimize_uint_configs,
@@ -816,8 +825,7 @@ pub(crate) fn build_entropy_code_ans_from_token_groups_coarse(
         libjxl_params,
     } = options;
     let accumulated =
-        accumulate_groups_parallel(groups, num_contexts, lz77, optimize_uint_configs, None)
-            .expect("uncancelled ANS accumulation cannot fail");
+        accumulate_groups_parallel(groups, num_contexts, lz77, optimize_uint_configs, stop)?;
     build_entropy_code_from_accumulated_ans_inner(
         accumulated,
         enhanced_clustering,
@@ -830,6 +838,7 @@ pub(crate) fn build_entropy_code_ans_from_token_groups_coarse(
         true,
         None,
         0.0,
+        stop,
     )
 }
 
@@ -857,7 +866,7 @@ pub(crate) fn build_entropy_code_ans_from_token_groups_with_strategy_stop(
         accumulate_groups_parallel(groups, num_contexts, lz77, optimize_uint_configs, stop)?;
 
     // Phase B: Build entropy code from accumulated data.
-    let code = build_entropy_code_from_accumulated_ans_with_strategy(
+    let code = build_entropy_code_from_accumulated_ans_inner(
         accumulated,
         enhanced_clustering,
         optimize_uint_configs,
@@ -865,7 +874,12 @@ pub(crate) fn build_entropy_code_ans_from_token_groups_with_strategy_stop(
         total_pixel_hint,
         ans_strategy,
         libjxl_params,
-    );
+        false,
+        false,
+        None,
+        0.0,
+        stop,
+    )?;
 
     // Validate: every token in the stream must have a valid, non-zero frequency
     // in the distribution it maps to. Only in debug builds — this is O(n) over all tokens.

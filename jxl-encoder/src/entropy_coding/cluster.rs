@@ -12,7 +12,7 @@ use core::cmp::Ordering;
 use super::histogram::{
     DistanceScratch, Histogram, histogram_distance_reuse, histogram_kl_divergence,
 };
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, check_stop};
 
 /// Minimum distance threshold for creating distinct clusters.
 const MIN_DISTANCE_FOR_DISTINCT: f32 = 48.0;
@@ -114,10 +114,8 @@ pub enum EntropyType {
 /// 4. Assign remaining histograms to nearest cluster
 ///
 /// Matches libjxl's `FastClusterHistograms` function.
-pub fn fast_cluster_histograms(
-    input: &[Histogram],
-    max_histograms: usize,
-) -> Result<ClusterResult> {
+#[cfg(test)]
+fn fast_cluster_histograms(input: &[Histogram], max_histograms: usize) -> Result<ClusterResult> {
     fast_cluster_histograms_with_prev(input, max_histograms, &[])
 }
 
@@ -154,7 +152,8 @@ fn forced_prefix_distance(a: &Histogram, b: &Histogram, scratch: &mut DistanceSc
 /// This is the full implementation matching libjxl's `FastClusterHistograms`.
 /// The `prev_histograms` are fixed clusters that new histograms can be assigned to,
 /// but won't be merged into.
-pub fn fast_cluster_histograms_with_prev(
+#[cfg(test)]
+fn fast_cluster_histograms_with_prev(
     input: &[Histogram],
     max_histograms: usize,
     prev_histograms: &[Histogram],
@@ -164,6 +163,7 @@ pub fn fast_cluster_histograms_with_prev(
         max_histograms,
         prev_histograms,
         histogram_distance_reuse,
+        None,
     )
 }
 
@@ -172,6 +172,7 @@ fn fast_cluster_histograms_with_cost(
     max_histograms: usize,
     prev_histograms: &[Histogram],
     distance: impl Fn(&Histogram, &Histogram, &mut DistanceScratch) -> f32,
+    stop: Option<&dyn enough::Stop>,
 ) -> Result<ClusterResult> {
     if input.is_empty() {
         return Ok(ClusterResult {
@@ -195,6 +196,9 @@ fn fast_cluster_histograms_with_cost(
     // Find largest histogram and compute entropies
     let mut largest_idx = 0;
     for (i, h) in input.iter().enumerate() {
+        if i.is_multiple_of(32) {
+            check_stop(stop)?;
+        }
         if h.total_count == 0 {
             // Empty histograms get assigned to cluster 0
             symbols[i] = 0;
@@ -243,6 +247,9 @@ fn fast_cluster_histograms_with_cost(
         // Find next candidate: histogram with maximum distance
         let mut new_largest_idx = 0;
         for (i, h) in input.iter().enumerate() {
+            if i.is_multiple_of(32) {
+                check_stop(stop)?;
+            }
             if dists[i] == 0.0 {
                 continue;
             }
@@ -263,6 +270,9 @@ fn fast_cluster_histograms_with_cost(
 
     // Assign remaining histograms to nearest cluster
     for i in 0..input.len() {
+        if i.is_multiple_of(32) {
+            check_stop(stop)?;
+        }
         if symbols[i] != unassigned {
             continue;
         }
@@ -595,11 +605,12 @@ fn population_cost(h: &Histogram, entropy_type: EntropyType) -> f32 {
     }
 }
 
-pub(crate) fn refine_clusters_by_merging_with_bonus(
+fn refine_clusters_by_merging_with_bonus(
     histograms: &mut Vec<Histogram>,
     symbols: &mut [u32],
     entropy_type: EntropyType,
     merge_bonus_bits: f32,
+    stop: Option<&dyn enough::Stop>,
 ) -> Result<()> {
     if histograms.is_empty() {
         return Ok(());
@@ -624,6 +635,7 @@ pub(crate) fn refine_clusters_by_merging_with_bonus(
     let mut merged = Histogram::new();
 
     for i in 0..histograms.len() as u32 {
+        check_stop(stop)?;
         for j in (i + 1)..histograms.len() as u32 {
             // Compute cost of merging (reuse scratch allocation)
             merged.copy_from(&histograms[i as usize]);
@@ -659,6 +671,7 @@ pub(crate) fn refine_clusters_by_merging_with_bonus(
             continue;
         }
 
+        check_stop(stop)?;
         // Merge second into first (copy into scratch to avoid borrow conflict)
         merged.copy_from(&histograms[second]);
         histograms[first].add_histogram(&merged);
@@ -781,6 +794,7 @@ pub fn cluster_histograms(
         max_histograms,
         false,
         0.0,
+        None,
     )
 }
 
@@ -796,15 +810,17 @@ pub(crate) fn cluster_forced_prefix_histograms(
         max_histograms,
         true,
         0.0,
+        None,
     )
 }
 
-pub(crate) fn cluster_histograms_with_merge_bonus(
+pub(crate) fn cluster_histograms_stop(
     clustering_type: ClusteringType,
     entropy_type: EntropyType,
     input: &[Histogram],
     max_histograms: usize,
     merge_bonus_bits: f32,
+    stop: Option<&dyn enough::Stop>,
 ) -> Result<ClusterResult> {
     cluster_histograms_with_policy(
         clustering_type,
@@ -813,6 +829,7 @@ pub(crate) fn cluster_histograms_with_merge_bonus(
         max_histograms,
         false,
         merge_bonus_bits,
+        stop,
     )
 }
 
@@ -823,6 +840,7 @@ fn cluster_histograms_with_policy(
     max_histograms: usize,
     forced_prefix: bool,
     merge_bonus_bits: f32,
+    stop: Option<&dyn enough::Stop>,
 ) -> Result<ClusterResult> {
     let max_histograms_req = match clustering_type {
         ClusteringType::Fastest => max_histograms.min(4),
@@ -837,9 +855,15 @@ fn cluster_histograms_with_policy(
 
     // Fast clustering
     let mut result = if forced_prefix {
-        fast_cluster_histograms_with_cost(input, max_histograms, &[], forced_prefix_distance)
+        fast_cluster_histograms_with_cost(input, max_histograms, &[], forced_prefix_distance, stop)
     } else {
-        fast_cluster_histograms(input, max_histograms)
+        fast_cluster_histograms_with_cost(
+            input,
+            max_histograms,
+            &[],
+            histogram_distance_reuse,
+            stop,
+        )
     }?;
 
     #[cfg(feature = "std")]
@@ -869,6 +893,7 @@ fn cluster_histograms_with_policy(
             &mut result.symbols,
             entropy_type,
             merge_bonus_bits,
+            stop,
         )?;
     }
 

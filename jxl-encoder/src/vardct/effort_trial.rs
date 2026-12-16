@@ -71,6 +71,7 @@ impl Trials<'_> {
                 let BuiltEntropyCode::Ans(ans) = code else {
                     unreachable!("refinement only compares ANS codes");
                 };
+                check_stop(stop)?;
                 let mut bits = section_bits(header_bits(code)?);
                 for tokens in self.groups {
                     bits += section_bits(count_tokens_ans_stop(tokens, ans, None, stop)?);
