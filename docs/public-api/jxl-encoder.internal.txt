@@ -14,7 +14,7 @@
 #   pub consts/statics                         84
 #   pub macros                                 13
 #   free functions                            234
-#   inherent methods                          495
+#   inherent methods                          496
 #   struct fields                            1079
 #   enum variants                             102
 #   trait roster entries (type × trait)       341
@@ -29,6 +29,7 @@
 #   __pre_quantized                 265
 #   __test_exports                  437
 #   api                             220
+#   codec                             1
 #   hdr                               1
 #   jpeg                             29
 #   loop_metric                      19
@@ -38,7 +39,7 @@
 #   test_helpers                     13
 #   vardct                          270
 
-## items (2100 lines)
+## items (2101 lines)
 
 #[non_exhaustive] pub struct EffortProfile [also: __pre_quantized]
 #[non_exhaustive] pub struct EncodeEstimate
@@ -649,6 +650,7 @@ pub fn api::StrategyOverrides::default() -> Self
 pub fn api::StrategyOverrides::eq(&self, &Self) -> bool
 pub fn api::StrategyOverrides::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn append_gain_map_box(&[u8], &[u8]) -> core::result::Result<alloc::vec::Vec<u8>, api::EncodeError>
+pub fn codec::JxlCustomParams::assert_fields_are_eq(&self)
 pub fn downsample_channel_u8(&[u8], usize, usize, u32) -> alloc::vec::Vec<u8> [also: api]
 pub fn encode_threading_info(bool, u8) -> ThreadingInfo
 pub fn estimate_encode(u32, u32, u8, bool, bool, u8) -> core::option::Option<EncodeEstimate>

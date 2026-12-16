@@ -10,26 +10,26 @@
 ## summary
 #
 #   pub modules                                 3
-#   pub types (struct/enum/trait/alias)        18
-#   pub consts/statics                          6
+#   pub types (struct/enum/trait/alias)        19
+#   pub consts/statics                         13
 #   free functions                             20
-#   inherent methods                           31
+#   inherent methods                           41
 #   struct fields                              32
 #   enum variants                              19
 #   re-exports                                  6
-#   trait roster entries (type × trait)        48
+#   trait roster entries (type × trait)        54
 #   conditional trait impls (verbatim)          2
-#   auto-trait-complete types                  11
+#   auto-trait-complete types                  12
 #   auto-trait exceptions                       6
 #
 # per-module pub lines:
-#   (root)                            9
+#   (root)                           16
 #   api                               8
-#   codec                            14
+#   codec                            25
 #   hdr                              36
 #   jpeg                             68
 
-## items (135 lines)
+## items (153 lines)
 
 pub fn api::LosslessConfig::encode_jpeg_transcode(&self, &[u8]) -> api::Result<alloc::vec::Vec<u8>>
 pub fn api::LosslessConfig::encode_jpeg_transcode_codestream(&self, &[u8]) -> api::Result<alloc::vec::Vec<u8>>
@@ -37,6 +37,24 @@ pub fn api::LosslessConfig::encode_jpeg_transcode_codestream_with_stop(&self, &[
 pub fn api::LosslessConfig::encode_jpeg_transcode_with_stop(&self, &[u8], &dyn enough::Stop) -> api::Result<alloc::vec::Vec<u8>>
 pub mod codec
 pub struct codec::JxlAnimationFrameEncoder
+#[non_exhaustive] pub struct codec::JxlCustomParams
+pub fn codec::JxlCustomParams::distance(&self) -> core::option::Option<f32>
+pub const fn codec::JxlCustomParams::effort(&self) -> core::option::Option<i32>
+pub const fn codec::JxlCustomParams::epf_level(&self) -> core::option::Option<i8>
+pub const fn codec::JxlCustomParams::faster_decoding(&self) -> core::option::Option<u8>
+pub const fn codec::JxlCustomParams::gaborish(&self) -> core::option::Option<bool>
+pub const fn codec::JxlCustomParams::lossless(&self) -> core::option::Option<bool>
+pub fn codec::JxlCustomParams::new() -> Self
+pub const fn codec::JxlCustomParams::noise(&self) -> core::option::Option<bool>
+pub const fn codec::JxlCustomParams::progressive(&self) -> core::option::Option<api::ProgressiveMode>
+pub fn codec::JxlCustomParams::with_distance(self, f32) -> Self
+pub fn codec::JxlCustomParams::with_effort(self, i32) -> Self
+pub fn codec::JxlCustomParams::with_epf_level(self, i8) -> Self
+pub fn codec::JxlCustomParams::with_faster_decoding(self, u8) -> Self
+pub fn codec::JxlCustomParams::with_gaborish(self, bool) -> Self
+pub fn codec::JxlCustomParams::with_lossless(self, bool) -> Self
+pub fn codec::JxlCustomParams::with_noise(self, bool) -> Self
+pub fn codec::JxlCustomParams::with_progressive(self, api::ProgressiveMode) -> Self
 pub struct codec::JxlEncodeJob
 pub fn codec::JxlEncodeJob::encode(self, zenpixels::pixel::view::PixelView<'_>) -> core::result::Result<zencodec::output::EncodeOutput, whereat::at::At<zencodec::error::CodecError>>
 pub fn codec::JxlEncodeJob::with_gain_map_payload(self, alloc::vec::Vec<u8>) -> Self
@@ -167,10 +185,11 @@ pub fn api::LosslessConfig::encode_jpeg_transcode_codestream(&self, &[u8]) -> ap
 pub fn api::LosslessConfig::encode_jpeg_transcode_codestream_with_stop(&self, &[u8], &dyn enough::Stop) -> api::Result<alloc::vec::Vec<u8>>
 pub fn api::LosslessConfig::encode_jpeg_transcode_with_stop(&self, &[u8], &dyn enough::Stop) -> api::Result<alloc::vec::Vec<u8>>
 
-## trait impls (15 types)
+## trait impls (16 types)
 
 api::EncodeError: From<jpeg::JpegError>, zencodec::error::CategorizedError
 codec::JxlAnimationFrameEncoder: zencodec::traits::encoder::AnimationFrameEncoder
+codec::JxlCustomParams: Clone, Debug, Default, Eq, PartialEq, zencodec::operating_point::CustomCodecParams
 codec::JxlEncodeJob: zencodec::traits::encoder::Encoder, zencodec::traits::encoding::EncodeJob
 codec::JxlEncoderConfig: Clone, Debug, Default, From<api::LosslessConfig>, From<api::LossyConfig>, zencodec::traits::encoding::EncoderConfig
 codec::JxlRowEncoder: zencodec::traits::encoder::RowEncoder
@@ -189,7 +208,7 @@ impl<E> core::fmt::Display for jpeg::JpegRecompressError<E> where E: core::fmt::
 
 ## auto traits
 
-11 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+12 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 codec::JxlAnimationFrameEncoder: !RefUnwindSafe !UnwindSafe
 codec::JxlEncodeJob: !RefUnwindSafe !UnwindSafe
 codec::JxlRowEncoder: !RefUnwindSafe !UnwindSafe
