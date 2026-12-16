@@ -1,5 +1,5 @@
 # jxl-encoder public API — additions from non-default features
-# features: (none)
+# features: zencodec
 # (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
 # Encodings: crate-name prefix stripped; auto traits collapse to a
 # count + exceptions; trait impls collapse to one roster line per
@@ -7,4 +7,17 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 
-(no additional public surface)
+## summary
+#
+#   pub modules                                 1
+#   free functions                              2
+#
+# per-module pub lines:
+#   (root)                            1
+#   codec                             2
+
+## items (3 lines)
+
+pub mod codec
+pub fn codec::estimate_resources(api::EncodeMode, u8, &zencodec::estimate::ImageCharacteristics, &zencodec::estimate::ComputeEnvironment, zencodec::limits::ThreadingPolicy) -> zencodec::estimate::ResourceEstimate
+pub fn codec::resolve_effort(api::EncodeMode, zencodec::effort::Effort, u64) -> core::result::Result<u8, zencodec::effort::EffortError>
