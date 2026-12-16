@@ -8922,6 +8922,9 @@ impl VarDctEncoder {
                 single_section: num_groups == 1 && num_dc_groups == 1,
                 pixels: width * height,
                 code_build_time,
+                flatness: self
+                    .zenanalyze_proxies
+                    .map(|proxies| proxies.flat_color_block_ratio),
             };
             trials.refine(
                 &mut ac_built_codes[0],
@@ -8950,6 +8953,12 @@ impl VarDctEncoder {
                 },
                 toc_entry_bits,
             )?;
+        }
+
+        #[cfg(feature = "std")]
+        if let Some(run) = adaptive {
+            run.progress_to(crate::api::AdaptivePhase::Output);
+            crate::error::check_stop(stop)?;
         }
 
         // ── Pass 2: Write bitstream ──

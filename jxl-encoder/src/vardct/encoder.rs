@@ -9130,7 +9130,7 @@ impl VarDctEncoder {
         if optimize_codes_effective {
             let strategy_counts = ac_strategy.strategy_histogram();
             let encode_baseline = || {
-                if let Some(adaptive) = adaptive.filter(|run| run.can_trial()) {
+                if let Some(adaptive) = adaptive {
                     self.encode_two_pass_with_trials(
                         &prepared_frame,
                         extras,
