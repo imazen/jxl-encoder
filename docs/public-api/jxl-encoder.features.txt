@@ -1,5 +1,5 @@
 # jxl-encoder public API — additions from non-default features
-# features: zencodec
+# features: zencodec,jpeg-lossy
 # (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
 # Encodings: crate-name prefix stripped; auto traits collapse to a
 # count + exceptions; trait impls collapse to one roster line per
@@ -9,15 +9,171 @@
 
 ## summary
 #
-#   pub modules                                 1
-#   free functions                              2
+#   pub modules                                 3
+#   pub types (struct/enum/trait/alias)        13
+#   pub consts/statics                          6
+#   free functions                             18
+#   inherent methods                           26
+#   struct fields                              32
+#   enum variants                              19
+#   re-exports                                  6
+#   trait roster entries (type × trait)        37
+#   conditional trait impls (verbatim)          2
+#   auto-trait-complete types                   9
+#   auto-trait exceptions                       3
 #
 # per-module pub lines:
-#   (root)                            1
+#   (root)                            9
+#   api                               8
 #   codec                             2
+#   hdr                              36
+#   jpeg                             68
 
-## items (3 lines)
+## items (123 lines)
 
+pub fn api::LosslessConfig::encode_jpeg_transcode(&self, &[u8]) -> api::Result<alloc::vec::Vec<u8>>
+pub fn api::LosslessConfig::encode_jpeg_transcode_codestream(&self, &[u8]) -> api::Result<alloc::vec::Vec<u8>>
+pub fn api::LosslessConfig::encode_jpeg_transcode_codestream_with_stop(&self, &[u8], &dyn enough::Stop) -> api::Result<alloc::vec::Vec<u8>>
+pub fn api::LosslessConfig::encode_jpeg_transcode_with_stop(&self, &[u8], &dyn enough::Stop) -> api::Result<alloc::vec::Vec<u8>>
 pub mod codec
 pub fn codec::estimate_resources(api::EncodeMode, u8, &zencodec::estimate::ImageCharacteristics, &zencodec::estimate::ComputeEnvironment, zencodec::limits::ThreadingPolicy) -> zencodec::estimate::ResourceEstimate
 pub fn codec::resolve_effort(api::EncodeMode, zencodec::effort::Effort, u64) -> core::result::Result<u8, zencodec::effort::EffortError>
+pub mod hdr
+pub use hdr::GainMapConfig
+pub use hdr::GainMapDownsample
+pub use hdr::Iso21496Format
+pub use hdr::Iso21496Metadata
+pub use hdr::UhdrPrimaries
+pub use hdr::UhdrTransfer
+pub enum hdr::HdrPixelLayout
+pub hdr::HdrPixelLayout::Rgb8
+pub hdr::HdrPixelLayout::Rgba8
+pub hdr::HdrPixelLayout::RgbaF32
+pub const fn hdr::HdrPixelLayout::bytes_per_pixel(self) -> usize
+pub struct hdr::GainMapBundle
+pub hdr::GainMapBundle::alt_icc: alloc::vec::Vec<u8>
+pub hdr::GainMapBundle::color_encoding: core::option::Option<ColorEncoding>
+pub hdr::GainMapBundle::gain_map_codestream: alloc::vec::Vec<u8>
+pub hdr::GainMapBundle::iso21496_metadata: alloc::vec::Vec<u8>
+pub hdr::GainMapBundle::jhgm_version: u8
+pub fn hdr::GainMapBundle::new(alloc::vec::Vec<u8>, alloc::vec::Vec<u8>) -> Self
+pub fn hdr::GainMapBundle::serialize(&self) -> core::result::Result<alloc::vec::Vec<u8>, api::EncodeError>
+pub fn hdr::GainMapBundle::serialized_size(&self) -> core::result::Result<usize, api::EncodeError>
+pub fn hdr::GainMapBundle::with_alt_icc(self, alloc::vec::Vec<u8>) -> Self
+pub fn hdr::GainMapBundle::with_color_encoding(self, ColorEncoding) -> Self
+pub struct hdr::HdrColorEncoding
+pub hdr::HdrColorEncoding::primaries: zenpixels::color::Primaries
+pub hdr::HdrColorEncoding::transfer: zenpixels::color::Transfer
+pub const fn hdr::HdrColorEncoding::bt2100_hlg() -> Self
+pub const fn hdr::HdrColorEncoding::bt2100_pq() -> Self
+pub const fn hdr::HdrColorEncoding::linear(zenpixels::color::Primaries) -> Self
+pub const fn hdr::HdrColorEncoding::srgb() -> Self
+pub struct hdr::HdrFromSdrRequest<'a>
+pub fn hdr::HdrFromSdrRequest<'a>::encode(self) -> core::result::Result<alloc::vec::Vec<u8>, api::EncodeError>
+pub fn hdr::HdrFromSdrRequest<'a>::new(u32, u32, hdr::HdrImage<'a>, hdr::HdrImage<'a>, f32) -> Self
+pub fn hdr::HdrFromSdrRequest<'a>::with_gainmap_config(self, zenpixels_convert::gainmap::GainMapExtractConfig) -> Self
+pub fn hdr::HdrFromSdrRequest<'a>::with_gainmap_lossless_config(self, api::LosslessConfig) -> Self
+pub fn hdr::HdrFromSdrRequest<'a>::with_lossy_config(self, api::LossyConfig) -> Self
+pub fn hdr::HdrFromSdrRequest<'a>::with_sdr_color_encoding(self, ColorEncoding) -> Self
+pub struct hdr::HdrImage<'a>
+pub hdr::HdrImage::color: hdr::HdrColorEncoding
+pub hdr::HdrImage::layout: hdr::HdrPixelLayout
+pub hdr::HdrImage::pixels: &'a [u8]
+pub const fn hdr::HdrImage<'a>::new(&'a [u8], hdr::HdrPixelLayout, hdr::HdrColorEncoding) -> Self
+pub fn hdr::append_gain_map_bundle(&[u8], &hdr::GainMapBundle) -> core::result::Result<alloc::vec::Vec<u8>, api::EncodeError>
+pub mod jpeg
+#[non_exhaustive] pub enum jpeg::InferredMetric
+pub jpeg::InferredMetric::Butteraugli
+pub jpeg::InferredMetric::Cvvdp
+pub jpeg::InferredMetric::ZensimA
+pub fn jpeg::InferredMetric::approx_relative_target(self, f32, f32) -> f32
+pub fn jpeg::InferredMetric::higher_is_better(self) -> bool
+pub enum jpeg::JpegError
+pub jpeg::JpegError::Cancelled
+pub jpeg::JpegError::Decode(alloc::string::String)
+pub jpeg::JpegError::Invalid(alloc::string::String)
+pub jpeg::JpegError::ResourceLimit(alloc::string::String)
+pub jpeg::JpegError::UnexpectedEof
+pub jpeg::JpegError::Unsupported(alloc::string::String)
+#[non_exhaustive] pub enum jpeg::JpegRecompressError<E>
+pub jpeg::JpegRecompressError::Decode(E)
+pub jpeg::JpegRecompressError::Encode(whereat::at::At<api::EncodeError>)
+#[non_exhaustive] pub enum jpeg::JpegRecompressMethod
+pub jpeg::JpegRecompressMethod::Auto
+pub jpeg::JpegRecompressMethod::Coarsen
+pub jpeg::JpegRecompressMethod::Reencode
+#[non_exhaustive] pub enum jpeg::QualityTarget
+pub jpeg::QualityTarget::Inferred
+pub jpeg::QualityTarget::Inferred::abs_level: f32
+pub jpeg::QualityTarget::Inferred::floor: f32
+pub jpeg::QualityTarget::Inferred::higher_is_better: bool
+pub jpeg::QualityTarget::Inferred::relative_target: f32
+pub jpeg::QualityTarget::Relative
+pub jpeg::QualityTarget::Relative::higher_is_better: bool
+pub jpeg::QualityTarget::Relative::level: f32
+pub fn jpeg::QualityTarget::inferred_preliminary(&[u8], jpeg::InferredMetric, f32) -> core::option::Option<Self>
+pub struct jpeg::JpegData
+pub jpeg::JpegData::app_data: alloc::vec::Vec<alloc::vec::Vec<u8>>
+pub jpeg::JpegData::app_marker_type: alloc::vec::Vec<jpeg::data::AppMarkerType>
+pub jpeg::JpegData::com_data: alloc::vec::Vec<alloc::vec::Vec<u8>>
+pub jpeg::JpegData::component_type: jpeg::data::JpegComponentType
+pub jpeg::JpegData::components: alloc::vec::Vec<jpeg::data::JpegComponent>
+pub jpeg::JpegData::has_zero_padding_bit: bool
+pub jpeg::JpegData::height: u32
+pub jpeg::JpegData::huffman_code: alloc::vec::Vec<jpeg::data::JpegHuffmanCode>
+pub jpeg::JpegData::inter_marker_data: alloc::vec::Vec<alloc::vec::Vec<u8>>
+pub jpeg::JpegData::marker_order: alloc::vec::Vec<u8>
+pub jpeg::JpegData::padding_bits: alloc::vec::Vec<u8>
+pub jpeg::JpegData::quant: alloc::vec::Vec<jpeg::data::JpegQuantTable>
+pub jpeg::JpegData::restart_interval: u32
+pub jpeg::JpegData::scan_info: alloc::vec::Vec<jpeg::data::JpegScanInfo>
+pub jpeg::JpegData::tail_data: alloc::vec::Vec<u8>
+pub jpeg::JpegData::width: u32
+pub struct jpeg::JpegRecompress<'a>
+pub fn jpeg::JpegRecompress<'a>::encode<E>(&self, &[u8], impl core::ops::function::Fn(&[u8]) -> core::result::Result<(alloc::vec::Vec<u8>, u32, u32), E>, &jpeg::RelativeScorer<'_>) -> core::result::Result<alloc::vec::Vec<u8>, jpeg::JpegRecompressError<E>>
+pub fn jpeg::JpegRecompress<'a>::new(jpeg::JpegRecompressMethod, jpeg::QualityTarget, u8) -> Self
+pub fn jpeg::JpegRecompress<'a>::with_limits(self, &'a api::Limits) -> Self
+pub fn jpeg::JpegRecompress<'a>::with_stop(self, &'a dyn enough::Stop) -> Self
+pub fn jpeg::coarsen_coefficients(&mut jpeg::JpegData, f32)
+pub fn jpeg::coarsen_coefficients_auto(&mut jpeg::JpegData, f32)
+pub fn jpeg::coarsen_coefficients_dz(&mut jpeg::JpegData, f32, f32)
+pub fn jpeg::coarsen_coefficients_planar(&mut jpeg::JpegData, f32, f32, f32, f32)
+pub fn jpeg::coarsen_policy(f32) -> (f32, f32, f32, f32)
+pub fn jpeg::encode_jpeg_recompress_auto_codestream(&[u8], f32, u8, core::option::Option<&api::Limits>, core::option::Option<&dyn enough::Stop>) -> core::result::Result<alloc::vec::Vec<u8>, error::Error>
+pub fn jpeg::encode_jpeg_recompress_codestream(&[u8], f32, f32, u8, core::option::Option<&api::Limits>, core::option::Option<&dyn enough::Stop>) -> core::result::Result<alloc::vec::Vec<u8>, error::Error>
+pub fn jpeg::encode_jpeg_recompress_planar_codestream(&[u8], f32, f32, f32, f32, u8, core::option::Option<&api::Limits>, core::option::Option<&dyn enough::Stop>) -> core::result::Result<alloc::vec::Vec<u8>, error::Error>
+pub fn jpeg::encode_jpeg_to_jxl(&jpeg::JpegData) -> core::result::Result<alloc::vec::Vec<u8>, error::Error>
+pub fn jpeg::encode_jpeg_to_jxl_container(&jpeg::JpegData) -> core::result::Result<alloc::vec::Vec<u8>, error::Error>
+pub fn jpeg::encode_jpeg_to_jxl_container_with_effort(&jpeg::JpegData, u8) -> core::result::Result<alloc::vec::Vec<u8>, error::Error>
+pub fn jpeg::encode_jpeg_to_jxl_with_effort(&jpeg::JpegData, u8) -> core::result::Result<alloc::vec::Vec<u8>, error::Error>
+pub fn jpeg::is_jpeg_signature(&[u8]) -> bool
+pub fn jpeg::predict_inferred_floor(&[u8], jpeg::InferredMetric) -> core::option::Option<f32>
+pub fn jpeg::read_jpeg(&[u8], core::option::Option<&api::Limits>, core::option::Option<&dyn enough::Stop>) -> core::result::Result<jpeg::JpegData, jpeg::JpegError>
+pub type jpeg::RelativeScorer<'a> = (dyn core::ops::function::Fn(&[u8], &[u8], u32, u32) -> f32 + 'a)
+pub fn api::LosslessConfig::encode_jpeg_transcode(&self, &[u8]) -> api::Result<alloc::vec::Vec<u8>>
+pub fn api::LosslessConfig::encode_jpeg_transcode_codestream(&self, &[u8]) -> api::Result<alloc::vec::Vec<u8>>
+pub fn api::LosslessConfig::encode_jpeg_transcode_codestream_with_stop(&self, &[u8], &dyn enough::Stop) -> api::Result<alloc::vec::Vec<u8>>
+pub fn api::LosslessConfig::encode_jpeg_transcode_with_stop(&self, &[u8], &dyn enough::Stop) -> api::Result<alloc::vec::Vec<u8>>
+
+## trait impls (11 types)
+
+api::EncodeError: From<jpeg::JpegError>
+hdr::GainMapBundle: Clone, Debug
+hdr::HdrColorEncoding: Clone, Copy, Debug, Eq, PartialEq
+hdr::HdrImage<'a>: Clone, Copy, Debug
+hdr::HdrPixelLayout: Clone, Copy, Debug, Eq, PartialEq
+jpeg::InferredMetric: Clone, Copy, Debug, Eq, PartialEq
+jpeg::JpegData: Clone, Debug
+jpeg::JpegError: Debug, Display, Error
+jpeg::JpegRecompressError<E>: Debug, From<whereat::at::At<api::EncodeError>>
+jpeg::JpegRecompressMethod: Clone, Copy, Debug, Default, Eq, PartialEq
+jpeg::QualityTarget: Clone, Copy, Debug
+impl<E> core::error::Error for jpeg::JpegRecompressError<E> where Self: core::fmt::Debug + core::fmt::Display
+impl<E> core::fmt::Display for jpeg::JpegRecompressError<E> where E: core::fmt::Display
+
+## auto traits
+
+9 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+hdr::HdrFromSdrRequest<'a>: !RefUnwindSafe !UnwindSafe
+jpeg::JpegRecompress<'a>: !RefUnwindSafe !UnwindSafe
+jpeg::JpegRecompressError<E>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe

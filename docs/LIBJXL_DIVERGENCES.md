@@ -578,6 +578,13 @@ VarDCT stream learner. See [lossless tracking](LIBJXL_PARITY_TRACKING.md).
 
 ## E. Per-API behavior divergences (opt-in)
 
+The optional `jpeg-lossy` quality target driver searches the existing JPEG
+coefficient and VarDCT routes with caller-provided decode and scoring. The
+VarDCT route caps its search at the encoder's supported distance 25. libjxl
+exposes a fixed-distance pixel encode, without this relative-quality search
+or the coefficient-domain route.
+
+
 ### Explicit RGB8 ICC conversion backend (2026-11-22)
 
 For the optional subsampled RGB8 coefficient path, the `cms-lcms` feature
