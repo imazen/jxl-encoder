@@ -2360,6 +2360,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "roxmltree"
+version = "0.21.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "rustc_version"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3557,6 +3566,7 @@ version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f48f9eb3cc5b843c3fdb6186e3fb06b4f08f602c94a7d6d5d1fff0c971afe0f7"
 dependencies = [
+ "roxmltree",
  "zencodec",
  "zenpixels 0.6.0",
 ]

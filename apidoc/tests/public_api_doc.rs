@@ -10,6 +10,6 @@
 fn public_api_surface_docs_are_current() {
     zenutils_apidoc::ApiDoc::new()
         .workspace_dir("..")
-        .pinned_features("jxl-encoder", "zencodec")
+        .pinned_features("jxl-encoder", "zencodec,jpeg-lossy")
         .run();
 }

@@ -144,6 +144,8 @@ adaptive-rdo-polish = ["adaptive-rdo-cvvdp"]
 # Convenience encode functions that accept imgref::ImgRef with typed pixel formats.
 convenience = ["dep:imgref", "dep:rgb"]
 jpeg-reencoding = ["dep:zenjpeg", "dep:brotli", "brotli-metadata", "hdr-gainmap"]
+# Candidate decoding is supplied by the caller. This opts into the JPEG source-quality probe.
+jpeg-lossy = ["jpeg-reencoding", "zenjpeg/metadata"]
 # Brotli-compressed metadata boxes (`brob`) for EXIF/XMP. Wraps each
 # metadata blob in a brob box that decompresses to the original
 # Exif/xml/jumb box, typically 2-4× smaller for XML / binary metadata.
