@@ -4,8 +4,8 @@
 use alloc::{borrow::Cow, string::ToString, vec::Vec};
 use zencodec::encode::{
     DecodeComplexity, DecodeComplexityError, Effort, EffortError, EncodeCapabilities, EncodeJob,
-    EncodeOutput, EncodeParamsError, EncodePolicy, Encoder, EncoderConfig, Fidelity, LossyTarget,
-    OperatingPoint,
+    EncodeOutput, EncodeParams, EncodeParamsError, EncodePolicy, Encoder, EncoderConfig, Fidelity,
+    LossyTarget, OperatingPoint,
 };
 use zencodec::errors::ErrorCategory;
 use zencodec::estimate::{ComputeEnvironment, ImageCharacteristics, ResourceEstimate};
@@ -17,6 +17,7 @@ use zencodec::{
 use zenpixels::{ChannelOrder, PixelFormat, PixelView, SampleType};
 
 use super::common::stop_error;
+use super::operating::native_decode_level;
 use super::{
     CodecFailure, JXL_ENCODE_CAPS, codec_error, estimate_resources, invalid, pixel_layout,
     prepare_pixel_metadata, resolve_effort, unsupported,
@@ -285,6 +286,20 @@ impl Mode {
         }
     }
 
+    pub(super) fn faster_decoding(&self) -> u8 {
+        match self {
+            Self::Lossless(config) => config.faster_decoding(),
+            Self::Lossy(config) => config.faster_decoding(),
+        }
+    }
+
+    pub(super) fn with_faster_decoding(self, tier: u8) -> Self {
+        match self {
+            Self::Lossless(config) => Self::Lossless(config.with_faster_decoding(tier)),
+            Self::Lossy(config) => Self::Lossy(config.with_faster_decoding(tier)),
+        }
+    }
+
     pub(super) fn request(
         &self,
         width: u32,
@@ -301,10 +316,11 @@ impl Mode {
 /// Reusable configuration for the native zencodec encoder.
 #[derive(Clone, Debug)]
 pub struct JxlEncoderConfig {
-    mode: Mode,
+    pub(super) mode: Mode,
     effort: Option<Effort>,
     quality: Option<f32>,
-    decode: Option<DecodeComplexity>,
+    pub(super) decode: Option<DecodeComplexity>,
+    alpha_quality: Option<f32>,
 }
 
 impl JxlEncoderConfig {
@@ -313,19 +329,42 @@ impl JxlEncoderConfig {
         Self::from(LossyConfig::new(1.0))
     }
 
-    fn with_distance(mut self, distance: f32, tier: u8) -> Self {
-        let config = match self.mode {
-            Mode::Lossy(config) => config.with_codec_distance(distance),
-            Mode::Lossless(_) => LossyConfig::new(distance).with_faster_decoding(tier),
-        };
-        self.mode = Mode::Lossy(config);
-        self
+    fn with_distance(self, distance: f32) -> Self {
+        let mut changed = self.set_lossless(false);
+        if let Mode::Lossy(config) = changed.mode {
+            changed.mode = Mode::Lossy(config.with_codec_distance(distance));
+        }
+        changed
     }
 
     fn effective_effort(&self, pixels: u64) -> u8 {
         self.effort
             .and_then(|effort| resolve_effort(self.mode.kind(), effort, pixels).ok())
             .unwrap_or_else(|| self.mode.effort())
+    }
+
+    pub(super) fn is_lossless(&self) -> bool {
+        self.mode.kind() == EncodeMode::Lossless
+    }
+
+    pub(super) fn set_lossless(mut self, enabled: bool) -> Self {
+        if self.is_lossless() != enabled {
+            let tier = self.mode.faster_decoding();
+            let effort = self.mode.effort();
+            self.mode = if enabled {
+                Mode::Lossless(LosslessConfig::new().with_faster_decoding(tier))
+            } else {
+                Mode::Lossy(LossyConfig::new(1.0).with_faster_decoding(tier))
+            }
+            .with_effort(effort.min(super::max_effort(if enabled {
+                EncodeMode::Lossless
+            } else {
+                EncodeMode::Lossy
+            }) as u8));
+            self.quality = None;
+            self.alpha_quality = None;
+        }
+        self
     }
 }
 
@@ -342,6 +381,7 @@ impl From<LossyConfig> for JxlEncoderConfig {
             effort: None,
             quality: None,
             decode: None,
+            alpha_quality: None,
         }
     }
 }
@@ -353,6 +393,7 @@ impl From<LosslessConfig> for JxlEncoderConfig {
             effort: None,
             quality: None,
             decode: None,
+            alpha_quality: None,
         }
     }
 }
@@ -401,17 +442,8 @@ impl EncoderConfig for JxlEncoderConfig {
         mut self,
         complexity: DecodeComplexity,
     ) -> Result<Self, DecodeComplexityError> {
-        let tier = match complexity {
-            DecodeComplexity::Unconstrained => 0,
-            DecodeComplexity::Normal => 1,
-            DecodeComplexity::Fast => 2,
-            DecodeComplexity::Fastest => 4,
-            _ => return Err(DecodeComplexityError::Unsupported),
-        };
-        self.mode = match self.mode {
-            Mode::Lossless(config) => Mode::Lossless(config.with_faster_decoding(tier)),
-            Mode::Lossy(config) => Mode::Lossy(config.with_faster_decoding(tier)),
-        };
+        let tier = native_decode_level(complexity)?;
+        self.mode = self.mode.with_faster_decoding(tier);
         self.decode = Some(complexity);
         Ok(self)
     }
@@ -420,25 +452,76 @@ impl EncoderConfig for JxlEncoderConfig {
         self.decode
     }
 
+    fn with_alpha_quality(mut self, quality: f32) -> Self {
+        if quality.is_finite()
+            && (0.0..=100.0).contains(&quality)
+            && let Mode::Lossy(config) = self.mode
+        {
+            let distance = crate::quality_to_distance(quality);
+            self.mode =
+                Mode::Lossy(config.with_alpha_distance((distance > 0.0).then_some(distance)));
+            self.alpha_quality = Some(quality);
+        }
+        self
+    }
+
+    fn alpha_quality(&self) -> Option<f32> {
+        self.alpha_quality
+    }
+
+    fn check_effort(&self, effort: Effort) -> Result<(), EffortError> {
+        resolve_effort(self.mode.kind(), effort, Effort::ADAPTIVE_REFERENCE_PIXELS).map(|_| ())
+    }
+
+    fn check_decode_complexity(
+        &self,
+        complexity: DecodeComplexity,
+    ) -> Result<(), DecodeComplexityError> {
+        native_decode_level(complexity).map(|_| ())
+    }
+
+    fn try_with_params(self, params: &EncodeParams) -> Result<Self, EncodeParamsError> {
+        self.apply_params(params, &mut Vec::new())
+    }
+
+    fn try_resolve_operating_point_with(
+        &self,
+        params: &EncodeParams,
+        image: &ImageCharacteristics,
+    ) -> Result<OperatingPoint, EncodeParamsError> {
+        let mut adjustments = Vec::new();
+        let configured = self.clone().apply_params(params, &mut adjustments)?;
+        let mut point = configured.try_resolve_operating_point(image)?;
+        adjustments.extend_from_slice(point.adjustments());
+        point = point.with_adjustments(adjustments);
+        if let Some(request) = params.fidelity() {
+            point = point.with_requested_fidelity(request);
+        }
+        if let Some(request) = params
+            .effort()
+            .or(params.generic_effort().map(Effort::CodecSpecific))
+        {
+            point = point.with_requested_effort(request);
+        }
+        if let Some(request) = params.decode_complexity() {
+            point = point.with_requested_decode_complexity(request);
+        }
+        Ok(point)
+    }
+
     fn with_fidelity(mut self, fidelity: Fidelity) -> Self {
-        let tier = match &self.mode {
-            Mode::Lossless(config) => config.faster_decoding(),
-            Mode::Lossy(config) => config.faster_decoding(),
-        };
         let quality = match fidelity {
             Fidelity::Lossless => {
-                if !matches!(self.mode, Mode::Lossless(_)) {
-                    self.mode = Mode::Lossless(LosslessConfig::new().with_faster_decoding(tier));
-                }
+                self = self.set_lossless(true);
                 None
             }
             Fidelity::Lossy(LossyTarget::ApproxButteraugli(distance)) => {
-                self = self.with_distance(distance.clamp(0.0, 25.0), tier);
+                self = self.with_distance(distance.clamp(0.0, 25.0));
                 None
             }
             Fidelity::Lossy(LossyTarget::CodecSpecificQuality(q) | LossyTarget::ApproxSsim2(q)) => {
                 let quality = crate::calibrated_jxl_quality(q);
-                self = self.with_distance(crate::quality_to_distance(quality), tier);
+                self = self.with_distance(crate::quality_to_distance(quality));
                 Some(q)
             }
             _ => return self,
@@ -466,17 +549,29 @@ impl EncoderConfig for JxlEncoderConfig {
                 .pixels()
                 .saturating_mul(u64::from(image.frame_count())),
         );
-        let complexity = self.decode.unwrap_or(DecodeComplexity::Unconstrained);
+        let tier = self.mode.faster_decoding();
+        let complexity = super::operating::decode_tier(tier);
         let fidelity = self
             .resolved_target_fidelity()
             .expect("native configs have a fidelity");
         let mut point = OperatingPoint::new(complexity)
             .with_requested_fidelity(fidelity)
-            .with_effective_fidelity(fidelity)
+            .with_effective_fidelity(match &self.mode {
+                Mode::Lossless(_) => Fidelity::Lossless,
+                Mode::Lossy(config) => Fidelity::butteraugli(config.distance()),
+            })
+            .with_effective_decode_level(i32::from(tier))
             .with_effective_native_effort(i32::from(effort))
-            .with_effective_effort(Effort::CodecSpecific(i32::from(effort)));
+            .with_effective_effort(Effort::CodecSpecific(i32::from(effort)))
+            .with_resolved_custom(super::operating::describe(
+                &self.mode.clone().with_effort(effort),
+                effort,
+            ));
         if let Some(effort) = self.effort {
             point = point.with_requested_effort(effort);
+        }
+        if let Some(decode) = self.decode {
+            point = point.with_requested_decode_complexity(decode);
         }
         Ok(point)
     }
