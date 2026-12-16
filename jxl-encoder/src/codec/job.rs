@@ -16,7 +16,7 @@ use zencodec::{
 };
 use zenpixels::{ChannelOrder, PixelFormat, PixelView, SampleType};
 
-use super::common::stop_error;
+use super::common::{native_error, stop_error};
 use super::operating::native_decode_level;
 use super::{
     CodecFailure, JXL_ENCODE_CAPS, codec_error, estimate_resources, invalid, pixel_layout,
@@ -874,20 +874,23 @@ impl Encoder for JxlEncodeJob {
             self.policy,
         )?;
         let metadata = prepared.metadata();
+        let native_stop = crate::api::RequestStop::new(pulse);
         let mut request = mode
             .request(width, height, layout)
             .with_limits(&limits)
             .with_metadata(&metadata)
-            .with_stop(pulse);
+            .with_stop(&native_stop);
         if let Some(color) = prepared.color_encoding() {
             request = request.with_color_encoding(color.clone());
         }
-        let resolved = request.resolve().map_err(CodecError::of)?;
+        let resolved = request
+            .resolve()
+            .map_err(|error| native_error(&native_stop, error))?;
         let data = stages.run_classified(stopped, |stage| image_data(&pixels, padding, stage))?;
         let bytes = stages.run_classified(stopped, |stage| {
             let result = resolved
                 .encode(&data)
-                .map_err(CodecError::of)?
+                .map_err(|error| native_error(&native_stop, error))?
                 .into_parts()
                 .0;
             stage.advance(1);
