@@ -36,8 +36,11 @@ impl<'a> Deadline<'a> {
             self.limited.store(true, Ordering::Relaxed);
             return None;
         }
-        Self::record(&self.estimated_us, cost);
         Some(TrialTime { started, cutoff })
+    }
+
+    pub fn record_estimate(&self, estimate: Duration) {
+        Self::record(&self.estimated_us, estimate);
     }
 
     pub fn expired(&self, trial: TrialTime) -> bool {
@@ -95,6 +98,7 @@ mod tests {
         let trial = deadline
             .schedule(Duration::from_millis(50), reserve)
             .unwrap();
+        deadline.record_estimate(Duration::from_millis(50));
         now.store(79, Ordering::Relaxed);
         assert!(!deadline.expired(trial));
         now.store(80, Ordering::Relaxed);

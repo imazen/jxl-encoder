@@ -8908,6 +8908,7 @@ impl VarDctEncoder {
         if let Some(run) = adaptive
             && num_passes == 1
             && !self.profile.entropy_codes_libjxl_parity
+            && self.profile.decoding_speed_tier == 0
             && extras.is_empty()
             && ac_lz77_params_per_pass[0].is_none()
             && raced_ac_sections.is_none()
