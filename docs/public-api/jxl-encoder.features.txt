@@ -13,7 +13,7 @@
 #   pub types (struct/enum/trait/alias)        19
 #   pub consts/statics                         13
 #   free functions                             20
-#   inherent methods                           41
+#   inherent methods                           42
 #   struct fields                              32
 #   enum variants                              19
 #   re-exports                                  6
@@ -25,11 +25,11 @@
 # per-module pub lines:
 #   (root)                           16
 #   api                               8
-#   codec                            25
+#   codec                            26
 #   hdr                              36
 #   jpeg                             68
 
-## items (153 lines)
+## items (154 lines)
 
 pub fn api::LosslessConfig::encode_jpeg_transcode(&self, &[u8]) -> api::Result<alloc::vec::Vec<u8>>
 pub fn api::LosslessConfig::encode_jpeg_transcode_codestream(&self, &[u8]) -> api::Result<alloc::vec::Vec<u8>>
@@ -60,6 +60,7 @@ pub fn codec::JxlEncodeJob::encode(self, zenpixels::pixel::view::PixelView<'_>) 
 pub fn codec::JxlEncodeJob::with_gain_map_payload(self, alloc::vec::Vec<u8>) -> Self
 pub struct codec::JxlEncoderConfig
 pub fn codec::JxlEncoderConfig::new() -> Self
+pub fn codec::JxlEncoderConfig::resolved_fingerprint(&self, &zencodec::estimate::ImageCharacteristics, core::option::Option<&[u8]>) -> u64
 pub struct codec::JxlRowEncoder
 pub struct codec::PreparedPixelMetadata<'a>
 pub fn codec::PreparedPixelMetadata<'_>::color_encoding(&self) -> core::option::Option<&ColorEncoding>
