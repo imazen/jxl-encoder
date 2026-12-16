@@ -19,12 +19,34 @@ mod operating;
 mod rows;
 
 pub use animation::JxlAnimationFrameEncoder;
-pub use color::{PreparedPixelMetadata, pixel_layout, prepare_pixel_metadata};
+pub use color::PreparedPixelMetadata;
+use color::{native_pixel_layout, prepare_native_pixel_metadata};
+pub use common::JxlJobError;
 use common::codec_error;
 use common::{CodecFailure, JXL_ENCODE_CAPS, invalid, unsupported};
 pub use job::{JxlEncodeJob, JxlEncoderConfig};
 pub use operating::JxlCustomParams;
 pub use rows::JxlRowEncoder;
+
+/// Map a shared pixel descriptor to a native JPEG XL pixel layout.
+pub fn pixel_layout(
+    desc: &zenpixels::PixelFormat,
+) -> Result<crate::PixelLayout, crate::At<zencodec::CodecError>> {
+    color::native_pixel_layout(desc).map_err(common::metadata_envelope)
+}
+
+/// Prepare color and caller metadata for use with a native JPEG XL request.
+pub fn prepare_pixel_metadata<'a>(
+    layout: crate::PixelLayout,
+    color: &zenpixels::ColorSpace,
+    origin: Option<&zenpixels::ColorOrigin>,
+    metadata: Option<&'a zencodec::Metadata>,
+    hdr: zenpixels::HdrMetadata,
+    policy: zencodec::encode::EncodePolicy,
+) -> Result<PreparedPixelMetadata<'a>, crate::At<zencodec::CodecError>> {
+    color::prepare_native_pixel_metadata(layout, color, origin, metadata, hdr, policy)
+        .map_err(common::metadata_envelope)
+}
 
 const PRACTICAL: [i32; 2] = [1, 10];
 const ARCHIVAL: f32 = 1.5;

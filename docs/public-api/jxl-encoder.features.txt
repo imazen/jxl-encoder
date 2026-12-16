@@ -10,32 +10,41 @@
 ## summary
 #
 #   pub modules                                 3
-#   pub types (struct/enum/trait/alias)        19
+#   pub types (struct/enum/trait/alias)        20
 #   pub consts/statics                         13
 #   free functions                             20
-#   inherent methods                           42
+#   inherent methods                           43
 #   struct fields                              32
-#   enum variants                              19
+#   enum variants                              26
 #   re-exports                                  6
-#   trait roster entries (type × trait)        54
+#   trait roster entries (type × trait)        62
 #   conditional trait impls (verbatim)          2
 #   auto-trait-complete types                  12
-#   auto-trait exceptions                       6
+#   auto-trait exceptions                       7
 #
 # per-module pub lines:
 #   (root)                           16
 #   api                               8
-#   codec                            26
+#   codec                            35
 #   hdr                              36
 #   jpeg                             68
 
-## items (154 lines)
+## items (163 lines)
 
 pub fn api::LosslessConfig::encode_jpeg_transcode(&self, &[u8]) -> api::Result<alloc::vec::Vec<u8>>
 pub fn api::LosslessConfig::encode_jpeg_transcode_codestream(&self, &[u8]) -> api::Result<alloc::vec::Vec<u8>>
 pub fn api::LosslessConfig::encode_jpeg_transcode_codestream_with_stop(&self, &[u8], &dyn enough::Stop) -> api::Result<alloc::vec::Vec<u8>>
 pub fn api::LosslessConfig::encode_jpeg_transcode_with_stop(&self, &[u8], &dyn enough::Stop) -> api::Result<alloc::vec::Vec<u8>>
 pub mod codec
+#[non_exhaustive] pub enum codec::JxlJobError
+pub codec::JxlJobError::Buffer(zenpixels::pixel_ops::BufferError)
+pub codec::JxlJobError::InvalidInput(alloc::string::String)
+pub codec::JxlJobError::InvalidState(alloc::string::String)
+pub codec::JxlJobError::Limit(zencodec::limits::LimitExceeded)
+pub codec::JxlJobError::Native(api::EncodeError)
+pub codec::JxlJobError::Stopped(enough::reason::StopReason)
+pub codec::JxlJobError::Unsupported(zencodec::capabilities::UnsupportedOperation)
+pub fn codec::JxlJobError::category(&self) -> zencodec::error::ErrorCategory
 pub struct codec::JxlAnimationFrameEncoder
 #[non_exhaustive] pub struct codec::JxlCustomParams
 pub fn codec::JxlCustomParams::distance(&self) -> core::option::Option<f32>
@@ -56,7 +65,7 @@ pub fn codec::JxlCustomParams::with_lossless(self, bool) -> Self
 pub fn codec::JxlCustomParams::with_noise(self, bool) -> Self
 pub fn codec::JxlCustomParams::with_progressive(self, api::ProgressiveMode) -> Self
 pub struct codec::JxlEncodeJob
-pub fn codec::JxlEncodeJob::encode(self, zenpixels::pixel::view::PixelView<'_>) -> core::result::Result<zencodec::output::EncodeOutput, whereat::at::At<zencodec::error::CodecError>>
+pub fn codec::JxlEncodeJob::encode(self, zenpixels::pixel::view::PixelView<'_>) -> core::result::Result<zencodec::output::EncodeOutput, whereat::at::At<codec::JxlJobError>>
 pub fn codec::JxlEncodeJob::with_gain_map_payload(self, alloc::vec::Vec<u8>) -> Self
 pub struct codec::JxlEncoderConfig
 pub fn codec::JxlEncoderConfig::new() -> Self
@@ -186,13 +195,14 @@ pub fn api::LosslessConfig::encode_jpeg_transcode_codestream(&self, &[u8]) -> ap
 pub fn api::LosslessConfig::encode_jpeg_transcode_codestream_with_stop(&self, &[u8], &dyn enough::Stop) -> api::Result<alloc::vec::Vec<u8>>
 pub fn api::LosslessConfig::encode_jpeg_transcode_with_stop(&self, &[u8], &dyn enough::Stop) -> api::Result<alloc::vec::Vec<u8>>
 
-## trait impls (16 types)
+## trait impls (17 types)
 
 api::EncodeError: From<jpeg::JpegError>, zencodec::error::CategorizedError
 codec::JxlAnimationFrameEncoder: zencodec::traits::encoder::AnimationFrameEncoder
 codec::JxlCustomParams: Clone, Debug, Default, Eq, PartialEq, zencodec::operating_point::CustomCodecParams
 codec::JxlEncodeJob: zencodec::traits::encoder::Encoder, zencodec::traits::encoding::EncodeJob
 codec::JxlEncoderConfig: Clone, Debug, Default, From<api::LosslessConfig>, From<api::LossyConfig>, zencodec::traits::encoding::EncoderConfig
+codec::JxlJobError: Debug, Display, Error, From<api::EncodeError>, From<zencodec::capabilities::UnsupportedOperation>, From<zencodec::limits::LimitExceeded>, From<zenpixels::pixel_ops::BufferError>, zencodec::error::CategorizedError
 codec::JxlRowEncoder: zencodec::traits::encoder::RowEncoder
 hdr::GainMapBundle: Clone, Debug
 hdr::HdrColorEncoding: Clone, Copy, Debug, Eq, PartialEq
@@ -212,6 +222,7 @@ impl<E> core::fmt::Display for jpeg::JpegRecompressError<E> where E: core::fmt::
 12 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 codec::JxlAnimationFrameEncoder: !RefUnwindSafe !UnwindSafe
 codec::JxlEncodeJob: !RefUnwindSafe !UnwindSafe
+codec::JxlJobError: !RefUnwindSafe !UnwindSafe
 codec::JxlRowEncoder: !RefUnwindSafe !UnwindSafe
 hdr::HdrFromSdrRequest<'a>: !RefUnwindSafe !UnwindSafe
 jpeg::JpegRecompress<'a>: !RefUnwindSafe !UnwindSafe
