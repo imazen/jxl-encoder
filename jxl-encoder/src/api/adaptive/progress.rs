@@ -1,9 +1,12 @@
 // Copyright (c) Imazen LLC.
 // Licensed under AGPL-3.0-or-later. Commercial licenses at https://www.imazen.io/pricing
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use how_far::{Child, Complete, Execution, Outcome, PhaseSpec, Pulse, Report, Total};
+use how_far::{
+    Child, Complete, Execution, Outcome, PhaseSpec, Pulse, Report, SharedPulse, Stop, Total,
+};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Phase {
@@ -21,12 +24,13 @@ pub(super) trait ProgressEvents: Sync {
 pub(super) struct Progress<'a> {
     pulse: &'a dyn Pulse,
     rows: u64,
+    active: AtomicUsize,
+    checkpoints: Vec<Option<SharedPulse>>,
     state: Mutex<State<'a>>,
 }
 
 struct State<'a> {
     phases: Vec<Option<Child<'a>>>,
-    active: usize,
     trials: u64,
 }
 
@@ -46,17 +50,24 @@ impl<'a> Progress<'a> {
             .units("trials"),
             PhaseSpec::new("output", 2, Total::Estimated(1)).units("file"),
         ];
-        let phases: Vec<_> = pulse
-            .plan(Execution::Sequence, &parts)
-            .into_iter()
-            .map(Some)
+        let phases = pulse.plan(Execution::Sequence, &parts);
+        let checkpoints = phases
+            .iter()
+            .map(|child| {
+                if child.may_stop() {
+                    child.share().ok()
+                } else {
+                    None
+                }
+            })
             .collect();
         let progress = Self {
             pulse,
             rows,
+            active: AtomicUsize::new(Phase::Input as usize),
+            checkpoints,
             state: Mutex::new(State {
-                phases,
-                active: Phase::Input as usize,
+                phases: phases.into_iter().map(Some).collect(),
                 trials: 0,
             }),
         };
@@ -88,11 +99,12 @@ impl<'a> Progress<'a> {
     }
 
     fn complete_current(&self, state: &mut State<'_>, mut outcome: Outcome) {
-        let Some(child) = state.phases[state.active].take() else {
+        let active = self.active.load(Ordering::Relaxed);
+        let Some(child) = state.phases[active].take() else {
             return;
         };
         if outcome == Outcome::Succeeded {
-            if state.active == Phase::Refinement as usize {
+            if active == Phase::Refinement as usize {
                 if let Err(error) = child.set_total(Total::Exact(state.trials)) {
                     self.pulse.record_issue(error);
                 }
@@ -100,7 +112,7 @@ impl<'a> Progress<'a> {
                     outcome = Outcome::Skipped;
                 }
             } else {
-                child.advance(if state.active == Phase::Input as usize {
+                child.advance(if active == Phase::Input as usize {
                     self.rows
                 } else {
                     1
@@ -113,21 +125,35 @@ impl<'a> Progress<'a> {
     }
 }
 
+impl Stop for Progress<'_> {
+    #[track_caller]
+    fn check(&self) -> Result<(), enough::StopReason> {
+        // A shared child keeps callbacks out of the progress-state lock.
+        let active = self.active.load(Ordering::Acquire);
+        if let Some(checkpoint) = self.checkpoints[active].as_ref() {
+            checkpoint.check()
+        } else {
+            self.pulse.check()
+        }
+    }
+}
+
 impl ProgressEvents for Progress<'_> {
     fn reach(&self, phase: Phase) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let active = self.active.load(Ordering::Relaxed);
         let next = phase as usize;
-        if state.active >= next {
+        if active >= next {
             return;
         }
         self.complete_current(&mut state, Outcome::Succeeded);
-        for index in state.active + 1..next {
+        for index in active + 1..next {
             if let Some(child) = state.phases[index].take() {
                 child.complete_as(Outcome::Skipped);
             }
         }
-        state.active = next;
         self.start(state.phases[next].as_ref());
+        self.active.store(next, Ordering::Release);
     }
 
     fn trial_completed(&self) {

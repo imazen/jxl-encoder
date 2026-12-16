@@ -13,7 +13,7 @@ use std::time::Duration;
 use how_far::{Outcome, Total, Unstoppable};
 use how_far_along::{FnPulse, Phase, PulseTree, Status};
 use how_far_really::diagnostics::DiagnosticPulse;
-use how_far_really::profile::{Clock, Profiler, StdClock};
+use how_far_really::profile::{Clock, Profiler, SpanKind, StdClock};
 use jxl_encoder::{
     AdaptiveControl, AdaptiveOptions, EncodeRequest, EncodeResult, LossyConfig, PixelLayout,
 };
@@ -104,7 +104,12 @@ impl Cell {
             PulseTree::new(Phase::new("still", Total::Unknown), Unstoppable),
             &profiler,
         );
+        // Measure the full job independently of how reporting delegates to child spans.
+        let job_profiler = Profiler::new(StdClock::new(), 1);
+        let job_span = job_profiler.span(None, "full encode", SpanKind::Work);
+        let stop = job_span.instrument(Unstoppable);
         self.request(&self.low)
+            .with_stop(&stop)
             .encode_adaptive(
                 &self.pixels,
                 AdaptiveOptions::new(&control)
@@ -112,12 +117,44 @@ impl Cell {
                     .with_progress(&pulse),
             )
             .unwrap();
+        job_span.finish(Outcome::Succeeded);
         pulse.finish(Outcome::Succeeded).unwrap();
+        let job_trace = job_profiler.snapshot();
+        let job = &job_trace.spans[0];
+        println!(
+            "checkpoint-full,{label},{}",
+            job.stats.max_check_gap.as_micros()
+        );
+        let mut sites: Vec<_> = job
+            .stats
+            .sites
+            .iter()
+            .filter(|site| site.checks > 0)
+            .collect();
+        sites.sort_unstable_by_key(|site| core::cmp::Reverse(site.max_gap_before_check));
+        for site in sites.iter().take(6) {
+            println!(
+                "checkpoint-site,{label},{}:{},{},{}",
+                site.file,
+                site.line,
+                site.checks,
+                site.max_gap_before_check.as_micros()
+            );
+        }
         let trace = profiler.snapshot();
         assert!(
             trace.incidents.is_empty() && trace.dropped_spans == 0,
             "{trace:?}"
         );
+        for phase in &trace.spans {
+            println!(
+                "checkpoint-phase,{label},{},{},{},{}",
+                phase.task,
+                phase.stats.checks,
+                phase.stats.max_check_gap.as_micros(),
+                phase.elapsed().as_micros()
+            );
+        }
         let longest = trace
             .spans
             .iter()

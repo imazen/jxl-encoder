@@ -277,7 +277,7 @@ struct AdaptiveStop<'a> {
     control: &'a AdaptiveControl,
     external: Option<&'a dyn Stop>,
     #[cfg(feature = "std")]
-    pulse: Option<&'a dyn how_far::Pulse>,
+    pulse: Option<&'a dyn Stop>,
 }
 
 impl Stop for AdaptiveStop<'_> {
@@ -377,7 +377,10 @@ impl EncodeRequest<'_> {
             control,
             external: self.stop,
             #[cfg(feature = "std")]
-            pulse: options.pulse,
+            pulse: progress
+                .as_ref()
+                .map(|progress| progress as &dyn Stop)
+                .or(options.pulse.map(|pulse| pulse as &dyn Stop)),
         };
         let mut result = EncodeRequest {
             adaptive: Some(&run),
@@ -668,6 +671,72 @@ mod tests {
                 assert_eq!(output.status, Status::Finished(status));
                 assert_eq!(output.completed, u64::from(!cancel_output));
             }
+        }
+    }
+
+    #[test]
+    fn cancels_an_adaptive_still_during_baseline_ans_clustering() {
+        struct CancelClustering;
+
+        impl Stop for CancelClustering {
+            #[track_caller]
+            fn check(&self) -> core::result::Result<(), enough::StopReason> {
+                let caller = std::path::Path::new(core::panic::Location::caller().file());
+                if caller.ends_with("entropy_coding/cluster.rs") {
+                    return Err(enough::StopReason::Cancelled);
+                }
+                Ok(())
+            }
+        }
+
+        let (width, height) = (275, 259);
+        let pixels = textured_pixels(width, height);
+        for threads in [1, 4] {
+            let control = AdaptiveControl::new();
+            let err = LossyConfig::new(1.5)
+                .with_effort(5)
+                .with_threads(threads)
+                .encode_request(width, height, PixelLayout::Rgb8)
+                .with_stop(&CancelClustering)
+                .encode_adaptive(&pixels, AdaptiveOptions::new(&control))
+                .unwrap_err();
+            assert!(matches!(err.error(), EncodeError::Cancelled));
+        }
+    }
+
+    #[test]
+    fn progress_cancels_at_a_baseline_checkpoint() {
+        use how_far::Outcome;
+        use how_far_along::{FnPulse, Status};
+
+        let (width, height) = (275, 259);
+        let pixels = textured_pixels(width, height);
+        for threads in [1, 4] {
+            let pulse = FnPulse::new("still", |checkpoint| {
+                if checkpoint.phase_name() == "baseline" {
+                    return Err(enough::StopReason::Cancelled);
+                }
+                Ok(())
+            });
+            let control = AdaptiveControl::new();
+            let err = LossyConfig::new(1.5)
+                .with_effort(5)
+                .with_threads(threads)
+                .encode_request(width, height, PixelLayout::Rgb8)
+                .encode_adaptive(
+                    &pixels,
+                    AdaptiveOptions::new(&control).with_progress(&pulse),
+                )
+                .unwrap_err();
+            assert!(matches!(err.error(), EncodeError::Cancelled));
+            let observer = pulse.observer();
+            pulse.finish(Outcome::Cancelled).unwrap();
+            let snapshot = observer.snapshot();
+            assert_eq!(
+                snapshot.children[1].status,
+                Status::Finished(Outcome::Cancelled)
+            );
+            assert_eq!(snapshot.children[3].completed, 0);
         }
     }
 

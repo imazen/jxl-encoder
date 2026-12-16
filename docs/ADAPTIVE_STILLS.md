@@ -46,7 +46,7 @@ sRGB8 images with unique file stems. For example, on Linux:
 ```sh
 export JXL_ADAPTIVE_INPUTS=photo.png:graphic.png
 export JXL_ADAPTIVE_ARTIFACTS=adaptive-receipts
-cargo build --locked --profile test -p jxl-encoder --example adaptive_still_panel
+CARGO_PROFILE_TEST_OPT_LEVEL=2 cargo build --locked --profile test -p jxl-encoder --example adaptive_still_panel
 target/debug/examples/adaptive_still_panel --mode=iterate --rounds=6 --format=csv
 ```
 
@@ -95,7 +95,33 @@ and 115.9 MiB with bounded trials. The benchmark process peaked at 612 MiB
 RSS, including loaded inputs and all arms.
 
 Finish signals injected at the first optional-trial checkpoint returned a
-complete baseline in a median 0.87 ms and at most 14.7 ms. The full encode
-had a median maximum gap between cancellation checks of 11.4 ms and a
-worst observed gap of 163 ms. These measurements describe the selected
-checkpoints and leave the whole-encoder 20 ms responsiveness target open.
+complete baseline in a median 0.87 ms and at most 14.7 ms.
+
+## Cancellation checkpoints
+
+The original phase profiler reported a median gap of 11.4 ms and a maximum
+of 163 ms. The encoder polled the root pulse, leaving the baseline and
+refinement spans with zero checks recorded. The panel now reports checks on
+the active phase and records `checkpoint-full` using an independent stop
+probe that spans the request. `checkpoint-site` identifies the next poll
+after a long gap, and `checkpoint-phase` reports per-phase totals.
+
+The largest graphic exposed two gaps. An intermediate replay measured up
+to 59.117 ms in baseline ANS code construction and 31.083 ms in optional ANS
+clustering. The baseline now passes the request's stop signal into the DC
+and AC ANS builders. Both baseline and refinement poll during clustering,
+including pair-merge refinement, and between the major code-building steps.
+
+| Requested workers | Before, whole request | After, whole request |
+|---|---:|---:|
+| 1 | 60.615 ms | 12.438 ms |
+| 4 | 49.994 ms | 8.149 ms |
+
+These are the maxima across the same six inputs and two distances on Linux
+x86-64, using the test profile at optimization level 2. Both after runs
+covered all 24 cells, with a 20 ms target.
+The largest remaining sampled gap was in input preparation on the largest
+graphic at distance 4. Cancel-at-checkpoint regression tests reach baseline
+ANS clustering and verify that a cancelled still returns `Cancelled` before
+producing a file. A separate control checks cancellation through the active
+progress phase.
