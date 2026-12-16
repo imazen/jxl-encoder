@@ -190,7 +190,7 @@ pub api::SectionedTrees::Off
 pub api::SectionedTrees::On
 pub api::SizeTargetOutcome::Fit
 pub api::SizeTargetOutcome::Fit::distance: f32
-pub api::SizeTargetOutcome::Fit::result: api::EncodeResult
+pub api::SizeTargetOutcome::Fit::result: alloc::boxed::Box<api::EncodeResult>
 pub api::SizeTargetOutcome::Fit::trials: usize
 pub api::SizeTargetOutcome::TooLarge
 pub api::SizeTargetOutcome::TooLarge::smallest_bytes: usize
@@ -809,7 +809,7 @@ pub RenderingIntent::Saturation = 2
 #[non_exhaustive] pub enum SizeTargetOutcome [also: api]
 pub SizeTargetOutcome::Fit
 pub SizeTargetOutcome::Fit::distance: f32
-pub SizeTargetOutcome::Fit::result: api::EncodeResult
+pub SizeTargetOutcome::Fit::result: alloc::boxed::Box<api::EncodeResult>
 pub SizeTargetOutcome::Fit::trials: usize
 pub SizeTargetOutcome::TooLarge
 pub SizeTargetOutcome::TooLarge::smallest_bytes: usize
