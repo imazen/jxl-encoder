@@ -54,6 +54,20 @@ pub(super) fn stop_error(reason: enough::StopReason) -> CodecFailure {
     at!(CodecError::new(Some("jxl-encoder"), reason.into()))
 }
 
+pub(super) fn native_error(
+    stop: &crate::api::RequestStop<'_>,
+    error: At<EncodeError>,
+) -> CodecFailure {
+    if matches!(error.error(), EncodeError::Cancelled)
+        && let Some(reason) = stop.reason()
+    {
+        return error.map_error(|native| {
+            CodecError::from_parts(Some("jxl-encoder"), reason.into(), Box::new(native))
+        });
+    }
+    CodecError::of(error)
+}
+
 #[track_caller]
 pub(super) fn invalid(message: String) -> CodecFailure {
     CodecError::of(at!(EncodeError::InvalidInput { message }))
@@ -82,5 +96,75 @@ impl CategorizedError for EncodeError {
                 ErrorCategory::Internal(zencodec::errors::InternalKind::Dependency)
             }
         }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    use zencodec::encode::{EncodeJob, EncoderConfig};
+    use zencodec::how_far::{Child, Execution, PhaseSpec, PlanError, Pulse, Report};
+    use zenpixels::{PixelFormat, PixelView};
+
+    struct Deadline(AtomicUsize);
+
+    impl crate::Stop for Deadline {
+        fn check(&self) -> Result<(), enough::StopReason> {
+            if self.0.fetch_add(1, Ordering::Relaxed) == 1 {
+                return Err(enough::StopReason::TimedOut);
+            }
+            Ok(())
+        }
+    }
+
+    impl Report for Deadline {
+        fn advance(&self, _: u64) {}
+    }
+
+    impl Pulse for Deadline {
+        fn split(
+            &self,
+            _: Execution,
+            _: &[PhaseSpec<'_>],
+        ) -> Result<alloc::vec::Vec<Child<'_>>, PlanError> {
+            Err(PlanError::Unsupported)
+        }
+    }
+
+    #[test]
+    fn native_codec_admission_preserves_a_one_poll_timeout() {
+        let format = PixelFormat::RGB8_SRGB;
+        let pixels = PixelView::new(&[1, 2, 3], 1, 1, 3, &format).unwrap();
+        let error = crate::codec::JxlEncoderConfig::new()
+            .job()
+            .with_pulse(zencodec::SharedPulse::new(Deadline(AtomicUsize::new(0))))
+            .encode(pixels)
+            .unwrap_err();
+        assert_eq!(
+            error.error().category(),
+            ErrorCategory::Stopped(enough::StopReason::TimedOut)
+        );
+    }
+
+    #[test]
+    fn animation_native_execution_preserves_a_one_poll_timeout() {
+        use zencodec::animation::FrameDuration;
+        use zencodec::encode::AnimationFrameEncoder;
+
+        let format = PixelFormat::RGB8_SRGB;
+        let pixels = PixelView::new(&[1, 2, 3], 1, 1, 3, &format).unwrap();
+        let mut animation = crate::codec::JxlEncoderConfig::new()
+            .job()
+            .animation_frame_encoder()
+            .unwrap();
+        animation
+            .push_frame_exact(pixels, FrameDuration::from_millis(20), None)
+            .unwrap();
+        let deadline = Deadline(AtomicUsize::new(0));
+        let error = animation.finish(Some(&deadline)).unwrap_err();
+        assert_eq!(
+            error.error().category(),
+            ErrorCategory::Stopped(enough::StopReason::TimedOut)
+        );
     }
 }

@@ -10,7 +10,7 @@ use zenpixels::{
     ChannelOrder, ColorSpace, HdrMetadata, PixelFormat, PixelView, SampleType, Transfer,
 };
 
-use super::common::stop_error;
+use super::common::{native_error, stop_error};
 use super::job::JxlEncodeJob;
 use super::{
     CodecFailure, codec_error, invalid, pixel_layout, prepare_pixel_metadata, unsupported,
@@ -457,17 +457,18 @@ impl zencodec::encode::AnimationFrameEncoder for JxlAnimationFrameEncoder {
         let stopped =
             |error: &CodecFailure| matches!(error.error().category(), ErrorCategory::Stopped(_));
         let encoded = stages.run_classified(stopped, |stage| {
+            let native_stop = crate::api::RequestStop::new(stage);
             let mut request = mode
                 .request(self.width, self.height, layout)
                 .with_limits(&limits)
                 .with_metadata(&metadata)
-                .with_stop(stage);
+                .with_stop(&native_stop);
             if let Some(color) = prepared.color_encoding() {
                 request = request.with_color_encoding(color.clone());
             }
             let bytes = request
                 .encode_animation_job(&animation, &anim_frames)
-                .map_err(CodecError::of)?;
+                .map_err(|error| native_error(&native_stop, error))?;
             stage.advance(1);
             Ok(bytes)
         })?;

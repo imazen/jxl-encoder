@@ -5906,22 +5906,34 @@ struct LossyPixels {
 /// Retain the first observed stop for the duration of one request. Some
 /// algorithm helpers exit early and poll again at their caller; a Stop
 /// implementation is not required to repeat an error on subsequent checks.
-struct RequestStop<'a> {
+pub(crate) struct RequestStop<'a> {
     inner: &'a dyn Stop,
-    stopped: core::sync::atomic::AtomicBool,
+    state: core::sync::atomic::AtomicU8,
 }
 
 impl<'a> RequestStop<'a> {
-    fn new(inner: &'a dyn Stop) -> Self {
+    const RUNNING: u8 = 0;
+    const CANCELLED: u8 = 1;
+    const TIMED_OUT: u8 = 2;
+
+    pub(crate) fn new(inner: &'a dyn Stop) -> Self {
         Self {
             inner,
-            stopped: core::sync::atomic::AtomicBool::new(false),
+            state: core::sync::atomic::AtomicU8::new(Self::RUNNING),
+        }
+    }
+
+    pub(crate) fn reason(&self) -> Option<enough::StopReason> {
+        match self.state.load(core::sync::atomic::Ordering::Relaxed) {
+            Self::CANCELLED => Some(enough::StopReason::Cancelled),
+            Self::TIMED_OUT => Some(enough::StopReason::TimedOut),
+            _ => None,
         }
     }
 
     #[track_caller]
     fn finish<T>(&self, result: Result<T>) -> Result<T> {
-        if self.stopped.load(core::sync::atomic::Ordering::Relaxed) {
+        if self.reason().is_some() {
             Err(at!(EncodeError::Cancelled))
         } else {
             result
@@ -5932,15 +5944,22 @@ impl<'a> RequestStop<'a> {
 impl Stop for RequestStop<'_> {
     #[track_caller]
     fn check(&self) -> core::result::Result<(), enough::StopReason> {
-        use core::sync::atomic::Ordering;
-        if self.stopped.load(Ordering::Relaxed) {
-            return Err(enough::StopReason::Cancelled);
+        use core::sync::atomic::Ordering::Relaxed;
+        if let Some(reason) = self.reason() {
+            return Err(reason);
         }
-        let result = self.inner.check();
-        if result.is_err() {
-            self.stopped.store(true, Ordering::Relaxed);
+        if let Err(reason) = self.inner.check() {
+            let state = if reason.is_timed_out() {
+                Self::TIMED_OUT
+            } else {
+                Self::CANCELLED
+            };
+            let _ = self
+                .state
+                .compare_exchange(Self::RUNNING, state, Relaxed, Relaxed);
+            return Err(self.reason().unwrap_or(reason));
         }
-        result
+        Ok(())
     }
 
     fn may_stop(&self) -> bool {
