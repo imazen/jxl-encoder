@@ -200,7 +200,7 @@ cjxl-rs --help
 | Component | Direct dependencies |
 |---|---|
 | Encoder core | `archmage`, `bytemuck`, `enough`, `hashbrown`, `once_cell`, `thiserror`, `whereat`, `zenpixels-convert`, `jxl-encoder-simd`, `jxl-encoder-macros` |
-| Optional features | `brotli`, `butteraugli`, `cvvdp`, `fast-ssim2`, `imgref`, `lcms`, `linear-srgb`, `moxcms`, `postcard`, `rayon`, `rgb`, `serde`, `serde_json`, `sha2`, `zenanalyze`, `zenjpeg`, `zenjxl-decoder`, `zenmeta`, `zenpsy-api`, `zensally`, `zensally-micro`, `zenyuv` |
+| Optional features | `brotli`, `butteraugli`, `cvvdp`, `fast-ssim2`, `how-far`, `imgref`, `lcms`, `linear-srgb`, `moxcms`, `postcard`, `rayon`, `rgb`, `serde`, `serde_json`, `sha2`, `zenanalyze`, `zenjpeg`, `zenjxl-decoder`, `zenmeta`, `zenpsy-api`, `zensally`, `zensally-micro`, `zenyuv` |
 | SIMD & macros | `archmage`, `magetypes`, `libm` (SIMD); `proc-macro2`, `quote`, `syn` (macros) |
 | Python adapter | `jxl-encoder`, `linear-srgb`, `numpy`, `pyo3`, `zenpsy-api` |
 

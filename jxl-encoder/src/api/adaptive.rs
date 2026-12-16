@@ -92,7 +92,7 @@ impl<'a> AdaptiveOptions<'a> {
             control,
             max_effort: None,
             time_budget: None,
-            content_guidance: true,
+            content_guidance: false,
             #[cfg(feature = "std")]
             pulse: None,
         }
@@ -119,8 +119,8 @@ impl<'a> AdaptiveOptions<'a> {
         self
     }
 
-    /// Order optional trials using source flatness when the encoder already
-    /// has those measurements. Disable to use the fixed trial order.
+    /// Opt in to ordering trials by source flatness when the encoder already
+    /// has that measurement. The default tries integer coding first.
     pub const fn with_content_guidance(mut self, enabled: bool) -> Self {
         self.content_guidance = enabled;
         self
@@ -224,11 +224,7 @@ impl AdaptiveRun<'_> {
     pub(crate) fn can_trial(&self) -> bool {
         self.started.load(Ordering::Relaxed) < self.max_trials && !self.finishing()
     }
-    pub(crate) fn start_trial(
-        &self,
-        estimated: Duration,
-        reserve: Duration,
-    ) -> Option<TrialPermit> {
+    pub(crate) fn plan_trial(&self, estimated: Duration, reserve: Duration) -> Option<TrialPermit> {
         if !self.can_trial() {
             return None;
         }
@@ -236,10 +232,16 @@ impl AdaptiveRun<'_> {
             Some(deadline) => TrialPermit::Timed(deadline.schedule(estimated, reserve)?),
             None => TrialPermit::Untimed,
         };
+        Some(timing)
+    }
+
+    pub(crate) fn start_trial(&self, estimated: Duration) {
+        if let Some(deadline) = &self.deadline {
+            deadline.record_estimate(estimated);
+        }
         self.started.fetch_add(1, Ordering::Relaxed);
         #[cfg(feature = "std")]
         self.progress_to(Phase::Refinement);
-        Some(timing)
     }
 
     pub(crate) fn discard_trial(&self, timing: TrialPermit) -> bool {
@@ -511,6 +513,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     fn soft_deadline_can_decline_or_interrupt_an_optional_trial() {
         use core::sync::atomic::AtomicUsize;
 
@@ -518,7 +521,7 @@ mod tests {
         let pixels = textured_pixels(width, height);
         let config = LossyConfig::new(1.5).with_effort(5).with_threads(1);
         let request = || config.encode_request(width, height, PixelLayout::Rgb8);
-        let baseline = request().encode(&pixels).unwrap();
+        let baseline = request().encode_with_stats(&pixels).unwrap();
         let control = AdaptiveControl::new();
         let limit = Duration::from_secs(10);
         let options = AdaptiveOptions::new(&control)
@@ -536,14 +539,36 @@ mod tests {
             let result = request()
                 .encode_adaptive_measured(&pixels, options, &elapsed)
                 .unwrap();
-            assert_eq!(result.data().unwrap(), baseline);
+            assert_eq!(result.data(), baseline.data());
             let stats = result.stats().adaptive().unwrap();
             assert_eq!(stats.trials_started(), expected_attempts);
             assert_eq!(stats.trials_completed(), 0);
+            if expected_attempts == 0 {
+                assert_eq!(
+                    result.stats().budget_peak_bytes(),
+                    baseline.stats().budget_peak_bytes()
+                );
+                assert!(stats.timing().unwrap().estimated_trial_time().is_zero());
+            }
             let timing = stats.timing().unwrap();
             assert!(timing.deadline_limited());
             assert_eq!(timing.overrun(), Duration::from_millis(1));
         }
+    }
+
+    #[test]
+    fn effort_window_respects_faster_decoding() {
+        let (width, height) = (275, 259);
+        let pixels = textured_pixels(width, height);
+        let config = LossyConfig::new(1.5).with_effort(5).with_faster_decoding(1);
+        let request = || config.encode_request(width, height, PixelLayout::Rgb8);
+        let expected = request().encode(&pixels).unwrap();
+        let control = AdaptiveControl::new();
+        let result = request()
+            .encode_adaptive(&pixels, AdaptiveOptions::new(&control).with_max_effort(7))
+            .unwrap();
+        assert_eq!(result.data().unwrap(), expected);
+        assert_eq!(result.stats().adaptive().unwrap().trials_started(), 0);
     }
 
     #[test]

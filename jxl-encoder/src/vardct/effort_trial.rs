@@ -58,12 +58,6 @@ impl Trials<'_> {
         let bytes = tokens
             .saturating_mul(32)
             .saturating_add(contexts as u64 * 4096);
-        let _reservation = match MemoryBudget::reserve_opt(self.budget, bytes) {
-            Ok(reservation) => reservation,
-            Err(Error::AllocationLimit { .. }) => return Ok(()),
-            Err(err) => return Err(err),
-        };
-        let groups: Vec<&[Token]> = self.groups.iter().map(Vec::as_slice).collect();
         let section_bits = |bits: usize| {
             if self.single_section {
                 bits
@@ -78,12 +72,13 @@ impl Trials<'_> {
                     unreachable!("refinement only compares ANS codes");
                 };
                 let mut bits = section_bits(header_bits(code)?);
-                for tokens in &groups {
+                for tokens in self.groups {
                     bits += section_bits(count_tokens_ans_stop(tokens, ans, None, stop)?);
                 }
                 Ok(bits)
             };
         let mut best_bits = None;
+        let mut workspace = None;
         // Scale from the code build just observed on this image and worker
         // pool. The linear term leaves room for the mandatory group writer
         // and output copy after optional work stops.
@@ -97,9 +92,20 @@ impl Trials<'_> {
             let Some(options) = options else { continue };
             let cost = self.code_build_time.saturating_mul(scale)
                 + Duration::from_micros(300 + tokens / 128);
-            let Some(timing) = self.run.start_trial(cost, finalize) else {
+            let Some(timing) = self.run.plan_trial(cost, finalize) else {
                 break;
             };
+            if workspace.is_none() {
+                let reservation = match MemoryBudget::reserve_opt(self.budget, bytes) {
+                    Ok(reservation) => reservation,
+                    Err(Error::AllocationLimit { .. }) => break,
+                    Err(err) => return Err(err),
+                };
+                let groups: Vec<&[Token]> = self.groups.iter().map(Vec::as_slice).collect();
+                workspace = Some((reservation, groups));
+            }
+            let (_, groups) = workspace.as_ref().expect("admitted trial workspace");
+            self.run.start_trial(cost);
             let speculative = TrialStop {
                 run: self.run,
                 required: self.stop,
@@ -112,7 +118,7 @@ impl Trials<'_> {
                 };
                 let candidate = BuiltEntropyCode::Ans(
                     build_entropy_code_ans_from_token_groups_with_strategy_stop(
-                        &groups,
+                        groups,
                         contexts,
                         None,
                         options,

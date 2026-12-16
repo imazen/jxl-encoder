@@ -300,6 +300,7 @@ required-features = ["std", "parallel"]
 
 [dev-dependencies]
 how-far-along = "0.1.0"
+how-far-really = "0.1.0"
 # Explicit first-party transfer reference for private intervention inputs.
 linear-srgb = { version = "0.7.1", default-features = false, features = ["std"] }
 anyhow = "1.0.102"
@@ -3134,3 +3135,8 @@ path = "tests/salience_focus.rs"
 [[test]]
 name = "progressive_saliency"
 path = "tests/progressive_saliency.rs"
+
+[[example]]
+name = "adaptive_still_panel"
+path = "examples/adaptive_still_panel.rs"
+required-features = ["std", "parallel"]

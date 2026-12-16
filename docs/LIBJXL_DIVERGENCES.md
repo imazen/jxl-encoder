@@ -584,8 +584,8 @@ VarDCT stream learner. See [lossless tracking](LIBJXL_PARITY_TRACKING.md).
 ordinary lossy still encode settles its coefficients. Each effort level
 above the configured baseline allows one trial, up to the available
 integer-code and histogram-clustering alternatives. The trial requires
-a single AC pass using ANS without LZ77, a non-parity entropy profile,
-and no separately selected AC sections or context-map override.
+a single AC pass using ANS without LZ77, a non-parity entropy profile at
+decode-speed tier zero, and the ordinary AC sections and context map.
 
 The trials reuse the live AC tokens and do not change scans, coefficients,
 quantization or filters. Selection requires a reduction of at least eight
@@ -603,11 +603,11 @@ tokens. The finalization reserve is half the sample plus 500 µs and 1 µs per
 at a trial checkpoint discards the pending candidate. Mandatory writing
 can overrun and reports the measured overrun.
 
-When the encoder already has Zenanalyze-equivalent flatness statistics,
-the opt-in scheduler places clustering first for a flat-color block ratio
-of at least 0.5. The fixed order tries integer codes first. The request can
-use the fixed order for comparison. This consumes the existing source
-measurement and does not trigger another pixel pass.
+The fixed order tries integer coding first. Explicit content guidance uses
+existing Zenanalyze-equivalent statistics and places clustering first for
+a flat-color block ratio of at least 0.5. The
+[real-image one-trial ablation](ADAPTIVE_STILLS.md) accounts for why the
+fixed order is the default.
 
 ### Explicit RGB8 ICC conversion backend (2026-11-22)
 
