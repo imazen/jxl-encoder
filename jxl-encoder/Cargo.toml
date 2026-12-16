@@ -90,7 +90,7 @@ cvvdp = { version = "0.1.0", default-features = false, features = ["std", "paral
 
 [features]
 # Generic effort and resource previews without a decoder dependency.
-zencodec = ["dep:zencodec", "dep:zenpixels"]
+zencodec = ["dep:zencodec", "dep:zenpixels", "zenpixels-convert/icc-db"]
 # W44-231 learned qf-seed sub-band admission (see vardct/learned_admission.rs)
 learned-admission = ["dep:zenanalyze", "std"]
 std = ["thiserror/std", "archmage/std", "jxl_simd/std", "dep:lcms"]
