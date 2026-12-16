@@ -2,6 +2,17 @@
 // Licensed under AGPL-3.0-or-later. Commercial licenses at https://www.imazen.io/pricing
 
 use core::sync::atomic::{AtomicU8, Ordering};
+use core::time::Duration;
+
+mod deadline;
+use deadline::Deadline;
+pub(crate) use deadline::TrialTime;
+
+#[derive(Clone, Copy)]
+pub(crate) enum TrialPermit {
+    Untimed,
+    Timed(TrialTime),
+}
 
 use super::{ConfigRef, EncodeError, EncodeRequest, EncodeResult, PixelLayout, Result, Stop, at};
 
@@ -51,6 +62,7 @@ impl AdaptiveControl {
 pub struct AdaptiveOptions<'a> {
     control: &'a AdaptiveControl,
     max_effort: Option<u8>,
+    time_budget: Option<Duration>,
 }
 
 impl<'a> AdaptiveOptions<'a> {
@@ -59,6 +71,7 @@ impl<'a> AdaptiveOptions<'a> {
         Self {
             control,
             max_effort: None,
+            time_budget: None,
         }
     }
 
@@ -68,6 +81,18 @@ impl<'a> AdaptiveOptions<'a> {
     /// runs the baseline only.
     pub const fn with_max_effort(mut self, max_effort: u8) -> Self {
         self.max_effort = Some(max_effort);
+        self
+    }
+
+    /// Set a soft time budget measured from the start of the encode through
+    /// container assembly. Optional work leaves an estimated finalization
+    /// reserve. A mandatory baseline or finalization can exceed this budget.
+    #[cfg(all(
+        feature = "std",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    pub const fn with_time_budget(mut self, time_budget: Duration) -> Self {
+        self.time_budget = Some(time_budget);
         self
     }
 }
@@ -80,6 +105,7 @@ pub struct AdaptiveStats {
     trials_started: u8,
     trials_completed: u8,
     trials_accepted: u8,
+    timing: Option<AdaptiveTiming>,
 }
 
 impl AdaptiveStats {
@@ -99,6 +125,46 @@ impl AdaptiveStats {
     pub const fn trials_accepted(&self) -> u8 {
         self.trials_accepted
     }
+
+    /// Measured wall times for a request with a soft time budget.
+    pub const fn timing(&self) -> Option<&AdaptiveTiming> {
+        self.timing.as_ref()
+    }
+}
+
+/// Timing for an adaptive encode with an explicit soft time budget.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub struct AdaptiveTiming {
+    elapsed: Duration,
+    overrun: Duration,
+    estimated_trial_time: Duration,
+    actual_trial_time: Duration,
+    deadline_limited: bool,
+}
+
+impl AdaptiveTiming {
+    /// Elapsed wall time through final output assembly.
+    pub const fn elapsed(&self) -> Duration {
+        self.elapsed
+    }
+    /// Time in excess of the requested budget, if any.
+    pub const fn overrun(&self) -> Duration {
+        self.overrun
+    }
+    /// Predicted total time for admitted optional trials.
+    pub const fn estimated_trial_time(&self) -> Duration {
+        self.estimated_trial_time
+    }
+    /// Measured total time spent on admitted trials, including interrupted trials.
+    pub const fn actual_trial_time(&self) -> Duration {
+        self.actual_trial_time
+    }
+    /// Whether the budget prevented an otherwise eligible trial from
+    /// starting or completing.
+    pub const fn deadline_limited(&self) -> bool {
+        self.deadline_limited
+    }
 }
 
 pub(crate) struct AdaptiveRun<'a> {
@@ -107,6 +173,7 @@ pub(crate) struct AdaptiveRun<'a> {
     started: AtomicU8,
     completed: AtomicU8,
     accepted: AtomicU8,
+    deadline: Option<Deadline<'a>>,
 }
 
 impl AdaptiveRun<'_> {
@@ -116,8 +183,32 @@ impl AdaptiveRun<'_> {
     pub(crate) fn can_trial(&self) -> bool {
         self.started.load(Ordering::Relaxed) < self.max_trials && !self.finishing()
     }
-    pub(crate) fn start_trial(&self) {
+    pub(crate) fn start_trial(
+        &self,
+        estimated: Duration,
+        reserve: Duration,
+    ) -> Option<TrialPermit> {
+        if !self.can_trial() {
+            return None;
+        }
+        let timing = match self.deadline.as_ref() {
+            Some(deadline) => TrialPermit::Timed(deadline.schedule(estimated, reserve)?),
+            None => TrialPermit::Untimed,
+        };
         self.started.fetch_add(1, Ordering::Relaxed);
+        Some(timing)
+    }
+
+    pub(crate) fn discard_trial(&self, timing: TrialPermit) -> bool {
+        self.finishing()
+            || matches!((timing, &self.deadline),
+                (TrialPermit::Timed(trial), Some(deadline)) if deadline.expired(trial))
+    }
+
+    pub(crate) fn finish_trial(&self, timing: TrialPermit) {
+        if let (TrialPermit::Timed(trial), Some(deadline)) = (timing, &self.deadline) {
+            deadline.finish_trial(trial);
+        }
     }
     pub(crate) fn complete_trial(&self, accepted: bool) {
         self.completed.fetch_add(1, Ordering::Relaxed);
@@ -157,6 +248,24 @@ impl EncodeRequest<'_> {
         pixels: &[u8],
         options: AdaptiveOptions<'_>,
     ) -> Result<EncodeResult> {
+        #[cfg(feature = "std")]
+        let start = options.time_budget.map(|_| crate::clock::Instant::now());
+        self.encode_adaptive_measured(pixels, options, &|| {
+            #[cfg(feature = "std")]
+            if let Some(start) = start {
+                return start.elapsed();
+            }
+            Duration::ZERO
+        })
+    }
+
+    #[track_caller]
+    fn encode_adaptive_measured(
+        self,
+        pixels: &[u8],
+        options: AdaptiveOptions<'_>,
+        elapsed: &(dyn Fn() -> Duration + Sync),
+    ) -> Result<EncodeResult> {
         let control = options.control;
         control.check().map_err(|_| at!(EncodeError::Cancelled))?;
         let ConfigRef::Lossy(config) = self.config else {
@@ -189,6 +298,9 @@ impl EncodeRequest<'_> {
             started: AtomicU8::new(0),
             completed: AtomicU8::new(0),
             accepted: AtomicU8::new(0),
+            deadline: options
+                .time_budget
+                .map(|limit| Deadline::new(limit, elapsed)),
         };
         let stop = AdaptiveStop {
             control,
@@ -206,6 +318,7 @@ impl EncodeRequest<'_> {
             trials_started: run.started.into_inner(),
             trials_completed: run.completed.into_inner(),
             trials_accepted: run.accepted.into_inner(),
+            timing: run.deadline.as_ref().map(Deadline::stats),
         });
         Ok(result)
     }
@@ -215,6 +328,17 @@ impl EncodeRequest<'_> {
 mod tests {
     use super::*;
     use crate::{ContainerMode, LosslessConfig, LossyConfig};
+
+    fn textured_pixels(width: u32, height: u32) -> Vec<u8> {
+        (0..height)
+            .flat_map(|y| {
+                (0..width).flat_map(move |x| {
+                    let v = x + 2 * y + (x * y % 37);
+                    [v as u8, (v + y / 4) as u8, (v + x / 7) as u8]
+                })
+            })
+            .collect()
+    }
 
     #[test]
     fn finish_before_baseline_returns_the_complete_ordinary_file() {
@@ -246,14 +370,7 @@ mod tests {
         let mut accepted = 0;
         for threads in [1, 4] {
             for (width, height) in [(157, 119), (275, 259)] {
-                let pixels: Vec<u8> = (0..height)
-                    .flat_map(|y| {
-                        (0..width).flat_map(move |x| {
-                            let v = x + 2 * y + (x * y % 37);
-                            [v as u8, (v + y / 4) as u8, (v + x / 7) as u8]
-                        })
-                    })
-                    .collect();
+                let pixels = textured_pixels(width, height);
                 let config = LossyConfig::new(1.5).with_effort(5).with_threads(threads);
                 let request = || config.encode_request(width, height, PixelLayout::Rgb8);
                 let ordinary = request().encode_with_stats(&pixels).unwrap();
@@ -311,6 +428,42 @@ mod tests {
         }
         assert!(attempted > 0, "test image never reached ANS trials");
         assert!(accepted > 0, "no trial won on the test image");
+    }
+
+    #[test]
+    fn soft_deadline_can_decline_or_interrupt_an_optional_trial() {
+        use core::sync::atomic::AtomicUsize;
+
+        let (width, height) = (275, 259);
+        let pixels = textured_pixels(width, height);
+        let config = LossyConfig::new(1.5).with_effort(5).with_threads(1);
+        let request = || config.encode_request(width, height, PixelLayout::Rgb8);
+        let baseline = request().encode(&pixels).unwrap();
+        let control = AdaptiveControl::new();
+        let limit = Duration::from_secs(10);
+        let options = AdaptiveOptions::new(&control)
+            .with_max_effort(7)
+            .with_time_budget(limit);
+        for (first_read, expected_attempts) in [(limit, 0), (Duration::ZERO, 1)] {
+            let reads = AtomicUsize::new(0);
+            let elapsed = || {
+                if reads.fetch_add(1, Ordering::Relaxed) == 0 {
+                    first_read
+                } else {
+                    limit + Duration::from_millis(1)
+                }
+            };
+            let result = request()
+                .encode_adaptive_measured(&pixels, options, &elapsed)
+                .unwrap();
+            assert_eq!(result.data().unwrap(), baseline);
+            let stats = result.stats().adaptive().unwrap();
+            assert_eq!(stats.trials_started(), expected_attempts);
+            assert_eq!(stats.trials_completed(), 0);
+            let timing = stats.timing().unwrap();
+            assert!(timing.deadline_limited());
+            assert_eq!(timing.overrun(), Duration::from_millis(1));
+        }
     }
 
     #[test]

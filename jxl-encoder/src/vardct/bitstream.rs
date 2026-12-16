@@ -5447,7 +5447,8 @@ impl VarDctEncoder {
                 )
             });
 
-        let _ms_codes = _t_codes.elapsed().as_secs_f64() * 1000.0;
+        let code_build_time = _t_codes.elapsed();
+        let _ms_codes = code_build_time.as_secs_f64() * 1000.0;
         let _t_pass2 = crate::clock::Instant::now();
         // ── Tokenize coefficient orders (if custom) ──
         let mut coeff_order_tokens = if used_orders != 0 {
@@ -8919,6 +8920,8 @@ impl VarDctEncoder {
                 budget: self.budget.as_ref(),
                 stop,
                 single_section: num_groups == 1 && num_dc_groups == 1,
+                pixels: width * height,
+                code_build_time,
             };
             trials.refine(
                 &mut ac_built_codes[0],

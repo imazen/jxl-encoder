@@ -3,8 +3,10 @@
 
 //! Refinement on the settled AC tokens. Only entropy coding changes.
 
+use core::time::Duration;
+
 use super::entropy_code::BuiltEntropyCode;
-use crate::api::AdaptiveRun;
+use crate::api::{AdaptiveRun, TrialPermit};
 use crate::budget::MemoryBudget;
 use crate::entropy_coding::encode::{
     AnsBuildOptions, build_entropy_code_ans_from_token_groups_with_strategy_stop,
@@ -20,6 +22,8 @@ pub(super) struct Trials<'a> {
     pub budget: Option<&'a alloc::sync::Arc<MemoryBudget>>,
     pub stop: Option<&'a dyn enough::Stop>,
     pub single_section: bool,
+    pub pixels: usize,
+    pub code_build_time: Duration,
 }
 
 impl Trials<'_> {
@@ -78,16 +82,24 @@ impl Trials<'_> {
                 }
                 Ok(bits)
             };
-        let speculative = TrialStop {
-            run: self.run,
-            required: self.stop,
-        };
         let mut best_bits = None;
-        for options in [uint, cluster].into_iter().flatten() {
-            if !self.run.can_trial() {
+        // Scale from the code build just observed on this image and worker
+        // pool. The linear term leaves room for the mandatory group writer
+        // and output copy after optional work stops.
+        let finalize =
+            self.code_build_time / 2 + Duration::from_micros(500 + self.pixels as u64 / 128);
+        for (options, scale) in [(uint, 3), (cluster, 2)] {
+            let Some(options) = options else { continue };
+            let cost = self.code_build_time.saturating_mul(scale)
+                + Duration::from_micros(300 + tokens / 128);
+            let Some(timing) = self.run.start_trial(cost, finalize) else {
                 break;
-            }
-            self.run.start_trial();
+            };
+            let speculative = TrialStop {
+                run: self.run,
+                required: self.stop,
+                timing,
+            };
             let evaluation = (|| -> Result<_> {
                 let current = match best_bits {
                     Some(bits) => bits,
@@ -106,7 +118,9 @@ impl Trials<'_> {
                 Ok((current, candidate, bits))
             })();
             check_stop(self.stop)?;
-            if self.run.finishing() {
+            let discarded = self.run.discard_trial(timing);
+            self.run.finish_trial(timing);
+            if discarded {
                 break;
             }
             let (current, candidate, bits) = evaluation?;
@@ -126,6 +140,7 @@ impl Trials<'_> {
 struct TrialStop<'a> {
     run: &'a AdaptiveRun<'a>,
     required: Option<&'a dyn enough::Stop>,
+    timing: TrialPermit,
 }
 
 impl enough::Stop for TrialStop<'_> {
@@ -133,7 +148,7 @@ impl enough::Stop for TrialStop<'_> {
         if let Some(stop) = self.required {
             stop.check()?;
         }
-        if self.run.finishing() {
+        if self.run.discard_trial(self.timing) {
             Err(enough::StopReason::Cancelled)
         } else {
             Ok(())
