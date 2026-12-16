@@ -6551,12 +6551,30 @@ impl<'a> EncodeRequest<'a> {
         animation: &AnimationParams,
         frames: &[AnimationFrame<'_>],
     ) -> Result<Vec<u8>> {
+        self.encode_animation_with_admission(animation, frames, false)
+    }
+
+    #[cfg(feature = "zencodec")]
+    pub(crate) fn encode_animation_job(
+        self,
+        animation: &AnimationParams,
+        frames: &[AnimationFrame<'_>],
+    ) -> Result<Vec<u8>> {
+        self.encode_animation_with_admission(animation, frames, true)
+    }
+
+    fn encode_animation_with_admission(
+        self,
+        animation: &AnimationParams,
+        frames: &[AnimationFrame<'_>],
+        bound: bool,
+    ) -> Result<Vec<u8>> {
         let stop = self.stop.map(RequestStop::new);
         let result = EncodeRequest {
             stop: stop.as_ref().map(|s| s as &dyn Stop),
             ..self
         }
-        .encode_animation_with_request_stop(animation, frames);
+        .encode_animation_with_request_stop(animation, frames, bound);
         match stop.as_ref() {
             Some(stop) => stop.finish(result),
             None => result,
@@ -6567,6 +6585,7 @@ impl<'a> EncodeRequest<'a> {
         self,
         animation: &AnimationParams,
         frames: &[AnimationFrame<'_>],
+        bound: bool,
     ) -> Result<Vec<u8>> {
         crate::error::check_stop(self.stop).map_err(at_from)?;
         #[cfg(feature = "rate-control")]
@@ -6684,9 +6703,25 @@ impl<'a> EncodeRequest<'a> {
             Some(PremultipliedAlphaMode::Off) => false,
             _ => animation.premultiplied_alpha || self.premultiplied_alpha,
         };
-        let encoded = match self.config {
-            ConfigRef::Lossless(cfg) => encode_animation_lossless(cfg, &self, &animation, frames)?,
-            ConfigRef::Lossy(cfg) => encode_animation_lossy(cfg, &self, &animation, frames)?,
+        let preflight = if bound {
+            self.validate_request_config()?;
+            Some(self.preflight(true)?)
+        } else {
+            None
+        };
+        let threads = preflight.as_ref().map_or(0, |plan| plan.threads);
+        let encode_frames = || match self.config {
+            ConfigRef::Lossless(cfg) => {
+                encode_animation_lossless(cfg, &self, &animation, frames, preflight)
+            }
+            ConfigRef::Lossy(cfg) => {
+                encode_animation_lossy(cfg, &self, &animation, frames, preflight)
+            }
+        };
+        let encoded = if bound {
+            run_with_threads_policy(threads, true, encode_frames).map_err(at_from)??
+        } else {
+            encode_frames()?
         };
         crate::error::check_stop(self.stop).map_err(at_from)?;
         let output = crate::api::ingest::finish_animation_output(

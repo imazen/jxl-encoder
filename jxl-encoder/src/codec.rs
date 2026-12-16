@@ -10,11 +10,13 @@ use zencodec::estimate::{
 };
 
 use crate::EncodeMode;
+mod animation;
 mod color;
 mod common;
 mod job;
 mod rows;
 
+pub use animation::JxlAnimationFrameEncoder;
 pub use color::{PreparedPixelMetadata, pixel_layout, prepare_pixel_metadata};
 use common::codec_error;
 use common::{CodecFailure, JXL_ENCODE_CAPS, invalid, unsupported};
