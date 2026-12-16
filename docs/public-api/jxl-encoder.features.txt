@@ -10,26 +10,26 @@
 ## summary
 #
 #   pub modules                                 3
-#   pub types (struct/enum/trait/alias)        16
+#   pub types (struct/enum/trait/alias)        17
 #   pub consts/statics                          6
 #   free functions                             20
 #   inherent methods                           31
 #   struct fields                              32
 #   enum variants                              19
 #   re-exports                                  6
-#   trait roster entries (type × trait)        46
+#   trait roster entries (type × trait)        47
 #   conditional trait impls (verbatim)          2
 #   auto-trait-complete types                  11
-#   auto-trait exceptions                       4
+#   auto-trait exceptions                       5
 #
 # per-module pub lines:
 #   (root)                            9
 #   api                               8
-#   codec                            12
+#   codec                            13
 #   hdr                              36
 #   jpeg                             68
 
-## items (133 lines)
+## items (134 lines)
 
 pub fn api::LosslessConfig::encode_jpeg_transcode(&self, &[u8]) -> api::Result<alloc::vec::Vec<u8>>
 pub fn api::LosslessConfig::encode_jpeg_transcode_codestream(&self, &[u8]) -> api::Result<alloc::vec::Vec<u8>>
@@ -41,6 +41,7 @@ pub fn codec::JxlEncodeJob::encode(self, zenpixels::pixel::view::PixelView<'_>) 
 pub fn codec::JxlEncodeJob::with_gain_map_payload(self, alloc::vec::Vec<u8>) -> Self
 pub struct codec::JxlEncoderConfig
 pub fn codec::JxlEncoderConfig::new() -> Self
+pub struct codec::JxlRowEncoder
 pub struct codec::PreparedPixelMetadata<'a>
 pub fn codec::PreparedPixelMetadata<'_>::color_encoding(&self) -> core::option::Option<&ColorEncoding>
 pub fn codec::PreparedPixelMetadata<'_>::metadata(&self) -> api::ImageMetadata<'_>
@@ -165,11 +166,12 @@ pub fn api::LosslessConfig::encode_jpeg_transcode_codestream(&self, &[u8]) -> ap
 pub fn api::LosslessConfig::encode_jpeg_transcode_codestream_with_stop(&self, &[u8], &dyn enough::Stop) -> api::Result<alloc::vec::Vec<u8>>
 pub fn api::LosslessConfig::encode_jpeg_transcode_with_stop(&self, &[u8], &dyn enough::Stop) -> api::Result<alloc::vec::Vec<u8>>
 
-## trait impls (13 types)
+## trait impls (14 types)
 
 api::EncodeError: From<jpeg::JpegError>, zencodec::error::CategorizedError
 codec::JxlEncodeJob: zencodec::traits::encoder::Encoder, zencodec::traits::encoding::EncodeJob
 codec::JxlEncoderConfig: Clone, Debug, Default, From<api::LosslessConfig>, From<api::LossyConfig>, zencodec::traits::encoding::EncoderConfig
+codec::JxlRowEncoder: zencodec::traits::encoder::RowEncoder
 hdr::GainMapBundle: Clone, Debug
 hdr::HdrColorEncoding: Clone, Copy, Debug, Eq, PartialEq
 hdr::HdrImage<'a>: Clone, Copy, Debug
@@ -187,6 +189,7 @@ impl<E> core::fmt::Display for jpeg::JpegRecompressError<E> where E: core::fmt::
 
 11 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 codec::JxlEncodeJob: !RefUnwindSafe !UnwindSafe
+codec::JxlRowEncoder: !RefUnwindSafe !UnwindSafe
 hdr::HdrFromSdrRequest<'a>: !RefUnwindSafe !UnwindSafe
 jpeg::JpegRecompress<'a>: !RefUnwindSafe !UnwindSafe
 jpeg::JpegRecompressError<E>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe

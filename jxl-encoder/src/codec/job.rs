@@ -508,6 +508,7 @@ impl EncoderConfig for JxlEncoderConfig {
             metadata: None,
             policy: EncodePolicy::none(),
             gain_map: None,
+            retained_input_bytes: 0,
         }
     }
 }
@@ -520,6 +521,7 @@ pub struct JxlEncodeJob {
     pub(super) metadata: Option<Metadata>,
     pub(super) policy: EncodePolicy,
     gain_map: Option<Vec<u8>>,
+    pub(super) retained_input_bytes: u64,
 }
 
 impl JxlEncodeJob {
@@ -547,6 +549,22 @@ impl JxlEncodeJob {
     }
 
     pub(super) fn native_limits(&self) -> Limits {
+        self.native_limits_retaining(self.retained_input_bytes)
+    }
+
+    pub(super) fn memory_cap(&self) -> u64 {
+        self.limits
+            .and_then(|limits| limits.max_memory_bytes)
+            .or_else(|| match &self.config.mode {
+                Mode::Lossless(config) => config.limits().and_then(Limits::max_memory_bytes),
+                Mode::Lossy(_) => None,
+            })
+            .unwrap_or_else(|| {
+                Limits::default_max_memory_bytes(self.config.mode.kind() == EncodeMode::Lossless)
+            })
+    }
+
+    pub(super) fn native_limits_retaining(&self, retained: u64) -> Limits {
         let mut native = match &self.config.mode {
             Mode::Lossless(config) => config.limits().cloned().unwrap_or_default(),
             Mode::Lossy(_) => Limits::new(),
@@ -558,9 +576,13 @@ impl JxlEncodeJob {
                     limits.prefer_fallible_allocations == AllocPreference::Fallible,
                 );
             }
-            if let Some(bytes) = limits.max_memory_bytes {
-                native = native.with_max_memory_bytes(bytes);
-            }
+        }
+        if retained != 0
+            || self
+                .limits
+                .is_some_and(|limits| limits.max_memory_bytes.is_some())
+        {
+            native = native.with_max_memory_bytes(self.memory_cap().saturating_sub(retained));
         }
         native
     }
@@ -583,7 +605,7 @@ impl JxlEncodeJob {
 impl EncodeJob for JxlEncodeJob {
     type Error = CodecFailure;
     type Enc = Self;
-    type RowEnc = Unsupported<Self::Error>;
+    type RowEnc = super::JxlRowEncoder;
     type AnimationFrameEnc = Unsupported<Self::Error>;
 
     fn with_pulse(mut self, pulse: SharedPulse) -> Self {
@@ -619,11 +641,20 @@ impl EncodeJob for JxlEncodeJob {
         Ok(self)
     }
 
+    fn plan_encode(
+        &self,
+        declaration: &zencodec::encode::EncodeDeclaration,
+    ) -> Result<zencodec::encode::EncodePlan, alloc::boxed::Box<dyn core::error::Error + Send + Sync>>
+    {
+        self.row_plan(declaration)
+            .map_err(|error| alloc::boxed::Box::new(error) as _)
+    }
+
     fn row_encoder(
         self,
-        _: &zencodec::encode::EncodeDeclaration,
+        declaration: &zencodec::encode::EncodeDeclaration,
     ) -> Result<Self::RowEnc, Self::Error> {
-        Err(unsupported(UnsupportedOperation::RowLevelEncode))
+        self.start_rows(declaration)
     }
 
     fn animation_frame_encoder(self) -> Result<Self::AnimationFrameEnc, Self::Error> {
