@@ -1,21 +1,22 @@
 // Copyright (c) Imazen LLC and the JPEG XL Project Authors.
 // Licensed under AGPL-3.0-or-later. Commercial licenses at https://www.imazen.io/pricing
 
-use alloc::{boxed::Box, string::String, vec::Vec};
+use alloc::vec::Vec;
+use zencodec::UnsupportedOperation;
 use zencodec::encode::EncodeOutput;
-use zencodec::errors::{ErrorCategory, InvalidKind, RequestError};
+use zencodec::errors::ErrorCategory;
 use zencodec::how_far::{PhaseSpec, Stages, Total, WithStop};
-use zencodec::{CodecError, UnsupportedOperation};
 use zenpixels::{
     ChannelOrder, ColorSpace, HdrMetadata, PixelFormat, PixelView, SampleType, Transfer,
 };
 
-use super::common::{native_error, stop_error};
+use super::common::{invalid_state, native_error, stop_error};
 use super::job::JxlEncodeJob;
 use super::{
-    CodecFailure, codec_error, invalid, pixel_layout, prepare_pixel_metadata, unsupported,
+    CodecFailure, codec_error, invalid, native_pixel_layout, prepare_native_pixel_metadata,
+    unsupported,
 };
-use crate::{AnimationFrame, AnimationParams, EncodeError, EncodeMode, PixelLayout, Stop, at};
+use crate::{AnimationFrame, AnimationParams, EncodeError, EncodeMode, PixelLayout, Stop};
 
 // ── JxlAnimationFrameEncoder ──────────────────────────────────────────────
 
@@ -193,7 +194,7 @@ impl JxlAnimationFrameEncoder {
         let layout = if strip_padding {
             PixelLayout::Rgb8
         } else {
-            pixel_layout(desc)?
+            native_pixel_layout(desc)?
         };
 
         if self.pixel_data.is_empty() {
@@ -257,7 +258,7 @@ impl JxlAnimationFrameEncoder {
             .map_err(codec_error)?;
 
         if self.pixel_data.is_empty() {
-            prepare_pixel_metadata(
+            prepare_native_pixel_metadata(
                 layout,
                 desc.color(),
                 pixels.origin(),
@@ -272,7 +273,7 @@ impl JxlAnimationFrameEncoder {
         let mut frame_data = Vec::new();
         frame_data
             .try_reserve_exact(frame_bytes_usize)
-            .map_err(|error| CodecError::of(at!(EncodeError::Oom(error))))?;
+            .map_err(|error| codec_error(EncodeError::Oom(error)))?;
         for y in 0..h {
             check_stop()?;
             let row = pixels.row(y);
@@ -292,10 +293,10 @@ impl JxlAnimationFrameEncoder {
         }
         self.frames
             .try_reserve(1)
-            .map_err(|error| CodecError::of(at!(EncodeError::Oom(error))))?;
+            .map_err(|error| codec_error(EncodeError::Oom(error)))?;
         self.pixel_data
             .try_reserve(1)
-            .map_err(|error| CodecError::of(at!(EncodeError::Oom(error))))?;
+            .map_err(|error| codec_error(EncodeError::Oom(error)))?;
 
         self.accumulated_bytes = accumulated_bytes;
         self.width = w;
@@ -346,7 +347,7 @@ impl zencodec::encode::AnimationFrameEncoder for JxlAnimationFrameEncoder {
                 ChannelOrder::Rgbx | ChannelOrder::Bgrx
             )
         {
-            pixel_layout(&format)?;
+            native_pixel_layout(&format)?;
         }
         if let Some(limits) = &self.encoder.limits {
             limits
@@ -421,7 +422,7 @@ impl zencodec::encode::AnimationFrameEncoder for JxlAnimationFrameEncoder {
         let mut anim_frames = Vec::new();
         anim_frames
             .try_reserve_exact(self.frames.len())
-            .map_err(|error| CodecError::of(at!(EncodeError::Oom(error))))?;
+            .map_err(|error| codec_error(EncodeError::Oom(error)))?;
         anim_frames.extend(
             self.pixel_data
                 .iter()
@@ -438,7 +439,7 @@ impl zencodec::encode::AnimationFrameEncoder for JxlAnimationFrameEncoder {
             .as_ref()
             .expect("accepted frames have a pixel format")
             .color();
-        let prepared = prepare_pixel_metadata(
+        let prepared = prepare_native_pixel_metadata(
             layout,
             color,
             self.first_origin.as_ref(),
@@ -480,14 +481,6 @@ impl zencodec::encode::AnimationFrameEncoder for JxlAnimationFrameEncoder {
             Ok(output)
         })
     }
-}
-
-fn invalid_state(message: String) -> CodecFailure {
-    at!(CodecError::from_parts(
-        Some("jxl-encoder"),
-        ErrorCategory::Request(RequestError::Invalid(InvalidKind::State)),
-        Box::new(EncodeError::InvalidInput { message }),
-    ))
 }
 
 #[cfg(test)]

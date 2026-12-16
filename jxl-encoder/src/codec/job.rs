@@ -1,7 +1,7 @@
 // Copyright (c) Imazen LLC and the JPEG XL Project Authors.
 // Licensed under AGPL-3.0-or-later. Commercial licenses at https://www.imazen.io/pricing
 
-use alloc::{borrow::Cow, string::ToString, vec::Vec};
+use alloc::{borrow::Cow, vec::Vec};
 use zencodec::encode::{
     DecodeComplexity, DecodeComplexityError, Effort, EffortError, EncodeCapabilities, EncodeJob,
     EncodeOutput, EncodeParams, EncodeParamsError, EncodePolicy, Encoder, EncoderConfig, Fidelity,
@@ -11,18 +11,17 @@ use zencodec::errors::ErrorCategory;
 use zencodec::estimate::{ComputeEnvironment, ImageCharacteristics, ResourceEstimate};
 use zencodec::how_far::{PhaseSpec, Stages, Total};
 use zencodec::{
-    CodecError, ImageFormat, Metadata, ResourceLimits, SharedPulse, ThreadingPolicy,
-    UnsupportedOperation,
+    ImageFormat, Metadata, ResourceLimits, SharedPulse, ThreadingPolicy, UnsupportedOperation,
 };
 use zenpixels::{ChannelOrder, PixelFormat, PixelView, SampleType};
 
 use super::common::{native_error, stop_error};
 use super::operating::native_decode_level;
 use super::{
-    CodecFailure, JXL_ENCODE_CAPS, codec_error, estimate_resources, invalid, pixel_layout,
-    prepare_pixel_metadata, resolve_effort, unsupported,
+    CodecFailure, JXL_ENCODE_CAPS, codec_error, estimate_resources, invalid, native_pixel_layout,
+    prepare_native_pixel_metadata, resolve_effort, unsupported,
 };
-use crate::{EncodeError, EncodeMode, Limits, LosslessConfig, LossyConfig, PixelLayout, at};
+use crate::{EncodeError, EncodeMode, Limits, LosslessConfig, LossyConfig, PixelLayout};
 
 /// Helper to construct a const [`PixelFormat`] for an RGB/RGBA/BGRA/RGBX/BGRX
 /// layout with explicit JXL-native primaries and transfer function.
@@ -863,9 +862,9 @@ impl Encoder for JxlEncodeJob {
         };
         let layout = match padding {
             Some(_) => PixelLayout::Rgb8,
-            None => pixel_layout(format)?,
+            None => native_pixel_layout(format)?,
         };
-        let prepared = prepare_pixel_metadata(
+        let prepared = prepare_native_pixel_metadata(
             layout,
             format.color(),
             pixels.origin(),
@@ -920,7 +919,7 @@ fn image_data<'a>(
             .and_then(|stride| stride.checked_mul(height as usize))
             .ok_or_else(|| invalid("RGB layout overflows buffer size".into()))?;
         data.try_reserve_exact(bytes)
-            .map_err(|e| CodecError::of(at!(EncodeError::Oom(e))))?;
+            .map_err(|e| codec_error(EncodeError::Oom(e)))?;
         for y in 0..height {
             stage.check().map_err(stop_error)?;
             for &[a, g, b, _] in pixels.row(y).as_chunks::<4>().0 {
@@ -937,7 +936,7 @@ fn image_data<'a>(
     }
     let data = pixels
         .to_contiguous_bytes()
-        .map_err(|error| invalid(error.to_string()))?;
+        .map_err(|error| error.map_error(super::JxlJobError::Buffer))?;
     stage.advance(u64::from(height));
     Ok(data)
 }

@@ -11,11 +11,10 @@ use zenpixels::{
 use super::{CodecFailure, JXL_ENCODE_CAPS, invalid, unsupported};
 use crate::PixelLayout;
 
-/// Map a PixelFormat to the jxl-encoder PixelLayout.
 /// Map a packed pixel format to its native JPEG XL input layout.
 ///
 /// Padding-channel RGBX views are handled by the raster adapter.
-pub fn pixel_layout(desc: &PixelFormat) -> Result<PixelLayout, CodecFailure> {
+pub(super) fn native_pixel_layout(desc: &PixelFormat) -> Result<PixelLayout, CodecFailure> {
     if !desc.layout().packing().is_full() {
         return Err(unsupported(UnsupportedOperation::PixelFormat));
     }
@@ -152,7 +151,7 @@ impl PreparedPixelMetadata<'_> {
 ///
 /// Explicit metadata takes precedence over the pixel view's HDR fields. ICC
 /// and CICP provenance determine the native color carrier.
-pub fn prepare_pixel_metadata<'a>(
+pub(super) fn prepare_native_pixel_metadata<'a>(
     layout: PixelLayout,
     color: &ColorSpace,
     origin: Option<&ColorOrigin>,
@@ -375,7 +374,7 @@ mod tests {
 
     #[test]
     fn native_metadata_keeps_the_default_and_writes_pq_and_hdr() {
-        let profile = prepare_pixel_metadata(
+        let profile = prepare_native_pixel_metadata(
             PixelLayout::Rgb8,
             PixelFormat::RGB8_SRGB.color(),
             None,
@@ -389,8 +388,8 @@ mod tests {
         let mut metadata = Metadata::default();
         metadata.content_light_level = Some(ContentLightLevel::new(530, 123));
         let pq = PixelFormat::RGB16_BT2100_PQ;
-        let profile = prepare_pixel_metadata(
-            pixel_layout(&pq).unwrap(),
+        let profile = prepare_native_pixel_metadata(
+            native_pixel_layout(&pq).unwrap(),
             pq.color(),
             None,
             Some(&metadata),
@@ -408,8 +407,8 @@ mod tests {
     #[test]
     fn default_metadata_preserves_a_strided_request() {
         let format = PixelFormat::RGB8_SRGB;
-        let layout = pixel_layout(&format).unwrap();
-        let prepared = prepare_pixel_metadata(
+        let layout = native_pixel_layout(&format).unwrap();
+        let prepared = prepare_native_pixel_metadata(
             layout,
             format.color(),
             None,

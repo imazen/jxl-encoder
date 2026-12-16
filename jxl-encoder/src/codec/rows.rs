@@ -6,16 +6,14 @@ use zencodec::encode::{
     BufferedRowEncoder, BufferedRowError, EncodeDeclaration, EncodeOutput, EncodePlan,
     InputRetention, OutputTiming, RowEncoder,
 };
-use zencodec::errors::LimitKind;
-use zencodec::errors::{ErrorCategory, ResourceError};
 use zencodec::output_patch::OutputFinish;
-use zencodec::{CodecError, SharedPulse, UnsupportedOperation};
+use zencodec::{SharedPulse, UnsupportedOperation};
 use zenpixels::{ChannelOrder, PixelView, SampleType};
 
-use super::common::stop_error;
+use super::common::{invalid_state, stop_error};
 use super::job::JxlEncodeJob;
-use super::{CodecFailure, codec_error, invalid, pixel_layout, unsupported};
-use crate::{PixelLayout, Stop, at};
+use super::{CodecFailure, codec_error, invalid, native_pixel_layout, unsupported};
+use crate::{PixelLayout, Stop};
 
 /// A declared row encoder buffering one full raster before emitting output.
 pub struct JxlRowEncoder {
@@ -39,7 +37,7 @@ impl JxlEncodeJob {
             return Err(invalid("empty canvas".into()));
         }
         if !requires_repack(declaration) {
-            pixel_layout(&declaration.pixel_format)?;
+            native_pixel_layout(&declaration.pixel_format)?;
         }
         if let Some(limits) = self.limits {
             limits
@@ -70,13 +68,13 @@ impl JxlEncodeJob {
             self.retained_input_bytes = bytes;
             PixelLayout::Rgb8
         } else {
-            pixel_layout(&declaration.pixel_format)?
+            native_pixel_layout(&declaration.pixel_format)?
         };
         let native_limits = self.native_limits();
         mode.request(declaration.width, declaration.height, layout)
             .with_limits(&native_limits)
             .resolve()
-            .map_err(CodecError::of)?;
+            .map_err(|error| error.map_error(super::JxlJobError::Native))?;
         let pulse = self.pulse.clone();
         let max = usize::try_from(cap).unwrap_or(usize::MAX);
         let inner =
@@ -114,6 +112,9 @@ impl RowEncoder for JxlRowEncoder {
         if let Some(pulse) = &self.pulse {
             pulse.check().map_err(stop_error)?;
         }
+        if self.inner.rows_pushed() == 0 {
+            return Err(invalid_state("finish: no rows were pushed".into()));
+        }
         self.inner.finish_output().map_err(row_error)
     }
 }
@@ -128,11 +129,13 @@ fn row_error(error: BufferedRowError<CodecFailure>) -> CodecFailure {
     match error {
         BufferedRowError::Encoder(error) => error,
         BufferedRowError::Unsupported(op) => unsupported(op),
-        BufferedRowError::BufferLimitExceeded { .. } => at!(CodecError::from_parts(
-            Some("jxl-encoder"),
-            ErrorCategory::Resource(ResourceError::Limits(LimitKind::Memory)),
-            alloc::boxed::Box::new(error),
-        )),
+        BufferedRowError::BufferLimitExceeded { required, max } => {
+            codec_error(zencodec::LimitExceeded::Memory {
+                actual: required as u64,
+                max: max as u64,
+            })
+        }
+        BufferedRowError::Buffer(error) => error.map_error(super::JxlJobError::Buffer),
         _ => invalid(error.to_string()),
     }
 }
@@ -143,6 +146,7 @@ mod tests {
     use crate::{LosslessConfig, codec::JxlEncoderConfig};
     use zencodec::ResourceLimits;
     use zencodec::encode::{EncodeJob, EncoderConfig};
+    use zencodec::errors::{ErrorCategory, LimitKind, ResourceError};
     use zenpixels::{ExactDepth, PixelFormat, SignalRange};
 
     #[test]
