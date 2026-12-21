@@ -5135,7 +5135,7 @@ impl VarDctEncoder {
         // them in parallel via rayon::join: at 12 MP this drops ~40 ms off
         // the sequential build_codes phase.
         let base_ac_num_contexts = block_ctx_map.num_ac_contexts();
-        let build_dc = || -> BuiltEntropyCode {
+        let build_dc = || -> Result<BuiltEntropyCode> {
             // libjxl `ComputeTokens` concatenates per-stream token lists
             // in stream-id order for the shared code's histograms —
             // Global(0) first, then VarDCTDC, then ACMetadata
@@ -5210,7 +5210,7 @@ impl VarDctEncoder {
                 };
             #[cfg(not(feature = "adaptive-rdo"))]
             let dc_ans_strategy = self.profile.ans_histogram_strategy_vardct;
-            if dc_use_ans {
+            Ok(if dc_use_ans {
                 let dc_ans_opts = crate::entropy_coding::encode::AnsBuildOptions {
                     enhanced_clustering: dc_enhanced_clustering && !dc_fast_ans,
                     optimize_uint_configs: dc_optimize_uint && !dc_fast_ans,
@@ -5219,19 +5219,21 @@ impl VarDctEncoder {
                     libjxl_params: self.profile.entropy_codes_libjxl_parity,
                 };
                 BuiltEntropyCode::Ans(if dc_coarse_ans {
-                    crate::entropy_coding::encode::build_entropy_code_ans_from_token_groups_coarse(
+                    crate::entropy_coding::encode::build_entropy_code_ans_from_token_groups_coarse_stop(
                         &dc_groups,
                         dc_num_contexts,
                         dc_lz77_params.as_ref(),
                         dc_ans_opts,
-                    )
+                        stop,
+                    )?
                 } else {
-                    crate::entropy_coding::encode::build_entropy_code_ans_from_token_groups_with_strategy(
+                    crate::entropy_coding::encode::build_entropy_code_ans_from_token_groups_with_strategy_stop(
                         &dc_groups,
                         dc_num_contexts,
                         dc_lz77_params.as_ref(),
                         dc_ans_opts,
-                    )
+                        stop,
+                    )?
                 })
             } else {
                 // libjxl runs `ChooseUintConfigs` for prefix streams too
@@ -5264,13 +5266,13 @@ impl VarDctEncoder {
                 );
                 dc_code.libjxl_log_alpha = self.profile.entropy_codes_libjxl_parity;
                 BuiltEntropyCode::Huffman(dc_code)
-            }
+            })
         };
         let build_ac_codes = |contexts: usize,
                               sections: &[Vec<Vec<Token>>],
                               lz77: &[Option<crate::entropy_coding::lz77::Lz77Params>]|
-         -> Vec<BuiltEntropyCode> {
-            crate::parallel::parallel_map(num_passes, |pass| {
+         -> Result<Vec<BuiltEntropyCode>> {
+            crate::parallel::parallel_map_result(num_passes, |pass| {
                 let ac_num_contexts = if lz77[pass].is_some() {
                     contexts + 1
                 } else {
@@ -5285,7 +5287,7 @@ impl VarDctEncoder {
                             &ac_groups,
                             ac_num_contexts,
                         ));
-                if ac_use_ans {
+                Ok(if ac_use_ans {
                     let optimize = self.profile.optimize_uint_configs_vardct;
                     #[cfg(feature = "__external_metric")]
                     let trial = photo_ac_uint_trial(
@@ -5328,19 +5330,21 @@ impl VarDctEncoder {
                         libjxl_params: accurate_ans,
                     };
                     let code = if ac_coarse_ans {
-                        crate::entropy_coding::encode::build_entropy_code_ans_from_token_groups_coarse(
+                        crate::entropy_coding::encode::build_entropy_code_ans_from_token_groups_coarse_stop(
                             &ac_groups,
                             ac_num_contexts,
                             lz77[pass].as_ref(),
                             ac_ans_opts,
-                        )
+                            stop,
+                        )?
                     } else {
-                        crate::entropy_coding::encode::build_entropy_code_ans_from_token_groups_with_strategy(
+                        crate::entropy_coding::encode::build_entropy_code_ans_from_token_groups_with_strategy_stop(
                             &ac_groups,
                             ac_num_contexts,
                             lz77[pass].as_ref(),
                             ac_ans_opts,
-                        )
+                            stop,
+                        )?
                     };
                     #[cfg(all(feature = "__external_metric", feature = "__env_var_diagnostics"))]
                     if trial {
@@ -5392,17 +5396,18 @@ impl VarDctEncoder {
                     );
                     ac_code.libjxl_log_alpha = self.profile.entropy_codes_libjxl_parity;
                     BuiltEntropyCode::Huffman(ac_code)
-                }
+                })
             })
         };
-        let (mut dc_built_code, mut ac_built_codes) =
-            crate::parallel::parallel_join(build_dc, || {
-                build_ac_codes(
-                    base_ac_num_contexts,
-                    &ac_section_tokens_per_pass,
-                    &ac_lz77_params_per_pass,
-                )
-            });
+        let (dc_built_code, ac_built_codes) = crate::parallel::parallel_join(build_dc, || {
+            build_ac_codes(
+                base_ac_num_contexts,
+                &ac_section_tokens_per_pass,
+                &ac_lz77_params_per_pass,
+            )
+        });
+        let mut dc_built_code = dc_built_code?;
+        let mut ac_built_codes = ac_built_codes?;
 
         let _ms_codes = _t_codes.elapsed().as_secs_f64() * 1000.0;
         let _t_pass2 = crate::clock::Instant::now();

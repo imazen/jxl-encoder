@@ -12723,6 +12723,44 @@ mod lossy_tuning_tests {
         rows.push_rows(&rgb[96..], 4).unwrap();
         assert_eq!(rows.finish().unwrap(), first);
     }
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn cancels_a_still_during_baseline_ans_clustering() {
+        struct CancelClustering;
+
+        impl Stop for CancelClustering {
+            #[track_caller]
+            fn check(&self) -> core::result::Result<(), enough::StopReason> {
+                let caller = std::path::Path::new(core::panic::Location::caller().file());
+                if caller.ends_with("entropy_coding/cluster.rs") {
+                    return Err(enough::StopReason::Cancelled);
+                }
+                Ok(())
+            }
+        }
+
+        let (width, height) = (275usize, 259usize);
+        let mut pixels = Vec::with_capacity(width * height * 3);
+        for y in 0..height {
+            for x in 0..width {
+                let r = ((x * 17 + y * 31) ^ (x * y / 7)) as u8;
+                let g = ((x * 13 + y * 7) ^ ((x + y) * 3)) as u8;
+                let b = ((x * 29 + y * 11) ^ (x.wrapping_sub(y))) as u8;
+                pixels.extend_from_slice(&[r, g, b]);
+            }
+        }
+        for threads in [1, 4] {
+            let err = LossyConfig::new(1.5)
+                .with_effort(5)
+                .with_threads(threads)
+                .encode_request(width as u32, height as u32, PixelLayout::Rgb8)
+                .with_stop(&CancelClustering)
+                .encode(&pixels)
+                .unwrap_err();
+            assert!(matches!(err.error(), EncodeError::Cancelled));
+        }
+    }
 }
 
 #[cfg(all(test, feature = "rate-control"))]
