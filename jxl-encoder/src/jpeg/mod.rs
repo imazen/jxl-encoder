@@ -14,6 +14,14 @@ mod gainmap;
 mod jbrd;
 mod lossy;
 mod parse;
+#[cfg(feature = "jpeg-lossy")]
+mod target;
+
+#[cfg(feature = "jpeg-lossy")]
+pub use target::{
+    InferredMetric, JpegRecompress, JpegRecompressError, JpegRecompressMethod, QualityTarget,
+    RelativeScorer, predict_inferred_floor,
+};
 
 pub use data::JpegData;
 pub use encode::{

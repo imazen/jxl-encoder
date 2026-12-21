@@ -10,15 +10,15 @@
 ## summary
 #
 #   pub modules                                26
-#   pub types (struct/enum/trait/alias)       110
+#   pub types (struct/enum/trait/alias)       113
 #   pub consts/statics                         84
 #   pub macros                                 13
-#   free functions                            233
-#   inherent methods                          487
-#   struct fields                            1065
-#   enum variants                              98
-#   trait roster entries (type × trait)       324
-#   auto-trait-complete types                  61
+#   free functions                            234
+#   inherent methods                          496
+#   struct fields                            1079
+#   enum variants                             102
+#   trait roster entries (type × trait)       341
+#   auto-trait-complete types                  64
 #   auto-trait exceptions                       8
 #
 # per-module pub lines:
@@ -29,6 +29,9 @@
 #   __pre_quantized                 265
 #   __test_exports                  437
 #   api                             220
+#   codec                             1
+#   hdr                               1
+#   jpeg                             29
 #   loop_metric                      19
 #   profile_phases                    6
 #   rdo_oracle                      125
@@ -36,7 +39,7 @@
 #   test_helpers                     13
 #   vardct                          270
 
-## items (2070 lines)
+## items (2101 lines)
 
 #[non_exhaustive] pub struct EffortProfile [also: __pre_quantized]
 #[non_exhaustive] pub struct EncodeEstimate
@@ -44,6 +47,7 @@
 #[non_exhaustive] pub struct LosslessInternalParams
 #[non_exhaustive] pub struct LossyInternalParams
 #[non_exhaustive] pub struct ThreadingInfo
+#[repr(u8)] pub enum jpeg::JpegComponentType
 pub const fn __bench_internals::inline_add_sample::FusedHashKeyBuilder::new() -> Self
 pub const fn rdo_oracle::BudgetTracker::budget(&self) -> rdo_oracle::EncodeBudget
 pub const fn rdo_oracle::BudgetTracker::crop_evals(&self) -> usize
@@ -646,12 +650,22 @@ pub fn api::StrategyOverrides::default() -> Self
 pub fn api::StrategyOverrides::eq(&self, &Self) -> bool
 pub fn api::StrategyOverrides::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn append_gain_map_box(&[u8], &[u8]) -> core::result::Result<alloc::vec::Vec<u8>, api::EncodeError>
+pub fn codec::JxlCustomParams::assert_fields_are_eq(&self)
 pub fn downsample_channel_u8(&[u8], usize, usize, u32) -> alloc::vec::Vec<u8> [also: api]
 pub fn encode_threading_info(bool, u8) -> ThreadingInfo
 pub fn estimate_encode(u32, u32, u8, bool, bool, u8) -> core::option::Option<EncodeEstimate>
 pub fn estimate_encode_threaded(u32, u32, u8, bool, bool, u8, usize) -> core::option::Option<EncodeEstimate>
+pub fn hdr::HdrColorEncoding::assert_fields_are_eq(&self)
 pub fn is_bare_codestream(&[u8]) -> bool
 pub fn is_container(&[u8]) -> bool
+pub fn jpeg::JpegComponent::clone(&self) -> Self
+pub fn jpeg::JpegComponent::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn jpeg::JpegComponentType::clone(&self) -> Self
+pub fn jpeg::JpegComponentType::eq(&self, &Self) -> bool
+pub fn jpeg::JpegComponentType::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn jpeg::JpegQuantTable::clone(&self) -> Self
+pub fn jpeg::JpegQuantTable::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn jpeg::encode_jbrd(&jpeg::JpegData) -> core::result::Result<alloc::vec::Vec<u8>, error::Error>
 pub fn loop_metric::ExternalLoopMetric::compare(&mut self, &[f32], &[f32], &[f32], usize, usize, usize, &mut alloc::vec::Vec<f32>) -> core::result::Result<f64, alloc::string::String>
 pub fn loop_metric::ExternalLoopMetric::compare_tiles_map_only(&mut self, &[f32], &[f32], &[f32], usize, usize, usize, &__pre_quantized::AcStrategyMap, &mut [f32], &dyn enough::Stop) -> core::option::Option<core::result::Result<(), alloc::string::String>>
 pub fn loop_metric::ExternalLoopMetric::compare_tiles_map_only(&mut self, &[f32], &[f32], &[f32], usize, usize, usize, &vardct::ac_strategy::AcStrategyMap, &mut [f32], &dyn enough::Stop) -> core::option::Option<core::result::Result<(), alloc::string::String>>
@@ -1796,6 +1810,24 @@ pub api::StrategyOverrides::dct_suppress_hint: core::option::Option<bool>
 pub api::StrategyOverrides::high_d_photo_hint: core::option::Option<bool>
 pub api::StrategyOverrides::screenshot_lift_hint: core::option::Option<bool>
 pub api::StrategyOverrides::smooth_photo_dct64_hint: core::option::Option<bool>
+pub jpeg::JpegComponent::coeffs: alloc::vec::Vec<i16>
+pub jpeg::JpegComponent::h_samp_factor: u32
+pub jpeg::JpegComponent::height_in_blocks: u32
+pub jpeg::JpegComponent::id: u32
+pub jpeg::JpegComponent::quant_idx: u32
+pub jpeg::JpegComponent::v_samp_factor: u32
+pub jpeg::JpegComponent::width_in_blocks: u32
+pub jpeg::JpegComponentType::Custom = 3
+pub jpeg::JpegComponentType::Gray = 0
+pub jpeg::JpegComponentType::Rgb = 2
+pub jpeg::JpegComponentType::YCbCr = 1
+pub jpeg::JpegData::component_type: jpeg::JpegComponentType
+pub jpeg::JpegData::components: alloc::vec::Vec<jpeg::JpegComponent>
+pub jpeg::JpegData::quant: alloc::vec::Vec<jpeg::JpegQuantTable>
+pub jpeg::JpegQuantTable::index: u32
+pub jpeg::JpegQuantTable::is_last: bool
+pub jpeg::JpegQuantTable::precision: u32
+pub jpeg::JpegQuantTable::values: [i32; 64]
 pub rdo_oracle::CropObjective::fast_screen: bool
 pub rdo_oracle::CropObjective::ssim2_slope: f64
 pub rdo_oracle::CropObjective::ssim2_veto: bool
@@ -2086,6 +2118,8 @@ pub struct __test_exports::histogram::DistanceScratch
 pub struct __test_exports::histogram::Histogram
 pub struct api::EncoderImprovementsCustom
 pub struct api::StrategyOverrides
+pub struct jpeg::JpegComponent
+pub struct jpeg::JpegQuantTable
 pub struct profile_phases::PhaseGuard [also: __test_exports::profile_phases]
 pub struct rdo_oracle::BudgetTracker [also: vardct::rdo_oracle]
 pub struct rdo_oracle::CropObjective [also: vardct::rdo_oracle]
@@ -2109,13 +2143,14 @@ pub trait ExternalLoopMetric: core::marker::Send [also: loop_metric]
 pub trait rdo_oracle::CropOracle: core::marker::Send [also: vardct::rdo_oracle]
 pub trait rdo_oracle::RdoOracle: core::marker::Send + core::marker::Sync [also: vardct::rdo_oracle]
 
-## trait impls (103 types)
+## trait impls (113 types)
 
 BlendMode: TrivialClone
 CIExy: TrivialClone
 ColorSpace: TrivialClone
 CustomPrimaries: TrivialClone
 EffortProfile: Clone, Debug
+EncodeAdmission: TrivialClone
 EncodeEstimate: Clone, Copy, Debug, TrivialClone
 EntropyMulTable: Clone, Debug
 ImageContentClass: TrivialClone
@@ -2192,6 +2227,15 @@ api::SectionedTrees: TrivialClone
 api::SinglePassEntropyDispatch: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
 api::SmoothPhotoDct64Policy: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
 api::StrategyOverrides: Clone, Debug, Default, PartialEq
+hdr::HdrColorEncoding: TrivialClone
+hdr::HdrImage<'a>: TrivialClone
+hdr::HdrPixelLayout: TrivialClone
+jpeg::InferredMetric: TrivialClone
+jpeg::JpegComponent: Clone, Debug
+jpeg::JpegComponentType: Clone, Copy, Debug, Eq, PartialEq, TrivialClone
+jpeg::JpegQuantTable: Clone, Debug
+jpeg::JpegRecompressMethod: TrivialClone
+jpeg::QualityTarget: TrivialClone
 loop_metric::ExternalMetric: Clone, Debug
 profile_phases::PhaseGuard: Drop
 rdo_oracle::BudgetTracker: Clone, Debug
@@ -2217,7 +2261,7 @@ vardct::rdo_oracle::RdoObjectiveGuard: Drop
 
 ## auto traits
 
-61 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+64 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 __bench_internals::tree_learn_split::SplittableSamples<'a>: !UnwindSafe
 __test_exports::VarDctEncoder: !Freeze
 __test_exports::histogram::Histogram: !Freeze !RefUnwindSafe !Sync

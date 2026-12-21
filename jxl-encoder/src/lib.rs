@@ -36,6 +36,8 @@ extern crate alloc;
 whereat::define_at_crate_info!(path = "jxl-encoder/");
 
 pub mod api;
+#[cfg(feature = "zencodec")]
+pub mod codec;
 // #76 (0.4.0): the modules below are the encoder's internal machinery
 // and instrumentation. The supported surface is `api` plus the crate-root
 // re-exports; a small set of extra entry points survives as doc-hidden
@@ -140,11 +142,12 @@ pub use zenpixels_convert::Orientation;
 // Re-export new API as primary
 pub use api::{
     AnimationFrame, AnimationParams, At, BlendMode, Buffering, ChromaSubsampling, ContainerMode,
-    EncodeError, EncodeMode, EncodeRequest, EncodeResult, EncodeStats, EncoderMode, ImageMetadata,
-    Limits, LosslessConfig, LosslessEncoder, LossyConfig, LossyEncoder, LossyTuning, Lz77Method,
-    MAX_FASTER_DECODING, MAX_PROGRESSIVE_DC, NonFiniteAction, PixelLayout, PremultipliedAlphaMode,
-    ProgressiveMode, Quality, ResultAtExt, SalienceFaceRect, SalienceFocusConfig, SalienceMap,
-    SalienceProgressiveConfig, Stop, Unstoppable, at, calibrated_jxl_quality, quality_to_distance,
+    EncodeAdmission, EncodeError, EncodeMode, EncodeRequest, EncodeResult, EncodeStats,
+    EncoderMode, ImageMetadata, Limits, LosslessConfig, LosslessEncoder, LossyConfig, LossyEncoder,
+    LossyTuning, Lz77Method, MAX_FASTER_DECODING, MAX_PROGRESSIVE_DC, NonFiniteAction, PixelLayout,
+    PremultipliedAlphaMode, ProgressiveMode, Quality, ResolvedEncodeJob, ResultAtExt,
+    SalienceFaceRect, SalienceFocusConfig, SalienceMap, SalienceProgressiveConfig,
+    SizeTargetOutcome, Stop, Unstoppable, at, calibrated_jxl_quality, quality_to_distance,
 };
 #[doc(hidden)]
 pub use api::{

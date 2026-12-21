@@ -216,6 +216,7 @@ pub(crate) fn encode_animation_lossless(
     request: &EncodeRequest<'_>,
     animation: &AnimationParams,
     frames: &[AnimationFrame<'_>],
+    preflight: Option<super::EncodePreflight>,
 ) -> Result<EncodedAnimation> {
     let (width, height, layout, limits, stop) = (
         request.width,
@@ -250,18 +251,21 @@ pub(crate) fn encode_animation_lossless(
     // admitted/estimated on the whole-image band (`SectionedTrees::Off`
     // shim) while its frames ran `Auto`, the mismatch `cd9a7325` fixed
     // for the one-shot and streaming paths.
-    let preflight = super::encode_preflight_with_sectioned(
-        width,
-        height,
-        layout.bytes_per_pixel() as u8,
-        layout.has_alpha(),
-        true,
-        cfg.effort,
-        1,
-        true,
-        limits,
-        cfg.sectioned_trees(),
-    )?;
+    let preflight = match preflight {
+        Some(bound) => bound,
+        None => super::encode_preflight_with_sectioned(
+            width,
+            height,
+            layout.bytes_per_pixel() as u8,
+            layout.has_alpha(),
+            true,
+            cfg.effort,
+            1,
+            true,
+            limits,
+            cfg.sectioned_trees(),
+        )?,
+    };
     let budget = preflight.budget;
     let reference_plan = animation_reference_plan(frames, Some(&budget), stop).map_err(at_from)?;
 
@@ -761,6 +765,7 @@ pub(crate) fn encode_animation_lossy(
     request: &EncodeRequest<'_>,
     animation: &AnimationParams,
     frames: &[AnimationFrame<'_>],
+    preflight: Option<super::EncodePreflight>,
 ) -> Result<EncodedAnimation> {
     let (width, height, layout, limits, stop) = (
         request.width,
@@ -800,17 +805,20 @@ pub(crate) fn encode_animation_lossy(
     // animation; see `encode_animation_lossless` for the reasoning
     // (admission-only pre-flight: frames run on the ambient pool, no
     // thread walk-down hook).
-    let preflight = super::encode_preflight(
-        width,
-        height,
-        layout.bytes_per_pixel() as u8,
-        layout.has_alpha(),
-        false,
-        cfg.effort,
-        1,
-        true,
-        limits,
-    )?;
+    let preflight = match preflight {
+        Some(bound) => bound,
+        None => super::encode_preflight(
+            width,
+            height,
+            layout.bytes_per_pixel() as u8,
+            layout.has_alpha(),
+            false,
+            cfg.effort,
+            1,
+            true,
+            limits,
+        )?,
+    };
     let budget = preflight.budget;
     let reference_plan = animation_reference_plan(frames, Some(&budget), stop).map_err(at_from)?;
 
