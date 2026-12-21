@@ -8100,7 +8100,7 @@ impl VarDctEncoder {
                                 map.num_ac_contexts(),
                                 &sections,
                                 &ac_lz77_params_per_pass,
-                            );
+                            )?;
                             let (mut cost, mut encoded) =
                                 measure(&codes, &map, orders, header.as_deref(), &sections[0])?;
                             if adaptive_exhaustive_hf
@@ -8327,7 +8327,7 @@ impl VarDctEncoder {
                         block_ctx_map.num_ac_contexts(),
                         &sections,
                         &ac_lz77_params_per_pass,
-                    );
+                    )?;
                     let order_tokens = candidate
                         .map(|order| super::coeff_order::tokenize_coeff_orders(order, orders));
                     let (cost, _) = measure(
@@ -8393,7 +8393,7 @@ impl VarDctEncoder {
                                     map.num_ac_contexts(),
                                     &sections,
                                     &ac_lz77_params_per_pass,
-                                );
+                                )?;
                                 let (cost, _) = measure(
                                     &codes,
                                     &map,
@@ -8732,7 +8732,7 @@ impl VarDctEncoder {
                             map.num_ac_contexts(),
                             &sections,
                             &ac_lz77_params_per_pass,
-                        );
+                        )?;
                         let mut cost =
                             measure_mp(&codes, &map, orders, header.as_deref(), &sections, &[])?;
                         refine_pass_codes(
