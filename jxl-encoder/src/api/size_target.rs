@@ -2,6 +2,7 @@
 // Licensed under AGPL-3.0-or-later. Commercial licenses at https://www.imazen.io/pricing
 
 use super::{ConfigRef, EncodeError, EncodeRequest, EncodeResult, Result, at, at_from};
+use alloc::boxed::Box;
 
 /// Outcome of a bounded search over caller-supplied lossy distances.
 #[derive(Debug)]
@@ -14,7 +15,7 @@ pub enum SizeTargetOutcome {
         /// Number of complete encodes performed.
         trials: usize,
         /// The selected stream and its native execution statistics.
-        result: EncodeResult,
+        result: Box<EncodeResult>,
     },
     /// Every candidate exceeded the budget.
     TooLarge {
@@ -85,7 +86,7 @@ impl EncodeRequest<'_> {
                 return Ok(SizeTargetOutcome::Fit {
                     distance,
                     trials: index + 1,
-                    result,
+                    result: Box::new(result),
                 });
             }
             smallest = smallest.min(bytes);
