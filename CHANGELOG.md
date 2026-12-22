@@ -1,18 +1,48 @@
 # Changelog
 
-[![Commits since v0.3.4](https://img.shields.io/github/commits-since/imazen/jxl-encoder/v0.3.4?style=flat-square)](https://github.com/imazen/jxl-encoder/compare/v0.3.4...main)
+[![Commits since latest release](https://img.shields.io/github/commits-since/imazen/jxl-encoder/latest?style=flat-square)](https://github.com/imazen/jxl-encoder/releases)
 
 ## [Unreleased]
 
-- Add `convenience::encode_rgb8_lossless_trials` behind `convenience` and
-  `__expert`. It tries extra configurations for palette and near-gray images
-  and returns the smallest lossless result.
+## [0.4.1] - 2026-12-22
 
-- Enable multicore encoding and parallel lossless tree learning by default.
-  Use `.with_threads(1)` to request one worker, or disable default features
-  and enable `std,butteraugli-loop,learned-admission` for the previous feature
-  set. At efforts 1–7, automatic lossless tree selection can change encoded bytes
-  with the worker count. Decoded pixels stay exact.
+Additive release enabling multicore encoding by default, adding native
+`zencodec` encode jobs and JPEG quality-target search, and bounding baseline
+ANS cancellation checkpoints (202/202 `cargo semver-checks` pass vs `0.4.0`).
+
+### Changed
+- **Multicore encoding enabled by default (#165):** Default features now include
+  `parallel` and `parallel-tree-learning` (`std`, `butteraugli-loop`,
+  `learned-admission`, `parallel`, `parallel-tree-learning`). Use
+  `.with_threads(1)` for a single worker, or disable default features and enable
+  `std,butteraugli-loop,learned-admission` for the previous feature set. At
+  efforts 1–7, automatic lossless tree selection can change encoded bytes with
+  worker count while decoded pixels remain exact.
+
+### Added
+- **Native `zencodec` encode jobs (`zencodec` feature, #187):**
+  `codec::JxlEncoderConfig` and `codec::JxlEncodeJob` supporting still,
+  declared-row, and bounded animation encode jobs, checked settings and
+  operating-point evidence, timeout stop-reason preservation, and owned
+  `At<JxlJobError>` error causes.
+- **Bound admission & file-size targeting (#187):** `EncodeRequest::resolve()`
+  returning `ResolvedEncodeJob` with `EncodeAdmission`, plus complete file-size
+  targeting (`SizeTargetOutcome` with boxed `EncodeResult`).
+- **Native JPEG quality-target search (`jpeg-lossy` feature, #187):** Moves
+  closed-loop JPEG→JXL quality-target search into `jxl-encoder`.
+- **Expert lossless RGB8 trials (#187):**
+  `convenience::encode_rgb8_lossless_trials` behind `convenience` + `__expert`
+  tries extra configurations for palette and near-gray images and returns the
+  smallest lossless stream.
+
+### Fixed
+- **Baseline ANS cancellation checkpoints (#187):** Poll `enough::Stop` during
+  DC/AC ANS histogram clustering and pair-merge refinement (reducing worst-case
+  cancellation polling gap below 13 ms single-threaded and 9 ms on 4 threads),
+  including propagation under `adaptive-rdo-polish`.
+- **CI & nightly gates (#164):** Shortened Linux contract checks, stabilized
+  libjxl decoder oracles, and rebaselined the 21-cell `W44-202` regression gate
+  to `006d464c` (`-2.27pp` smaller bytes, `-38.2pp` faster vs `2026-08-20`).
 
 ## [0.4.0] - 2026-12-15
 

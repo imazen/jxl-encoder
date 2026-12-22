@@ -103,11 +103,11 @@ fn read_jpeg_for_recompress(
 /// larger, quality-degraded file.
 ///
 /// `limits` bounds this untrusted-bytes path (pre-flight SOF pixel cap +
-/// per-encode [`MemoryBudget`]); `None` applies the secure defaults
+/// per-encode `MemoryBudget`); `None` applies the secure defaults
 /// ([`Limits::DEFAULT_MAX_JPEG_TRANSCODE_PIXELS`] = 120 MP and the lossless
 /// memory default). `stop` ([`enough::Stop`]) is polled at coarse boundaries
 /// during both the decode and the two encodes, returning
-/// [`crate::error::Error::Cancelled`] on cancellation; `None` is unstoppable.
+/// `Error::Cancelled` on cancellation; `None` is unstoppable.
 ///
 /// Requires the `jpeg-reencoding` feature.
 pub fn encode_jpeg_recompress_codestream(
