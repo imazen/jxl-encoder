@@ -28,7 +28,7 @@ pub enum JpegError {
     #[error("encoding cancelled")]
     Cancelled,
     /// A dimension-driven coefficient-buffer allocation exceeded the
-    /// configured [`MemoryBudget`] cap. Surfaced as
+    /// configured `MemoryBudget` cap. Surfaced as
     /// [`crate::api::EncodeError::LimitExceeded`] at the transcode boundary.
     #[error("memory budget exceeded: {0}")]
     ResourceLimit(String),
@@ -52,7 +52,7 @@ type Result<T> = core::result::Result<T, JpegError>;
 ///   [`Limits::with_max_pixels`]`(u64::MAX)` to opt out (trusted input only).
 /// - [`Limits::max_memory_bytes`] caps the per-component `i16` coefficient
 ///   buffers — the largest attacker-controlled decode allocation — reserved
-///   against a transient [`MemoryBudget`] *before* allocation (8 GiB lossless
+///   against a transient `MemoryBudget` *before* allocation (8 GiB lossless
 ///   default when `limits` is `Some` but the field is unset).
 /// - [`Limits::fallible_alloc`] selects `vec!` (fast) vs `try_reserve`
 ///   (graceful OOM) for those buffers.

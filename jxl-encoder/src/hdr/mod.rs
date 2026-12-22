@@ -5,14 +5,14 @@
 //!
 //! This module is feature-gated behind `hdr-gainmap`. It provides two pieces:
 //!
-//! 1. **Chunk 3 — typed `GainMapBundle`**: a Rust struct mirroring libjxl's
-//!    [`JxlGainMapBundle`] C struct, with a [`GainMapBundle::serialize`]
+//! 1. **Typed `GainMapBundle`**: a Rust struct mirroring libjxl's
+//!    [`JxlGainMapBundle`] C struct, with a `GainMapBundle::serialize`
 //!    method that emits bytes matching `JxlGainMapWriteBundle` exactly
 //!    (`libjxl/lib/extras/gain_map.cc:83`). The output is the `jhgm` box
-//!    payload — wrap it with [`append_gain_map_bundle`] (or the lower-level
+//!    payload — wrap it with `append_gain_map_bundle` (or the lower-level
 //!    [`crate::container::append_gain_map_box`]) to produce a full container.
 //!
-//! 2. **Chunk 4 — [`HdrFromSdrRequest`]**: an end-to-end "give me HDR + SDR
+//! 2. **`HdrFromSdrRequest`**: an end-to-end "give me HDR + SDR
 //!    pixel buffers, get one JXL file" entry point that calls
 //!    `zenpixels_convert::gainmap::extract_gain_map_only` to derive a gain map
 //!    from the SDR/HDR pair, encodes the SDR base image as a JXL codestream

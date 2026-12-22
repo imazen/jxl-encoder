@@ -48,7 +48,7 @@ unsafe_op_in_unsafe_fn = "deny"
 unexpected_cfgs = { level = "allow", check-cfg = ['cfg(feature, values("zensim-loop", "zensim-loop-gpu", "gpu-butteraugli", "cvvdp-loop", "cvvdp-loop-cpu", "cvvdp-loop-tighten"))'] }
 
 [workspace.package]
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 license = "AGPL-3.0-only OR LicenseRef-Imazen-Commercial"
 repository = "https://github.com/imazen/jxl-encoder"

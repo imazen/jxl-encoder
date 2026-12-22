@@ -93,6 +93,12 @@ let fast_lossless = LosslessConfig::new()
 - **Rate control (`rate-control`):** `EncodeRequest::with_rate_control` iterates
   toward a distance or quality target while preserving source color, metadata,
   and limits ([contract](https://github.com/imazen/jxl-encoder/blob/main/docs/RATE_CONTROL_CONTRACT.md)).
+- **Native `zencodec` jobs & JPEG targeting (`zencodec`, `jpeg-lossy`):**
+  `codec::JxlEncoderConfig` / `codec::JxlEncodeJob` provide still, declared-row,
+  and bounded animation jobs with typed `At<JxlJobError>` causes, checked
+  settings, operating-point evidence, and complete file-size targeting
+  (`SizeTargetOutcome`); `jpeg-lossy` owns closed-loop JPEG→JXL quality-target
+  search.
 - **Python bindings:** [python/jxl-encoder-py](https://github.com/imazen/jxl-encoder/tree/main/python/jxl-encoder-py)
   accepts NumPy, PyTorch, Pillow, and `zenpixels` frames and supports PyTorch or
   `zenpsy` metrics in the VarDCT quantization loop.
@@ -102,9 +108,12 @@ let fast_lossless = LosslessConfig::new()
 Encodes are cooperatively cancellable via `EncodeRequest::with_stop(&dyn Stop)`
 (re-exported from [`enough`](https://crates.io/crates/enough); pair with
 [`almost-enough`](https://crates.io/crates/almost-enough) `Stopper` for
-cross-thread or timeout cancellation).
+cross-thread or timeout cancellation). Checkpoints include baseline DC/AC ANS
+histogram clustering and pair-merge refinement (`≤12.4 ms` 1T / `≤8.1 ms` 4T
+max sampled gap).
 
-`EncodeRequest::with_limits(&Limits)` bounds dimensions, pixel counts, loop
+`EncodeRequest::resolve()` binds still-image resource admission into a
+`ResolvedEncodeJob` before encoding. `EncodeRequest::with_limits(&Limits)` bounds dimensions, pixel counts, loop
 iterations, and tracked encoder allocations (defaults: **4 GiB lossy**, **8 GiB
 lossless**; use `estimate_peak_memory_bytes` for planning — encoder budgets are
 not OS RSS caps). Errors return `Result<Vec<u8>, whereat::At<EncodeError>>`
@@ -219,7 +228,7 @@ cargo clippy --workspace --lib --tests -- -D warnings
 | Component | Direct dependencies |
 |---|---|
 | Encoder core | `archmage`, `bytemuck`, `enough`, `hashbrown`, `once_cell`, `thiserror`, `whereat`, `zenpixels-convert`, `jxl-encoder-simd`, `jxl-encoder-macros` |
-| Optional features | `brotli`, `butteraugli`, `cvvdp`, `fast-ssim2`, `imgref`, `lcms`, `linear-srgb`, `moxcms`, `postcard`, `rayon`, `rgb`, `serde`, `serde_json`, `sha2`, `zenanalyze`, `zenjpeg`, `zenjxl-decoder`, `zenmeta`, `zenpsy-api`, `zensally`, `zensally-micro`, `zenyuv` |
+| Optional features | `brotli`, `butteraugli`, `cvvdp`, `fast-ssim2`, `imgref`, `lcms`, `linear-srgb`, `moxcms`, `postcard`, `rayon`, `rgb`, `serde`, `serde_json`, `sha2`, `zenanalyze`, `zencodec`, `zenjpeg`, `zenjxl-decoder`, `zenmeta`, `zenpixels`, `zenpsy-api`, `zensally`, `zensally-micro`, `zenyuv` |
 | SIMD & macros | `archmage`, `magetypes`, `libm` (SIMD); `proc-macro2`, `quote`, `syn` (macros) |
 | Python adapter | `jxl-encoder`, `linear-srgb`, `numpy`, `pyo3`, `zenpsy-api` |
 

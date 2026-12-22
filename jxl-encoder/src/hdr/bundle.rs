@@ -25,7 +25,7 @@ fn invalid(message: alloc::string::String) -> EncodeError {
 /// Field ordering, semantics, and serialized wire format all match
 /// libjxl 0.12.0. The `jxl-encoder` version is owned (`Vec<u8>` rather
 /// than `*const u8` + `size`) and gets its color-encoding bytes from
-/// our own [`ColorEncoding::write`] implementation instead of libjxl's
+/// our own `ColorEncoding::write` implementation instead of libjxl's
 /// internal `jxl::Bundle::Write`.
 ///
 /// # Wire layout (produced by [`Self::serialize`])
