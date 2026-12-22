@@ -2546,7 +2546,9 @@ impl VarDctEncoder {
             && !initial_params.fixed_quantizer
             && !self.use_lf_frame
             && !self.profile.use_libjxl_wp_dc_quant
-            && backend.as_deref().is_some_and(|b| b.name() == "cpu");
+            && backend
+                .as_deref()
+                .is_some_and(|b| b.supports_terminal_dc_retry());
         let accept_bound =
             K_BUTTERAUGLI_ACCEPT_FACTOR * f64::from(effective_metric_target_distance);
         let mut terminal_params: Option<DistanceParams> = None;
