@@ -41,10 +41,8 @@ use imgref::Img;
 use jxl_encoder::api::{LossyConfig, PixelLayout};
 use rgb::RGB;
 
-/// Distances at which libjxl (and we) change reference filters, so byte and
-/// boundary crossings are labelled separately. IQA is still checked. Source:
-/// Gaborish is enabled only above 0.5; EPF thresholds step at 0.7/1.5/4.0.
-const FILTER_BOUNDARIES: &[f32] = &[0.5, 0.7, 1.5, 4.0];
+/// Inclusive EPF thresholds, matching VarDCT frame parameters.
+const EPF_BOUNDARIES: &[f32] = &[0.7, 1.5, 4.0];
 
 /// Denser at the low end on purpose: the low-distance regime is where the
 /// structural problems live, and a grid denser at high quality than low is
@@ -94,7 +92,8 @@ fn load_known(path: &str) -> std::collections::HashSet<String> {
 }
 
 fn regime(d: f32) -> usize {
-    FILTER_BOUNDARIES.iter().filter(|&&b| d > b).count()
+    // Gaborish starts strictly above 0.5. EPF counts a pass at each threshold.
+    usize::from(d > 0.5) + EPF_BOUNDARIES.iter().filter(|&&b| d >= b).count()
 }
 
 fn walk(d: &Path) -> Vec<PathBuf> {
@@ -687,6 +686,130 @@ mod tests {
             cjxl_bytes: 100,
             cjxl_ssim2: 80.0,
             cjxl_ms: 1.0,
+        }
+    }
+
+    #[test]
+    fn filter_regimes_match_the_encoder_at_each_boundary() {
+        assert_eq!(regime(0.5_f32.next_down()), 0);
+        assert_eq!(regime(0.5), 0);
+        assert_eq!(regime(0.5_f32.next_up()), 1);
+        for (boundary, after) in [(0.7_f32, 2), (1.5, 3), (4.0, 4)] {
+            assert_eq!(regime(boundary.next_down()), after - 1);
+            assert_eq!(regime(boundary), after);
+            assert_eq!(regime(boundary.next_up()), after);
+        }
+    }
+
+    #[test]
+    fn entering_epf_three_still_enforces_both_oracles() {
+        let mut cells = [cell(3.5), cell(4.0)];
+        cells[1].ssim2 += 1.0;
+        cells[1].bfly = 3.0;
+        let (fatal, _, _) = check_staircase(&cells, &Default::default());
+        assert_eq!(fatal.len(), 1);
+        assert!(fatal[0].contains("filter-boundary crossing"));
+    }
+
+    #[cfg(all(
+        feature = "__expert",
+        feature = "butteraugli-loop",
+        feature = "corpus-tests"
+    ))]
+    #[test]
+    fn terminal_dc_overshoot_recovers_and_libjxl_stays_byte_exact() {
+        use jxl_encoder::api::EncoderStrategy;
+        use jxl_encoder::test_helpers::{corpus_dir, djxl_path, output_dir_for};
+
+        let source = std::fs::read(corpus_dir().join("gb82-sc/codec_wiki.png")).unwrap();
+        assert_eq!(
+            evidence::sha256(&source),
+            "19c10346e6fed9f7af6b1f956bc38cad9edaa99ecd3844cc9fa1389741caf840"
+        );
+        const SIZE: u32 = 512;
+        let rgb = image::load_from_memory(&source).unwrap().to_rgb8();
+        let crop = image::imageops::crop_imm(
+            &rgb,
+            (rgb.width() - SIZE) / 2,
+            (rgb.height() - SIZE) / 2,
+            SIZE,
+            SIZE,
+        )
+        .to_image();
+        let src = crop.as_raw();
+        let linear = src
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|c| {
+                RGB::new(
+                    srgb_to_linear(c[0]),
+                    srgb_to_linear(c[1]),
+                    srgb_to_linear(c[2]),
+                )
+            })
+            .collect::<Vec<_>>();
+        let original = Img::new(linear, SIZE as usize, SIZE as usize);
+        let dir = output_dir_for("jxl-encoder", "terminal-dc-overshoot");
+        let run = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let evidence = evidence::Evidence::new(&dir.join(format!("run-{run}")), &[]);
+        let djxl = djxl_path();
+        let encode = |distance, strategy| {
+            let encoded = LossyConfig::new(distance)
+                .with_effort(8)
+                .with_strategy(strategy)
+                .encode_request(SIZE, SIZE, PixelLayout::Rgb8)
+                .encode(src)
+                .unwrap();
+            let hash = evidence.retain(&encoded, "jxl");
+            evidence.verify(&encoded, &hash, SIZE, &djxl);
+            let native_rust = zensim_decoder::decode_with(
+                &encoded,
+                zensim_decoder::api::JxlDecoderOptions::default(),
+            )
+            .expect("zenjxl-decoder full frame");
+            assert_eq!(
+                (native_rust.width, native_rust.height),
+                (SIZE as usize, SIZE as usize)
+            );
+            (encoded, hash)
+        };
+
+        let (fine, _) = encode(3.5, EncoderStrategy::Zenjxl);
+        // Parse LfGlobal after the patch dictionary through an independent
+        // reader. The selected DC code shares the stock terminal AC scale.
+        let parsed = jxl_oxide::JxlImage::builder()
+            .read(std::io::Cursor::new(&fine))
+            .unwrap();
+        let frame = parsed.frame(parsed.num_loaded_frames() - 1).unwrap();
+        let lf_global = frame.try_parse_lf_global::<i32>().unwrap().unwrap();
+        let quantizer = lf_global.vardct.unwrap().quantizer;
+        assert_eq!((quantizer.global_scale, quantizer.quant_lf), (1527, 21));
+        let (coarse, _) = encode(4.0, EncoderStrategy::Zenjxl);
+        let (fine_bfly, _) = bfly_of(&fine, &original, &evidence);
+        let (coarse_bfly, _) = bfly_of(&coarse, &original, &evidence);
+        assert!(
+            fine_bfly <= 3.5 && fine_bfly <= coarse_bfly,
+            "Butteraugli {fine_bfly} -> {coarse_bfly}"
+        );
+        assert!(score(&fine, src, SIZE) >= score(&coarse, src, SIZE));
+
+        // Frozen from aad884a6 on the same source crop and encode request.
+        for (distance, expected) in [
+            (
+                3.5,
+                "21d1c175adadd09b9be4a04d0eb6b3957de4c7bc6a7b7658db9a1e2a5cdbeefa",
+            ),
+            (
+                4.0,
+                "aef56f2f828c1d1d9f847aa006f0262c52bad0f805f0facf19a3026e10281254",
+            ),
+        ] {
+            let (_, hash) = encode(distance, EncoderStrategy::Libjxl);
+            assert_eq!(hash, expected, "Libjxl e8 d={distance}");
         }
     }
 

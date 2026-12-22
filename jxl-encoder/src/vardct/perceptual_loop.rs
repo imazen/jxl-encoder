@@ -35,6 +35,9 @@ use super::frame::DistanceParams;
 use crate::debug_rect;
 use crate::error::Result;
 
+#[cfg(feature = "butteraugli-loop")]
+const K_BUTTERAUGLI_ACCEPT_FACTOR: f64 = 1.05;
+
 // The always-compiled perceptual-tuning surface (qf-seed pre-scale
 // constants + the four `resolved_adaptive_quant_qf_seed_scale*` /
 // `w44_*_is_*_class` functions) was extracted to `super::perceptual_tuning`
@@ -1749,7 +1752,6 @@ impl VarDctEncoder {
         // multi-seed is the same `final_score` as single-seed because
         // `init_mul_seeds[0]` is always `LIBJXL_INIT_MUL`.
         let seeds = init_mul_seeds(self.profile.lossy_search_seeds);
-        const K_BUTTERAUGLI_ACCEPT_FACTOR: f64 = 1.05;
 
         // Snapshot the caller's starting buffers so each seed starts
         // from the SAME initial state (the caller hands us the post-AQ
@@ -2370,6 +2372,21 @@ impl VarDctEncoder {
         // unless every seed failed.
         let mut last_score: f64 = f64::INFINITY;
 
+        // Only the native Standard path uses the plain DC quantizer in both
+        // the loop and the final encode. A DC retry must preserve that pairing.
+        let retry_terminal_dc = !self.libjxl_compat_exact
+            && !self.resolved_improvements.dc_encode_libjxl_parity
+            && self.lossy_tuning == crate::api::LossyTuning::Standard
+            && !initial_params.fixed_quantizer
+            && !self.use_lf_frame
+            && !self.profile.use_libjxl_wp_dc_quant
+            && backend.as_deref().is_some_and(|b| b.name() == "cpu");
+        let accept_bound =
+            K_BUTTERAUGLI_ACCEPT_FACTOR * f64::from(effective_metric_target_distance);
+        let mut prior_dc = None;
+        let mut retry_params = None;
+        let mut selected_params = None;
+
         // B7a (W44-phase3-B7, 2026-05-23): persistent diffmap Vec reused
         // across iters. The CPU + GPU backends fill this in-place via
         // `compare_with_reference`'s `diffmap_out` parameter, eliminating
@@ -2499,10 +2516,16 @@ impl VarDctEncoder {
             }
         };
 
-        // Loop runs iters+1 times (matching libjxl: last iteration is compare-only).
+        // Schedule iters+1 passes (matching libjxl: the last is compare-only).
         // i=0..iters-1: SetQuantField + roundtrip + compare + adjust
-        // i=iters: SetQuantField + roundtrip + compare + break
-        for iter in 0..iters + 1 {
+        // i=iters: SetQuantField + roundtrip + compare
+        // A triggered retry reuses the terminal AC coefficients and field.
+        for pass in 0..=iters + 1 {
+            let iter = pass.min(iters);
+            let dc_retry = pass != iter;
+            if dc_retry && retry_params.is_none() {
+                break;
+            }
             // Cooperative cancellation checkpoint, per butteraugli iteration —
             // this loop (a full reconstruct + metric compare per iter) is the
             // slowest VarDCT phase at effort 8+. Byte-identical under an
@@ -2538,33 +2561,49 @@ impl VarDctEncoder {
             // Step 1: SetQuantField — recompute global_scale from float field,
             // then convert float → u8.
             // (libjxl: quantizer.SetQuantField(initial_quant_dc, quant_field, &raw_quant_field))
-            current_params = initial_params.with_quant_field(quant_field_float);
+            current_params = retry_params
+                .take()
+                .unwrap_or_else(|| initial_params.with_quant_field(quant_field_float));
 
-            // Convert float → u8 with current params' inv_scale
-            // (libjxl: SetQuantFieldRect: ClampVal(row_qf[x] * inv_global_scale_ + 0.5f, 1, 255))
-            let qf_vec = quantize_quant_field(quant_field_float, current_params.inv_scale);
-            quant_field.copy_from_slice(&qf_vec);
-            // The field this iteration encodes with, for a caller's trace.
-            let traced_qf = self.loop_trace.as_ref().map(|_| quant_field_float.to_vec());
+            // Trace the scheduled passes. The terminal trial may be rejected.
+            let traced_qf = self
+                .loop_trace
+                .as_ref()
+                .filter(|_| !dc_retry)
+                .map(|_| quant_field_float.to_vec());
 
-            // Step 2: Transform and quantize with current params.
-            // `transform_out` is `&mut TransformOutput` from our caller;
-            // the helper wants `&mut TransformOutput` too, so reborrow.
-            self.transform_and_quantize_into_rdoq(
-                xyb_x,
-                xyb_y,
-                xyb_b,
-                padded_width,
-                xsize_blocks,
-                ysize_blocks,
-                &current_params,
-                quant_field,
-                cfl_map,
-                ac_strategy,
-                &mut *transform_out,
-                ac_rdoq,
-                None,
-            );
+            if dc_retry {
+                super::quantize_wp::requantize_dc_from_float(
+                    &mut transform_out.quant_dc,
+                    &transform_out.float_dc,
+                    xsize_blocks,
+                    ysize_blocks,
+                    &current_params,
+                );
+            } else {
+                // Convert float → u8 with current params' inv_scale
+                // (libjxl: SetQuantFieldRect: ClampVal(row_qf[x] * inv_global_scale_ + 0.5f, 1, 255))
+                let qf_vec = quantize_quant_field(quant_field_float, current_params.inv_scale);
+                quant_field.copy_from_slice(&qf_vec);
+                // Step 2: Transform and quantize with current params.
+                // `transform_out` is `&mut TransformOutput` from our caller;
+                // the helper wants `&mut TransformOutput` too, so reborrow.
+                self.transform_and_quantize_into_rdoq(
+                    xyb_x,
+                    xyb_y,
+                    xyb_b,
+                    padded_width,
+                    xsize_blocks,
+                    ysize_blocks,
+                    &current_params,
+                    quant_field,
+                    cfl_map,
+                    ac_strategy,
+                    &mut *transform_out,
+                    ac_rdoq,
+                    None,
+                );
+            }
 
             // W45-RECON (2026-09-22): feed the post-QuantizeWP DC values
             // into the per-iter reconstruction. libjxl's `RoundtripImage`
@@ -2675,7 +2714,7 @@ impl VarDctEncoder {
             // `#[cfg(feature = "__internal_recon_hook")]`, so the flag
             // only exists when the hook is compiled in.
             #[cfg(feature = "__internal_recon_hook")]
-            let capture_steps = iter == iters && recon_hook::steps_capture_enabled();
+            let capture_steps = !dc_retry && iter == iters && recon_hook::steps_capture_enabled();
 
             #[cfg(feature = "__internal_recon_hook")]
             let mut step_after_recon: Option<recon_hook::Xyb> = None;
@@ -2856,7 +2895,7 @@ impl VarDctEncoder {
             // bitstream (jxl-rs / jxl-oxide). Comparing the two pinpoints the bug.
             // See memory/quality_drift_investigation_2026-05-15.md.
             #[cfg(feature = "__internal_recon_hook")]
-            if iter == iters && recon_hook::capture_enabled() {
+            if !dc_retry && iter == iters && recon_hook::capture_enabled() {
                 let mut cropped_r = alloc::vec![0.0f32; width * height];
                 let mut cropped_g = alloc::vec![0.0f32; width * height];
                 let mut cropped_b = alloc::vec![0.0f32; width * height];
@@ -3047,6 +3086,9 @@ impl VarDctEncoder {
                         if bref.strict_failures() || matches!(e, crate::error::Error::Cancelled) {
                             return Err(e);
                         }
+                        if dc_retry {
+                            break;
+                        }
                         let mean_qf = mean_qf_float(quant_field_float);
                         return Ok(SeedOutcome {
                             params: current_params,
@@ -3060,6 +3102,24 @@ impl VarDctEncoder {
                 };
                 result.score
             };
+
+            if dc_retry {
+                let accepted = iter_score <= accept_bound;
+                debug_rect!(
+                    "bfly/terminal_dc",
+                    0,
+                    0,
+                    width,
+                    height,
+                    "quant_dc={} stock={last_score:.6} retry={iter_score:.6} accepted={accepted}",
+                    current_params.quant_dc
+                );
+                if accepted {
+                    selected_params = Some(current_params);
+                    last_score = iter_score;
+                }
+                break;
+            }
 
             // Record metric score for the picker (rewritten every iter;
             // the value at loop exit is what the picker compares against the
@@ -3417,9 +3477,24 @@ impl VarDctEncoder {
                 });
             }
 
-            // Last iteration is compare-only (libjxl: if (i == iters) break;)
+            // An increase in global_scale can round quant_dc down far
+            // enough to coarsen DC. Try one adjacent finer DC code when
+            // that rounding step accompanies a new terminal overshoot.
             if iter == iters {
+                if iter_score > accept_bound
+                    && let Some((prior_quant, prior_scale)) = prior_dc
+                    && current_params.quant_dc < prior_quant
+                    && current_params.scale_dc < prior_scale
+                {
+                    current_params.quant_dc += 1;
+                    current_params.scale_dc = current_params.quant_dc as f32 * current_params.scale;
+                    retry_params = Some(current_params);
+                    continue;
+                }
                 break;
+            }
+            if retry_terminal_dc && iter + 1 == iters && iter_score <= accept_bound {
+                prior_dc = Some((current_params.quant_dc, current_params.scale_dc));
             }
             // Iterations 0 and 1 have their own rules (good-block
             // reclamation, the clamp toward the initial field), so only
@@ -3519,7 +3594,8 @@ impl VarDctEncoder {
         // the same `final_params` derivation — and so the tighten pass
         // can PIN these params across probes (see Phase 8d design note
         // below).
-        let final_params = initial_params.with_quant_field(quant_field_float);
+        let final_params =
+            selected_params.unwrap_or_else(|| initial_params.with_quant_field(quant_field_float));
 
         // cvvdp-fork Phase 8d (2026-05-25): post-convergence bytes-tighten
         // exit pass (Variant 1 batched single-probe per RFC §3.3
