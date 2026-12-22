@@ -797,6 +797,14 @@ mod tests {
         );
         assert!(score(&fine, src, SIZE) >= score(&coarse, src, SIZE));
 
+        // Second flat-pink DC phase-aliasing spike (5.36 -> ~4.08, smaller stream).
+        let (spike435, _) = encode(4.35, EncoderStrategy::Zenjxl);
+        let (spike435_bfly, _) = bfly_of(&spike435, &original, &evidence);
+        assert!(
+            spike435_bfly <= 4.35,
+            "d=4.35 DC phase spike did not recover: {spike435_bfly}"
+        );
+
         // Frozen from aad884a6 on the same source crop and encode request.
         for (distance, expected) in [
             (

@@ -38,6 +38,102 @@ use crate::error::Result;
 #[cfg(feature = "butteraugli-loop")]
 const K_BUTTERAUGLI_ACCEPT_FACTOR: f64 = 1.05;
 
+/// Pick an adjacent terminal `quant_dc` (`±1`) when discrete DC lattice
+/// phase-aliasing drives over-target Butteraugli blocks.
+///
+/// Evaluates exact DC dequantization error in perceptual XYB units
+/// (`inv_dc_quant`-scaled) over peak-error blocks (`tile_dist >= 0.80 * max`),
+/// weighted by `(tile_dist / max)^4`. This is scale-invariant in `k_tile_norm`,
+/// allocates zero memory, and returns `Some(cand)` only when an adjacent
+/// `quant_dc` in `1..=(1 << 16)` cuts weighted squared DC error by at least 20%.
+#[cfg(feature = "butteraugli-loop")]
+fn pick_terminal_dc_candidate(
+    float_dc: &[alloc::vec::Vec<f32>; 3],
+    tile_dist: &[f32],
+    params: &DistanceParams,
+) -> Option<i32> {
+    const MAX_QUANT_DC: i32 = 1 << 16;
+    const MIN_ERROR_DROP_RATIO: f64 = 0.80;
+
+    let n = float_dc[0]
+        .len()
+        .min(float_dc[1].len())
+        .min(float_dc[2].len())
+        .min(tile_dist.len());
+    if n == 0 || !params.scale.is_finite() || params.scale <= 0.0 {
+        return None;
+    }
+
+    let max_td = tile_dist[..n].iter().copied().fold(0.0f32, f32::max);
+    if !max_td.is_finite() || max_td <= 0.0 {
+        return None;
+    }
+    let td_thresh = max_td * 0.80;
+    let inv_max_td = 1.0 / max_td;
+    let dc_mul = (1u32 << params.extra_dc_precision) as f32;
+    let inv_dc = params.inv_dc_quant;
+    let cfl_x = params.dc_cfl_factor(0);
+    let cfl_b = params.dc_cfl_factor(2);
+
+    let score_qdc = |cand_qdc: i32| -> f64 {
+        let scale_dc = cand_qdc as f32 * params.scale;
+        let inv_x = inv_dc[0] * scale_dc * dc_mul;
+        let inv_y = inv_dc[1] * scale_dc * dc_mul;
+        let inv_b = inv_dc[2] * scale_dc * dc_mul;
+        if inv_x <= 0.0 || inv_y <= 0.0 || inv_b <= 0.0 {
+            return f64::INFINITY;
+        }
+        let deq_x = 1.0 / inv_x;
+        let deq_y = 1.0 / inv_y;
+        let deq_b = 1.0 / inv_b;
+
+        let mut sum_w_err = 0.0f64;
+        for i in 0..n {
+            let td = tile_dist[i];
+            if td < td_thresh {
+                continue;
+            }
+            let r = f64::from(td * inv_max_td);
+            let r2 = r * r;
+            let w = r2 * r2;
+
+            let fx = float_dc[0][i];
+            let fy = float_dc[1][i];
+            let fb = float_dc[2][i];
+            let qy = (fy * inv_y).round();
+            let qx = (fx * inv_x - qy * cfl_x).round();
+            let qb = (fb * inv_b - qy * cfl_b).round();
+            let ex = ((qx + qy * cfl_x) * deq_x - fx) * inv_dc[0];
+            let ey = (qy * deq_y - fy) * inv_dc[1];
+            let eb = ((qb + qy * cfl_b) * deq_b - fb) * inv_dc[2];
+            sum_w_err += w * f64::from(ex * ex + ey * ey + eb * eb);
+        }
+        sum_w_err
+    };
+
+    let stock_qdc = params.quant_dc;
+    let stock_err = score_qdc(stock_qdc);
+    if !stock_err.is_finite() || stock_err <= 0.0 {
+        return None;
+    }
+
+    let mut best_qdc = None;
+    let mut best_err = stock_err * MIN_ERROR_DROP_RATIO;
+    // Check finer (+1) first so ties prefer finer DC over coarser DC.
+    for delta in [1i32, -1i32] {
+        let cand = stock_qdc.saturating_add(delta);
+        if !(1..=MAX_QUANT_DC).contains(&cand) || cand == stock_qdc {
+            continue;
+        }
+        let err = score_qdc(cand);
+        if err < best_err {
+            best_err = err;
+            best_qdc = Some(cand);
+        }
+    }
+    best_qdc
+}
+
 // The always-compiled perceptual-tuning surface (qf-seed pre-scale
 // constants + the four `resolved_adaptive_quant_qf_seed_scale*` /
 // `w44_*_is_*_class` functions) was extracted to `super::perceptual_tuning`
@@ -2383,7 +2479,6 @@ impl VarDctEncoder {
             && backend.as_deref().is_some_and(|b| b.name() == "cpu");
         let accept_bound =
             K_BUTTERAUGLI_ACCEPT_FACTOR * f64::from(effective_metric_target_distance);
-        let mut prior_dc = None;
         let mut retry_params = None;
         let mut selected_params = None;
 
@@ -2714,7 +2809,7 @@ impl VarDctEncoder {
             // `#[cfg(feature = "__internal_recon_hook")]`, so the flag
             // only exists when the hook is compiled in.
             #[cfg(feature = "__internal_recon_hook")]
-            let capture_steps = !dc_retry && iter == iters && recon_hook::steps_capture_enabled();
+            let capture_steps = iter == iters && recon_hook::steps_capture_enabled();
 
             #[cfg(feature = "__internal_recon_hook")]
             let mut step_after_recon: Option<recon_hook::Xyb> = None;
@@ -2805,8 +2900,8 @@ impl VarDctEncoder {
             }
 
             #[cfg(feature = "__internal_recon_hook")]
-            if capture_steps {
-                recon_hook::store_steps(recon_hook::StepXyb {
+            let pending_steps = if capture_steps {
+                let steps = recon_hook::StepXyb {
                     padded_width,
                     padded_height,
                     width,
@@ -2816,8 +2911,16 @@ impl VarDctEncoder {
                     after_epf: step_after_epf,
                     after_patches: step_after_patches,
                     after_splines: step_after_splines,
-                });
-            }
+                };
+                if dc_retry {
+                    Some(steps)
+                } else {
+                    recon_hook::store_steps(steps);
+                    None
+                }
+            } else {
+                None
+            };
 
             // Step 4: Convert reconstructed XYB to planar linear RGB
             xyb_to_linear_rgb_planar(
@@ -2895,7 +2998,7 @@ impl VarDctEncoder {
             // bitstream (jxl-rs / jxl-oxide). Comparing the two pinpoints the bug.
             // See memory/quality_drift_investigation_2026-05-15.md.
             #[cfg(feature = "__internal_recon_hook")]
-            if !dc_retry && iter == iters && recon_hook::capture_enabled() {
+            let pending_recon = if iter == iters && recon_hook::capture_enabled() {
                 let mut cropped_r = alloc::vec![0.0f32; width * height];
                 let mut cropped_g = alloc::vec![0.0f32; width * height];
                 let mut cropped_b = alloc::vec![0.0f32; width * height];
@@ -2919,7 +3022,7 @@ impl VarDctEncoder {
                         is_first_block[idx] = ac_strategy.is_first(bx, by);
                     }
                 }
-                recon_hook::store(recon_hook::InternalRecon {
+                let captured = recon_hook::InternalRecon {
                     width,
                     height,
                     r: cropped_r,
@@ -2945,8 +3048,16 @@ impl VarDctEncoder {
                     final_global_scale: current_params.global_scale,
                     final_scale: current_params.scale,
                     final_inv_scale: current_params.inv_scale,
-                });
-            }
+                };
+                if dc_retry {
+                    Some(captured)
+                } else {
+                    recon_hook::store(captured);
+                    None
+                }
+            } else {
+                None
+            };
 
             // Step 5: Perceptual comparison.
             //
@@ -3104,7 +3215,9 @@ impl VarDctEncoder {
             };
 
             if dc_retry {
-                let accepted = iter_score <= accept_bound;
+                let accepted = iter_score.is_finite()
+                    && iter_score < last_score
+                    && (iter_score <= accept_bound || iter_score <= last_score * 0.90);
                 debug_rect!(
                     "bfly/terminal_dc",
                     0,
@@ -3115,6 +3228,15 @@ impl VarDctEncoder {
                     current_params.quant_dc
                 );
                 if accepted {
+                    #[cfg(feature = "__internal_recon_hook")]
+                    {
+                        if let Some(steps) = pending_steps {
+                            recon_hook::store_steps(steps);
+                        }
+                        if let Some(captured) = pending_recon {
+                            recon_hook::store(captured);
+                        }
+                    }
                     selected_params = Some(current_params);
                     last_score = iter_score;
                 }
@@ -3477,24 +3599,25 @@ impl VarDctEncoder {
                 });
             }
 
-            // An increase in global_scale can round quant_dc down far
-            // enough to coarsen DC. Try one adjacent finer DC code when
-            // that rounding step accompanies a new terminal overshoot.
+            // Discrete DC lattice phase-aliasing can push saturated flat regions
+            // sharply over target. When the terminal score overshoots, prescreen
+            // adjacent quant_dc (±1) against float_dc on the peak-error blocks and
+            // verify at most one winning candidate.
             if iter == iters {
-                if iter_score > accept_bound
-                    && let Some((prior_quant, prior_scale)) = prior_dc
-                    && current_params.quant_dc < prior_quant
-                    && current_params.scale_dc < prior_scale
+                if retry_terminal_dc
+                    && iter_score > accept_bound
+                    && let Some(cand_qdc) = pick_terminal_dc_candidate(
+                        &transform_out.float_dc,
+                        tile_dist,
+                        &current_params,
+                    )
                 {
-                    current_params.quant_dc += 1;
+                    current_params.quant_dc = cand_qdc;
                     current_params.scale_dc = current_params.quant_dc as f32 * current_params.scale;
                     retry_params = Some(current_params);
                     continue;
                 }
                 break;
-            }
-            if retry_terminal_dc && iter + 1 == iters && iter_score <= accept_bound {
-                prior_dc = Some((current_params.quant_dc, current_params.scale_dc));
             }
             // Iterations 0 and 1 have their own rules (good-block
             // reclamation, the clamp toward the initial field), so only
@@ -5464,5 +5587,54 @@ mod tuning_tests {
         }
         let c = block_reducer_constants_for_backend(true);
         assert_eq!(c.k_tile_norm, CVVDP_BLOCK_CONSTANTS.k_tile_norm);
+    }
+
+    #[cfg(feature = "butteraugli-loop")]
+    #[test]
+    fn pick_terminal_dc_candidate_selects_better_phase_and_skips_clean_dc() {
+        let mut params = DistanceParams::compute(3.5);
+        params.global_scale = 1527;
+        params.scale = 1527.0 / 65536.0;
+        params.inv_scale = 1.0 / params.scale;
+        params.quant_dc = 20;
+        params.scale_dc = params.quant_dc as f32 * params.scale;
+
+        // Flat pink witness from codec_wiki (XYB DC near half-step at qdc=20).
+        let float_dc = [
+            alloc::vec![0.026_975f32; 8],
+            alloc::vec![0.500_610f32; 8],
+            alloc::vec![0.546_037f32; 8],
+        ];
+        let tile_dist = alloc::vec![5.0f32; 8];
+        assert_eq!(
+            pick_terminal_dc_candidate(&float_dc, &tile_dist, &params),
+            Some(21),
+            "pink witness at GS=1527 qdc=20 should prefer finer qdc=21"
+        );
+
+        // Exact DC multiples have zero DC error — prescreen must not trigger.
+        let exact_dc = [
+            alloc::vec![0.0f32; 8],
+            alloc::vec![0.0f32; 8],
+            alloc::vec![0.0f32; 8],
+        ];
+        assert_eq!(
+            pick_terminal_dc_candidate(&exact_dc, &tile_dist, &params),
+            None
+        );
+
+        // Boundary safety: quant_dc at 1<<16 never overflows above 1<<16.
+        params.quant_dc = 1 << 16;
+        params.scale_dc = params.quant_dc as f32 * params.scale;
+        if let Some(cand) = pick_terminal_dc_candidate(&float_dc, &tile_dist, &params) {
+            assert!((1..=(1 << 16)).contains(&cand));
+        }
+
+        // Empty / invalid scale returns None cleanly.
+        params.scale = 0.0;
+        assert_eq!(
+            pick_terminal_dc_candidate(&float_dc, &tile_dist, &params),
+            None
+        );
     }
 }
