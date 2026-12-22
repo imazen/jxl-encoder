@@ -485,6 +485,18 @@ pub(crate) trait PerceptualBackend: core::fmt::Debug {
         false
     }
 
+    /// Whether this backend can run the post-loop DC phase-aliasing
+    /// verification pass without disturbing an external stateful callback
+    /// schedule.
+    ///
+    /// Built-in CPU Butteraugli and deterministic external/`zenpsy-api`
+    /// backends opt in so a deterministic `zenpsy-api` Butteraugli adapter
+    /// stays byte-identical to built-in Butteraugli, while non-deterministic
+    /// external callbacks keep their exact `iters + 1` call schedule.
+    fn supports_terminal_dc_retry(&self) -> bool {
+        false
+    }
+
     /// Backend identifier (for logging). e.g. `"cpu"`, `"gpu-cuda"`,
     /// `"gpu-fallback-cpu"`.
     ///
@@ -694,6 +706,10 @@ impl PerceptualBackend for CpuButteraugliBackend {
         true
     }
 
+    fn supports_terminal_dc_retry(&self) -> bool {
+        true
+    }
+
     fn cpu_butteraugli_peak_bytes(&self, width: usize, height: usize) -> Option<usize> {
         butteraugli::ButteraugliReference::estimated_planar_peak_bytes(width, height, &self.params)
     }
@@ -828,6 +844,10 @@ impl PerceptualBackend for ExternalBackend {
     }
 
     fn supports_fixed_point_stop(&self) -> bool {
+        self.0.with(|m| m.is_deterministic())
+    }
+
+    fn supports_terminal_dc_retry(&self) -> bool {
         self.0.with(|m| m.is_deterministic())
     }
 

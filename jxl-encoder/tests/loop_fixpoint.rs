@@ -396,3 +396,39 @@ fn external_callbacks_keep_the_schedule_after_unchanged_and_saturated_fields() {
         }
     }
 }
+
+#[test]
+fn fixpoint_stop_matches_full_schedule_on_dc_aliased_flat_saturated_input() {
+    let _lock = TEST_LOCK.lock().unwrap();
+    // Flat saturated pink tile with a small high-contrast border, matching
+    // the codec_wiki DC phase-aliasing regime where AC quant_field reaches a
+    // fixed point early while terminal DC still overshoots target distance.
+    let (w, h) = (96usize, 96usize);
+    let mut px = Vec::with_capacity(w * h * 3);
+    for y in 0..h {
+        for x in 0..w {
+            if x < 16 && y < 16 {
+                let v = if ((x + y) & 1) == 0 { 20u8 } else { 240u8 };
+                px.extend_from_slice(&[v, v, v]);
+            } else {
+                px.extend_from_slice(&[255, 9, 117]);
+            }
+        }
+    }
+    let mut stopped_early = 0usize;
+    for distance in [2.35f32, 2.45, 2.95, 3.5, 4.35] {
+        let (full, full_frames) = encode_at_effort(&px, w, h, distance, 8, false, 8);
+        let (stop, stop_frames) = encode_at_effort(&px, w, h, distance, 8, true, 8);
+        assert_eq!(
+            stop, full,
+            "flat-pink e8 d={distance}: fixpoint_stop diverged from full schedule (post-loop DC check parity)"
+        );
+        if stop_frames.len() < full_frames.len() {
+            stopped_early += 1;
+        }
+    }
+    assert!(
+        stopped_early > 0,
+        "test fixture did not exercise fixpoint_stop early exit"
+    );
+}

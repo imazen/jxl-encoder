@@ -797,6 +797,14 @@ mod tests {
         );
         assert!(score(&fine, src, SIZE) >= score(&coarse, src, SIZE));
 
+        // Beat-zone flat-pink DC phase-aliasing spike (3.25 -> ~2.31 via ±2 fallback).
+        let (spike245, _) = encode(2.45, EncoderStrategy::Zenjxl);
+        let (spike245_bfly, _) = bfly_of(&spike245, &original, &evidence);
+        assert!(
+            spike245_bfly <= 2.45,
+            "d=2.45 DC phase spike did not recover: {spike245_bfly}"
+        );
+
         // Second flat-pink DC phase-aliasing spike (5.36 -> ~4.08, smaller stream).
         let (spike435, _) = encode(4.35, EncoderStrategy::Zenjxl);
         let (spike435_bfly, _) = bfly_of(&spike435, &original, &evidence);
