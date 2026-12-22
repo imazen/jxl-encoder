@@ -79,6 +79,66 @@ fn test_distance_params_reasonable() {
 }
 
 #[test]
+fn build_distance_params_zen_flat_base_x_qm_scale_vs_libjxl_steps() {
+    use crate::api::EncoderMode;
+    use crate::effort::EffortProfile;
+
+    let cases: &[(f32, u32)] = &[
+        (0.5, 3),
+        (1.0, 3),
+        (2.5, 3),
+        (2.75, 4),
+        (3.0, 4),
+        (5.5, 4),
+        (6.0, 5),
+        (9.5, 5),
+        (10.0, 6),
+        (15.0, 6),
+    ];
+
+    for &(dist, libjxl_expected) in cases {
+        // Zen default (e5, no chromacity_adjustment): flat base x_qm_scale = 3.
+        let mut zen = VarDctEncoder::new(dist);
+        zen.profile = EffortProfile::lossy(5, EncoderMode::Reference);
+        assert_eq!(
+            zen.build_distance_params(3, 2).x_qm_scale,
+            3,
+            "Zen e5 d={dist} must hold flat base x_qm_scale=3"
+        );
+
+        // EncoderStrategy::Libjxl keeps libjxl's [2.5, 5.5, 9.5] ladder.
+        let mut libjxl = VarDctEncoder::new(dist);
+        libjxl.profile = EffortProfile::lossy(5, EncoderMode::Reference);
+        libjxl.libjxl_compat_exact = true;
+        assert_eq!(
+            libjxl.build_distance_params(0, 0).x_qm_scale,
+            libjxl_expected,
+            "Libjxl e5 d={dist} must keep [2.5, 5.5, 9.5] step ladder"
+        );
+    }
+
+    // e7+ pixel-driven chromacity_adjustment still raises x_qm_scale from image stats
+    // independently of distance under Zen mode.
+    let mut zen_e7 = VarDctEncoder::new(3.5);
+    zen_e7.profile = EffortProfile::lossy(7, EncoderMode::Reference);
+    assert_eq!(zen_e7.build_distance_params(0, 0).x_qm_scale, 3);
+    assert_eq!(zen_e7.build_distance_params(3, 1).x_qm_scale, 5);
+    assert_eq!(zen_e7.build_distance_params(3, 1).b_qm_scale, 3);
+
+    // Explicit re-encode `original_distance > distance` still honors source distance.
+    let mut reencode = VarDctEncoder::new(1.0);
+    reencode.profile = EffortProfile::lossy(5, EncoderMode::Reference);
+    reencode.original_distance = Some(6.0);
+    assert_eq!(reencode.build_distance_params(0, 0).x_qm_scale, 5);
+
+    // Non-larger `original_distance <= distance` is ignored, keeping Zen flat base 3.
+    let mut reencode_noop = VarDctEncoder::new(3.0);
+    reencode_noop.profile = EffortProfile::lossy(5, EncoderMode::Reference);
+    reencode_noop.original_distance = Some(3.0);
+    assert_eq!(reencode_noop.build_distance_params(0, 0).x_qm_scale, 3);
+}
+
+#[test]
 fn test_static_codes_exist() {
     // Verify DC static codes are properly defined
     assert_eq!(

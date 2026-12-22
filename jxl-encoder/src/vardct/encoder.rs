@@ -3128,6 +3128,55 @@ impl VarDctEncoder {
         }
     }
 
+    /// Build the frame's [`DistanceParams`] from target/original distance,
+    /// effort profile, AC rescale, EPF override, and pre-gaborish chromacity stats.
+    ///
+    /// Under Zen strategies (`!libjxl_compat_exact`, no explicit re-encode
+    /// `original_distance`), base `x_qm_scale` stays flat at the JXL spec
+    /// default (`3`) across all distances instead of stepping upward at libjxl's
+    /// `[2.5, 5.5, 9.5]` thresholds (which injected an upward X-precision
+    /// discontinuity and IQA monotonicity inversion across `d=2.5 -> 2.75`, #189).
+    /// `EncoderStrategy::Libjxl`, explicit `with_original_distance` re-encode
+    /// pipelines, and `x_qm_scale_from_original_distance` keep libjxl's
+    /// `[2.5, 5.5, 9.5]` ladder; `e7+` pixel-driven `chromacity_adjustment`
+    /// still raises `x_qm_scale` from image content on all strategies.
+    pub(crate) fn build_distance_params(
+        &self,
+        chromacity_x: u32,
+        chromacity_b: u32,
+    ) -> DistanceParams {
+        let mut params = match self.original_distance {
+            Some(orig) if orig > self.distance => {
+                DistanceParams::compute_for_profile_with_original(
+                    self.distance,
+                    orig,
+                    &self.profile,
+                )
+            }
+            _ => {
+                let mut p = DistanceParams::compute_for_profile(self.distance, &self.profile);
+                if !self.libjxl_compat_exact
+                    && !self.resolved_improvements.x_qm_scale_from_original_distance
+                {
+                    p.x_qm_scale = 3;
+                }
+                p
+            }
+        };
+        if let Some(rescale) = self.quant_ac_rescale {
+            params.apply_quant_ac_rescale(rescale);
+        }
+        // libjxl --epf override: when the caller pinned a level, it wins
+        // over the distance-derived `epf_iters` (enc_frame.cc:284-285).
+        self.apply_epf_level_override(&mut params);
+        // Apply pixel-level chromacity adjustments using pre-gaborish stats.
+        // Gated at effort >= 7 (speed_tier <= kSquirrel) matching libjxl.
+        if self.profile.chromacity_adjustment {
+            params.apply_chromacity_adjustment(chromacity_x, chromacity_b);
+        }
+        params
+    }
+
     /// Compute the integer pixel quantizer `q` to apply to a single
     /// extra channel from [`Self::alpha_distance`] and the channel's
     /// bit depth + type, mirroring libjxl's lossy-modular
@@ -4848,28 +4897,7 @@ impl VarDctEncoder {
         // Uses profile.initial_q_numerator for q = numerator / distance.
         // The adaptive median/MAD formula is only used inside the butteraugli
         // loop (effort >= 8).
-        let mut params = match self.original_distance {
-            Some(orig) if orig > self.distance => {
-                DistanceParams::compute_for_profile_with_original(
-                    self.distance,
-                    orig,
-                    &self.profile,
-                )
-            }
-            _ => DistanceParams::compute_for_profile(self.distance, &self.profile),
-        };
-        if let Some(rescale) = self.quant_ac_rescale {
-            params.apply_quant_ac_rescale(rescale);
-        }
-        // libjxl --epf override: when the caller pinned a level, it wins
-        // over the distance-derived `epf_iters` (enc_frame.cc:284-285).
-        self.apply_epf_level_override(&mut params);
-
-        // Apply pixel-level chromacity adjustments using pre-gaborish stats
-        // Gated at effort >= 7 (speed_tier <= kSquirrel) matching libjxl
-        if self.profile.chromacity_adjustment {
-            params.apply_chromacity_adjustment(chromacity_x, chromacity_b);
-        }
+        let mut params = self.build_distance_params(chromacity_x, chromacity_b);
         super::tuning_policy::apply_dc_and_epf_params(self, tuning, &mut params)?;
 
         #[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
@@ -9980,30 +10008,10 @@ impl VarDctEncoder {
         );
 
         // Compute distance params from effort profile
-        let mut params = match self.original_distance {
-            Some(orig) if orig > self.distance => {
-                DistanceParams::compute_for_profile_with_original(
-                    self.distance,
-                    orig,
-                    &self.profile,
-                )
-            }
-            _ => DistanceParams::compute_for_profile(self.distance, &self.profile),
-        };
-        if let Some(rescale) = self.quant_ac_rescale {
-            params.apply_quant_ac_rescale(rescale);
-        }
-        // libjxl --epf override: when the caller pinned a level, it wins
-        // over the distance-derived `epf_iters` (enc_frame.cc:284-285).
-        self.apply_epf_level_override(&mut params);
-
-        // Apply pixel-level chromacity adjustments using pre-gaborish stats
-        if self.profile.chromacity_adjustment {
-            params.apply_chromacity_adjustment(
-                precomputed.chromacity_x_pixelized,
-                precomputed.chromacity_b_pixelized,
-            );
-        }
+        let params = self.build_distance_params(
+            precomputed.chromacity_x_pixelized,
+            precomputed.chromacity_b_pixelized,
+        );
 
         // Patches handling.
         //
@@ -10544,28 +10552,10 @@ impl VarDctEncoder {
             self.distance,
         );
 
-        let mut params = match self.original_distance {
-            Some(orig) if orig > self.distance => {
-                DistanceParams::compute_for_profile_with_original(
-                    self.distance,
-                    orig,
-                    &self.profile,
-                )
-            }
-            _ => DistanceParams::compute_for_profile(self.distance, &self.profile),
-        };
-        if let Some(rescale) = self.quant_ac_rescale {
-            params.apply_quant_ac_rescale(rescale);
-        }
-        // libjxl --epf override: when the caller pinned a level, it wins
-        // over the distance-derived `epf_iters` (enc_frame.cc:284-285).
-        self.apply_epf_level_override(&mut params);
-        if self.profile.chromacity_adjustment {
-            params.apply_chromacity_adjustment(
-                precomputed.chromacity_x_pixelized,
-                precomputed.chromacity_b_pixelized,
-            );
-        }
+        let params = self.build_distance_params(
+            precomputed.chromacity_x_pixelized,
+            precomputed.chromacity_b_pixelized,
+        );
 
         Self::note_dc_modular_width(&self.force_modular_32bit, quant_dc);
         self.encode_two_pass(

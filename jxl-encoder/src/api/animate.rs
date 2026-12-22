@@ -843,6 +843,7 @@ pub(crate) fn encode_animation_lossy(
     // bundle once (animation per-frame path). Field is non-optional
     // as of Chunk D.
     enc.resolved_improvements = cfg.resolve_improvements();
+    enc.libjxl_compat_exact = matches!(cfg.strategy, EncoderStrategy::Libjxl);
     enc.effort = cfg.effort;
     enc.profile = profile;
     enc.use_ans = cfg.ans();

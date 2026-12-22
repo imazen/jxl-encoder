@@ -827,6 +827,74 @@ mod tests {
             let (_, hash) = encode(distance, EncoderStrategy::Libjxl);
             assert_eq!(hash, expected, "Libjxl e8 d={distance}");
         }
+
+        // #189: e5 d=2.5 -> 2.75 must stay monotone in Zen mode (flat base
+        // x_qm_scale = 3) while EncoderStrategy::Libjxl retains the step to 4.
+        let encode_e5 = |distance, strategy| {
+            let encoded = LossyConfig::new(distance)
+                .with_effort(5)
+                .with_strategy(strategy)
+                .encode_request(SIZE, SIZE, PixelLayout::Rgb8)
+                .encode(src)
+                .unwrap();
+            let hash = evidence.retain(&encoded, "jxl");
+            evidence.verify(&encoded, &hash, SIZE, &djxl);
+            let native_rust = zensim_decoder::decode_with(
+                &encoded,
+                zensim_decoder::api::JxlDecoderOptions::default(),
+            )
+            .expect("zenjxl-decoder full frame");
+            assert_eq!(
+                (native_rust.width, native_rust.height),
+                (SIZE as usize, SIZE as usize)
+            );
+            encoded
+        };
+        let e5_250 = encode_e5(2.5, EncoderStrategy::Zenjxl);
+        let e5_275 = encode_e5(2.75, EncoderStrategy::Zenjxl);
+        let xqm_of = |stream: &[u8]| {
+            let parsed = jxl_oxide::JxlImage::builder()
+                .read(std::io::Cursor::new(stream))
+                .unwrap();
+            parsed
+                .frame(parsed.num_loaded_frames() - 1)
+                .unwrap()
+                .header()
+                .x_qm_scale
+        };
+        assert_eq!(xqm_of(&e5_250), 3, "Zen e5 d=2.5 x_qm_scale");
+        assert_eq!(xqm_of(&e5_275), 3, "Zen e5 d=2.75 flat base x_qm_scale");
+        let e5_275_libjxl = encode_e5(2.75, EncoderStrategy::Libjxl);
+        assert_eq!(
+            xqm_of(&e5_275_libjxl),
+            4,
+            "Libjxl e5 d=2.75 must preserve step to x_qm_scale=4"
+        );
+        let (e5_250_bfly, _) = bfly_of(&e5_250, &original, &evidence);
+        let (e5_275_bfly, _) = bfly_of(&e5_275, &original, &evidence);
+        let e5_250_s2 = score(&e5_250, src, SIZE);
+        let e5_275_s2 = score(&e5_275, src, SIZE);
+        let mut c250 = cell(2.5);
+        c250.image = "codec_wiki.png".into();
+        c250.bytes = e5_250.len();
+        c250.ssim2 = e5_250_s2;
+        c250.bfly = e5_250_bfly;
+        let mut c275 = cell(2.75);
+        c275.image = "codec_wiki.png".into();
+        c275.bytes = e5_275.len();
+        c275.ssim2 = e5_275_s2;
+        c275.bfly = e5_275_bfly;
+        let (fatal, advisory, _) = check_staircase(&[c250, c275], &Default::default());
+        assert!(
+            fatal.is_empty() && advisory.is_empty(),
+            "Zen e5 d=2.5->2.75 must clear staircase gate cleanly (fatal={fatal:?}, advisory={advisory:?})"
+        );
+        assert!(
+            e5_275.len() < e5_250.len(),
+            "Zen e5 bytes should shrink d=2.5 ({}) -> d=2.75 ({})",
+            e5_250.len(),
+            e5_275.len()
+        );
     }
 
     #[test]

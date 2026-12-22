@@ -181,6 +181,13 @@ use super::primary_decode as decode;
 // e8/e9 cells (where bytes dropped 4.6..8.1%). All 21 cells matched
 // GitHub CI run 50761349899 bit-for-bit on bytes/ssim2/bfly; delta_ms_pct
 // anchored to CI runner run 50761349899. cjxl reference values unchanged.
+// Rebaselined 2026-12-22 (#189 flat base x_qm_scale=3 in Zen mode,
+// owner-approved): 19/21 cells are byte-identical (including windows95 e7 d=3.5
+// via pixel-driven chromacity_adjustment); only the 2 e7 photo cells at d>2.5
+// moved (3156482 e7 d=3.0: -0.826pp B, -0.3293 S2, -0.163pp bfly; 6292444 e7
+// d=3.5: -1.586pp B, -0.3902 S2, +0.369pp bfly), both shrinking bytes while
+// remaining ahead of cjxl on SSIM2. Aggregate bytes improve -4.440% -> -4.555%.
+// All tolerances unchanged; cjxl reference and delta_ms_pct values unchanged.
 const BASELINE_COMMIT_SHA: &str = "006d464cae7c3116ccb275e0296fd0410a7395b1";
 const BASELINE_DATE: &str = "2026-12-22";
 
@@ -508,17 +515,17 @@ const LOCKED_CELLS: &[LockedCell] = &[
         relative_path: "CID22/CID22-512/validation/3156482.png",
         effort: 7,
         distance: 3.0,
-        base_ours_bytes: 23812,
+        base_ours_bytes: 23619,
         base_cjxl_bytes: 23371,
-        base_ours_ssim2: 74.3169,
+        base_ours_ssim2: 73.9876,
         base_cjxl_ssim2: 73.4295,
-        base_ours_bfly: 2.9215,
+        base_ours_bfly: 2.9168,
         base_cjxl_bfly: 2.882346,
         base_ours_ms: 101.9,
         base_cjxl_ms: 78.0,
-        base_delta_bytes_pct: 1.887,
-        base_delta_ssim2: 0.8874,
-        base_delta_bfly_pct: 1.358,
+        base_delta_bytes_pct: 1.061,
+        base_delta_ssim2: 0.5581,
+        base_delta_bfly_pct: 1.195,
         base_delta_ms_pct: -29.34,
     },
     LockedCell {
@@ -527,17 +534,17 @@ const LOCKED_CELLS: &[LockedCell] = &[
         relative_path: "CID22/CID22-512/validation/6292444.png",
         effort: 7,
         distance: 3.5,
-        base_ours_bytes: 18225,
+        base_ours_bytes: 17932,
         base_cjxl_bytes: 18478,
-        base_ours_ssim2: 77.3930,
+        base_ours_ssim2: 77.0028,
         base_cjxl_ssim2: 76.8461,
-        base_ours_bfly: 2.9338,
+        base_ours_bfly: 2.9448,
         base_cjxl_bfly: 2.978804,
         base_ours_ms: 106.7,
         base_cjxl_ms: 86.0,
-        base_delta_bytes_pct: -1.369,
-        base_delta_ssim2: 0.5469,
-        base_delta_bfly_pct: -1.511,
+        base_delta_bytes_pct: -2.955,
+        base_delta_ssim2: 0.1567,
+        base_delta_bfly_pct: -1.142,
         base_delta_ms_pct: -31.92,
     },
     LockedCell {
@@ -639,9 +646,9 @@ const LOCKED_CELLS: &[LockedCell] = &[
 
 /// Aggregate over the 12 locked cells (mean of per-cell deltas).
 /// Computed offline from [`LOCKED_CELLS`] (verified at test runtime).
-const BASELINE_MEAN_BYTES_PCT: f64 = -4.440;
-const BASELINE_MEAN_DELTA_SSIM2: f64 = 0.7824;
-const BASELINE_MEAN_DELTA_BFLY_PCT: f64 = 0.644;
+const BASELINE_MEAN_BYTES_PCT: f64 = -4.555;
+const BASELINE_MEAN_DELTA_SSIM2: f64 = 0.7481;
+const BASELINE_MEAN_DELTA_BFLY_PCT: f64 = 0.654;
 const BASELINE_MEAN_MS_PCT: f64 = -36.90;
 
 // ── Corpus + I/O ───────────────────────────────────────────────────────────
