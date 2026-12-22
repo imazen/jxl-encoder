@@ -38,14 +38,19 @@ use crate::error::Result;
 #[cfg(feature = "butteraugli-loop")]
 const K_BUTTERAUGLI_ACCEPT_FACTOR: f64 = 1.05;
 
-/// Pick an adjacent terminal `quant_dc` (`±1`) when discrete DC lattice
-/// phase-aliasing drives over-target Butteraugli blocks.
+/// Pick a nearby terminal `quant_dc` when discrete DC lattice phase-aliasing
+/// drives over-target Butteraugli blocks.
 ///
 /// Evaluates exact DC dequantization error in perceptual XYB units
 /// (`inv_dc_quant`-scaled) over peak-error blocks (`tile_dist >= 0.80 * max`),
 /// weighted by `(tile_dist / max)^4`. This is scale-invariant in `k_tile_norm`,
-/// allocates zero memory, and returns `Some(cand)` only when an adjacent
-/// `quant_dc` in `1..=(1 << 16)` cuts weighted squared DC error by at least 20%.
+/// allocates zero memory, and returns `Some(cand)` only when a candidate in
+/// `1..=(1 << 16)` cuts weighted squared DC error by at least 20%.
+///
+/// Searches minimal `±1` steps first (`+1` before `-1`), falling back to `±2`
+/// only when neither `±1` clears the 20% drop (which happens when a flat
+/// region's fractional phase `f * inv_dc * scale` is near an integer so
+/// adjacent `quant_dc` codes stay inside the same half-integer beat zone).
 #[cfg(feature = "butteraugli-loop")]
 fn pick_terminal_dc_candidate(
     float_dc: &[alloc::vec::Vec<f32>; 3],
@@ -117,21 +122,85 @@ fn pick_terminal_dc_candidate(
         return None;
     }
 
-    let mut best_qdc = None;
-    let mut best_err = stock_err * MIN_ERROR_DROP_RATIO;
-    // Check finer (+1) first so ties prefer finer DC over coarser DC.
-    for delta in [1i32, -1i32] {
-        let cand = stock_qdc.saturating_add(delta);
-        if !(1..=MAX_QUANT_DC).contains(&cand) || cand == stock_qdc {
-            continue;
+    let try_deltas = |deltas: &[i32]| -> Option<i32> {
+        let mut best_qdc = None;
+        let mut best_err = stock_err * MIN_ERROR_DROP_RATIO;
+        for &delta in deltas {
+            let cand = stock_qdc.saturating_add(delta);
+            if !(1..=MAX_QUANT_DC).contains(&cand) || cand == stock_qdc {
+                continue;
+            }
+            let err = score_qdc(cand);
+            if err < best_err {
+                best_err = err;
+                best_qdc = Some(cand);
+            }
         }
-        let err = score_qdc(cand);
-        if err < best_err {
-            best_err = err;
-            best_qdc = Some(cand);
+        best_qdc
+    };
+
+    try_deltas(&[1, -1]).or_else(|| try_deltas(&[2, -2]))
+}
+
+#[cfg(all(feature = "butteraugli-loop", feature = "__internal_recon_hook"))]
+#[allow(clippy::too_many_arguments)]
+fn build_internal_recon(
+    width: usize,
+    height: usize,
+    padded_width: usize,
+    recon_r: &[f32],
+    recon_g: &[f32],
+    recon_b: &[f32],
+    iter: usize,
+    iters: usize,
+    xsize_blocks: usize,
+    ysize_blocks: usize,
+    ac_strategy: &AcStrategyMap,
+    quant_field: &[u8],
+    cfl_map: &CflMap,
+    params: &DistanceParams,
+) -> recon_hook::InternalRecon {
+    let mut cropped_r = alloc::vec![0.0f32; width * height];
+    let mut cropped_g = alloc::vec![0.0f32; width * height];
+    let mut cropped_b = alloc::vec![0.0f32; width * height];
+    for y in 0..height {
+        let dst = y * width;
+        let src = y * padded_width;
+        cropped_r[dst..dst + width].copy_from_slice(&recon_r[src..src + width]);
+        cropped_g[dst..dst + width].copy_from_slice(&recon_g[src..src + width]);
+        cropped_b[dst..dst + width].copy_from_slice(&recon_b[src..src + width]);
+    }
+    let nblocks = xsize_blocks * ysize_blocks;
+    let mut raw_strategy_v = alloc::vec![0u8; nblocks];
+    let mut is_first_block = alloc::vec![false; nblocks];
+    for by in 0..ysize_blocks {
+        for bx in 0..xsize_blocks {
+            let idx = by * xsize_blocks + bx;
+            raw_strategy_v[idx] = ac_strategy.raw_strategy(bx, by);
+            is_first_block[idx] = ac_strategy.is_first(bx, by);
         }
     }
-    best_qdc
+    recon_hook::InternalRecon {
+        width,
+        height,
+        r: cropped_r,
+        g: cropped_g,
+        b: cropped_b,
+        iter,
+        iters,
+        xsize_blocks,
+        ysize_blocks,
+        raw_strategy: raw_strategy_v,
+        is_first_block,
+        quant_field_u8: quant_field.to_vec(),
+        xsize_tiles: cfl_map.xsize_tiles,
+        ysize_tiles: cfl_map.ysize_tiles,
+        cfl_ytox: cfl_map.ytox.clone(),
+        cfl_ytob: cfl_map.ytob.clone(),
+        final_global_scale: params.global_scale,
+        final_scale: params.scale,
+        final_inv_scale: params.inv_scale,
+    }
 }
 
 // The always-compiled perceptual-tuning surface (qf-seed pre-scale
@@ -2469,7 +2538,8 @@ impl VarDctEncoder {
         let mut last_score: f64 = f64::INFINITY;
 
         // Only the native Standard path uses the plain DC quantizer in both
-        // the loop and the final encode. A DC retry must preserve that pairing.
+        // the loop and the final encode. A post-loop DC check must preserve
+        // that pairing.
         let retry_terminal_dc = !self.libjxl_compat_exact
             && !self.resolved_improvements.dc_encode_libjxl_parity
             && self.lossy_tuning == crate::api::LossyTuning::Standard
@@ -2479,8 +2549,8 @@ impl VarDctEncoder {
             && backend.as_deref().is_some_and(|b| b.name() == "cpu");
         let accept_bound =
             K_BUTTERAUGLI_ACCEPT_FACTOR * f64::from(effective_metric_target_distance);
-        let mut retry_params = None;
-        let mut selected_params = None;
+        let mut terminal_params: Option<DistanceParams> = None;
+        let mut terminal_dc_cand: Option<i32> = None;
 
         // B7a (W44-phase3-B7, 2026-05-23): persistent diffmap Vec reused
         // across iters. The CPU + GPU backends fill this in-place via
@@ -2611,16 +2681,130 @@ impl VarDctEncoder {
             }
         };
 
+        let reconstruct_to_linear = |transform_out: &super::transform::TransformOutput,
+                                     params: &DistanceParams,
+                                     quant_field: &[u8],
+                                     sharpness: &[u8],
+                                     recon_r: &mut [f32],
+                                     recon_g: &mut [f32],
+                                     recon_b: &mut [f32],
+                                     #[cfg(feature = "__internal_recon_hook")]
+                                     capture_steps: bool|
+         -> Result<[alloc::vec::Vec<f32>; 3]> {
+            let mut planes = reconstruct_xyb(
+                &transform_out.quant_dc,
+                &transform_out.quant_ac,
+                params,
+                quant_field,
+                cfl_map,
+                ac_strategy,
+                xsize_blocks,
+                ysize_blocks,
+                self.resolved_improvements.dc_adaptive_smoothing,
+                self.profile.quant_weights_libjxl,
+                self.profile.dct_pass_order_libjxl,
+            );
+            #[cfg(feature = "__internal_recon_hook")]
+            let step_after_recon = capture_steps.then(|| recon_hook::Xyb {
+                x: planes[0].clone(),
+                y: planes[1].clone(),
+                b: planes[2].clone(),
+            });
+            if self.enable_gaborish {
+                super::reconstruct::gab_smooth_visible(
+                    &mut planes,
+                    padded_width,
+                    padded_height,
+                    width,
+                    height,
+                );
+            }
+            #[cfg(feature = "__internal_recon_hook")]
+            let step_after_gab = (capture_steps && self.enable_gaborish).then(|| recon_hook::Xyb {
+                x: planes[0].clone(),
+                y: planes[1].clone(),
+                b: planes[2].clone(),
+            });
+            if params.epf_iters > 0 {
+                epf::apply_epf_with_sigma(
+                    &mut planes,
+                    quant_field,
+                    sharpness,
+                    params.scale,
+                    params.epf_iters,
+                    xsize_blocks,
+                    ysize_blocks,
+                    padded_width,
+                    padded_height,
+                    ac_strategy,
+                    (width, height),
+                    self.budget.as_ref(),
+                    params.epf_sigma,
+                )?;
+            }
+            #[cfg(feature = "__internal_recon_hook")]
+            let step_after_epf = (capture_steps && params.epf_iters > 0).then(|| recon_hook::Xyb {
+                x: planes[0].clone(),
+                y: planes[1].clone(),
+                b: planes[2].clone(),
+            });
+            if let Some(pd) = patches_data {
+                super::patches::add_patches(&mut planes, padded_width, pd, self.distance);
+            }
+            #[cfg(feature = "__internal_recon_hook")]
+            let step_after_patches =
+                (capture_steps && patches_data.is_some()).then(|| recon_hook::Xyb {
+                    x: planes[0].clone(),
+                    y: planes[1].clone(),
+                    b: planes[2].clone(),
+                });
+            if let Some(sd) = splines_data {
+                super::splines::add_splines(&mut planes, padded_width, width, height, sd);
+            }
+            #[cfg(feature = "__internal_recon_hook")]
+            let step_after_splines =
+                (capture_steps && splines_data.is_some()).then(|| recon_hook::Xyb {
+                    x: planes[0].clone(),
+                    y: planes[1].clone(),
+                    b: planes[2].clone(),
+                });
+            #[cfg(feature = "__internal_recon_hook")]
+            if let Some(after_recon_xyb) = step_after_recon {
+                recon_hook::store_steps(recon_hook::StepXyb {
+                    padded_width,
+                    padded_height,
+                    width,
+                    height,
+                    after_recon_xyb,
+                    after_gab: step_after_gab,
+                    after_epf: step_after_epf,
+                    after_patches: step_after_patches,
+                    after_splines: step_after_splines,
+                });
+            }
+            xyb_to_linear_rgb_planar(
+                &planes[0],
+                &planes[1],
+                &planes[2],
+                recon_r,
+                recon_g,
+                recon_b,
+                padded_pixels,
+            );
+            super::reconstruct::normalize_metric_rgb(
+                [recon_r, recon_g, recon_b],
+                width,
+                height,
+                padded_width,
+                self.intensity_target,
+            );
+            Ok(planes)
+        };
+
         // Schedule iters+1 passes (matching libjxl: the last is compare-only).
         // i=0..iters-1: SetQuantField + roundtrip + compare + adjust
         // i=iters: SetQuantField + roundtrip + compare
-        // A triggered retry reuses the terminal AC coefficients and field.
-        for pass in 0..=iters + 1 {
-            let iter = pass.min(iters);
-            let dc_retry = pass != iter;
-            if dc_retry && retry_params.is_none() {
-                break;
-            }
+        for iter in 0..=iters {
             // Cooperative cancellation checkpoint, per butteraugli iteration —
             // this loop (a full reconstruct + metric compare per iter) is the
             // slowest VarDCT phase at effort 8+. Byte-identical under an
@@ -2656,49 +2840,32 @@ impl VarDctEncoder {
             // Step 1: SetQuantField — recompute global_scale from float field,
             // then convert float → u8.
             // (libjxl: quantizer.SetQuantField(initial_quant_dc, quant_field, &raw_quant_field))
-            current_params = retry_params
-                .take()
-                .unwrap_or_else(|| initial_params.with_quant_field(quant_field_float));
+            current_params = initial_params.with_quant_field(quant_field_float);
 
-            // Trace the scheduled passes. The terminal trial may be rejected.
-            let traced_qf = self
-                .loop_trace
-                .as_ref()
-                .filter(|_| !dc_retry)
-                .map(|_| quant_field_float.to_vec());
+            let traced_qf = self.loop_trace.as_ref().map(|_| quant_field_float.to_vec());
 
-            if dc_retry {
-                super::quantize_wp::requantize_dc_from_float(
-                    &mut transform_out.quant_dc,
-                    &transform_out.float_dc,
-                    xsize_blocks,
-                    ysize_blocks,
-                    &current_params,
-                );
-            } else {
-                // Convert float → u8 with current params' inv_scale
-                // (libjxl: SetQuantFieldRect: ClampVal(row_qf[x] * inv_global_scale_ + 0.5f, 1, 255))
-                let qf_vec = quantize_quant_field(quant_field_float, current_params.inv_scale);
-                quant_field.copy_from_slice(&qf_vec);
-                // Step 2: Transform and quantize with current params.
-                // `transform_out` is `&mut TransformOutput` from our caller;
-                // the helper wants `&mut TransformOutput` too, so reborrow.
-                self.transform_and_quantize_into_rdoq(
-                    xyb_x,
-                    xyb_y,
-                    xyb_b,
-                    padded_width,
-                    xsize_blocks,
-                    ysize_blocks,
-                    &current_params,
-                    quant_field,
-                    cfl_map,
-                    ac_strategy,
-                    &mut *transform_out,
-                    ac_rdoq,
-                    None,
-                );
-            }
+            // Convert float → u8 with current params' inv_scale
+            // (libjxl: SetQuantFieldRect: ClampVal(row_qf[x] * inv_global_scale_ + 0.5f, 1, 255))
+            let qf_vec = quantize_quant_field(quant_field_float, current_params.inv_scale);
+            quant_field.copy_from_slice(&qf_vec);
+            // Step 2: Transform and quantize with current params.
+            // `transform_out` is `&mut TransformOutput` from our caller;
+            // the helper wants `&mut TransformOutput` too, so reborrow.
+            self.transform_and_quantize_into_rdoq(
+                xyb_x,
+                xyb_y,
+                xyb_b,
+                padded_width,
+                xsize_blocks,
+                ysize_blocks,
+                &current_params,
+                quant_field,
+                cfl_map,
+                ac_strategy,
+                &mut *transform_out,
+                ac_rdoq,
+                None,
+            );
 
             // W45-RECON (2026-09-22): feed the post-QuantizeWP DC values
             // into the per-iter reconstruction. libjxl's `RoundtripImage`
@@ -2787,158 +2954,19 @@ impl VarDctEncoder {
                 sharpness.copy_from_slice(&new_sharpness);
             }
 
-            // Step 3: Reconstruct XYB from quantized coefficients
-            let mut planes = reconstruct_xyb(
-                &transform_out.quant_dc,
-                &transform_out.quant_ac,
+            // Step 3–4: Reconstruct XYB, apply loop filters/patches/splines,
+            // and convert to planar linear RGB.
+            let mut planes = reconstruct_to_linear(
+                transform_out,
                 &current_params,
                 quant_field,
-                cfl_map,
-                ac_strategy,
-                xsize_blocks,
-                ysize_blocks,
-                self.resolved_improvements.dc_adaptive_smoothing,
-                self.profile.quant_weights_libjxl,
-                self.profile.dct_pass_order_libjxl,
-            );
-
-            // W44-116: per-step XYB capture (FINAL iter only). The hook is
-            // populated incrementally as each step runs; only built into a
-            // StepXyb struct & stored once the full pipeline finishes.
-            // Every consumer below carries its own
-            // `#[cfg(feature = "__internal_recon_hook")]`, so the flag
-            // only exists when the hook is compiled in.
-            #[cfg(feature = "__internal_recon_hook")]
-            let capture_steps = iter == iters && recon_hook::steps_capture_enabled();
-
-            #[cfg(feature = "__internal_recon_hook")]
-            let mut step_after_recon: Option<recon_hook::Xyb> = None;
-            #[cfg(feature = "__internal_recon_hook")]
-            let mut step_after_gab: Option<recon_hook::Xyb> = None;
-            #[cfg(feature = "__internal_recon_hook")]
-            let mut step_after_epf: Option<recon_hook::Xyb> = None;
-            #[cfg(feature = "__internal_recon_hook")]
-            let mut step_after_patches: Option<recon_hook::Xyb> = None;
-            #[cfg(feature = "__internal_recon_hook")]
-            let mut step_after_splines: Option<recon_hook::Xyb> = None;
-
-            #[cfg(feature = "__internal_recon_hook")]
-            if capture_steps {
-                step_after_recon = Some(recon_hook::Xyb {
-                    x: planes[0].clone(),
-                    y: planes[1].clone(),
-                    b: planes[2].clone(),
-                });
-            }
-
-            if self.enable_gaborish {
-                super::reconstruct::gab_smooth_visible(
-                    &mut planes,
-                    padded_width,
-                    padded_height,
-                    width,
-                    height,
-                );
-            }
-            #[cfg(feature = "__internal_recon_hook")]
-            if capture_steps && self.enable_gaborish {
-                step_after_gab = Some(recon_hook::Xyb {
-                    x: planes[0].clone(),
-                    y: planes[1].clone(),
-                    b: planes[2].clone(),
-                });
-            }
-
-            if current_params.epf_iters > 0 {
-                epf::apply_epf_with_sigma(
-                    &mut planes,
-                    quant_field,
-                    sharpness,
-                    current_params.scale,
-                    current_params.epf_iters,
-                    xsize_blocks,
-                    ysize_blocks,
-                    padded_width,
-                    padded_height,
-                    ac_strategy,
-                    (width, height),
-                    self.budget.as_ref(),
-                    current_params.epf_sigma,
-                )?;
-            }
-            #[cfg(feature = "__internal_recon_hook")]
-            if capture_steps && current_params.epf_iters > 0 {
-                step_after_epf = Some(recon_hook::Xyb {
-                    x: planes[0].clone(),
-                    y: planes[1].clone(),
-                    b: planes[2].clone(),
-                });
-            }
-
-            if let Some(pd) = patches_data {
-                super::patches::add_patches(&mut planes, padded_width, pd, self.distance);
-            }
-            #[cfg(feature = "__internal_recon_hook")]
-            if capture_steps && patches_data.is_some() {
-                step_after_patches = Some(recon_hook::Xyb {
-                    x: planes[0].clone(),
-                    y: planes[1].clone(),
-                    b: planes[2].clone(),
-                });
-            }
-
-            if let Some(sd) = splines_data {
-                super::splines::add_splines(&mut planes, padded_width, width, height, sd);
-            }
-            #[cfg(feature = "__internal_recon_hook")]
-            if capture_steps && splines_data.is_some() {
-                step_after_splines = Some(recon_hook::Xyb {
-                    x: planes[0].clone(),
-                    y: planes[1].clone(),
-                    b: planes[2].clone(),
-                });
-            }
-
-            #[cfg(feature = "__internal_recon_hook")]
-            let pending_steps = if capture_steps {
-                let steps = recon_hook::StepXyb {
-                    padded_width,
-                    padded_height,
-                    width,
-                    height,
-                    after_recon_xyb: step_after_recon.expect("after_recon_xyb always populated"),
-                    after_gab: step_after_gab,
-                    after_epf: step_after_epf,
-                    after_patches: step_after_patches,
-                    after_splines: step_after_splines,
-                };
-                if dc_retry {
-                    Some(steps)
-                } else {
-                    recon_hook::store_steps(steps);
-                    None
-                }
-            } else {
-                None
-            };
-
-            // Step 4: Convert reconstructed XYB to planar linear RGB
-            xyb_to_linear_rgb_planar(
-                &planes[0],
-                &planes[1],
-                &planes[2],
+                sharpness,
                 recon_r,
                 recon_g,
                 recon_b,
-                padded_pixels,
-            );
-            super::reconstruct::normalize_metric_rgb(
-                [recon_r, recon_g, recon_b],
-                width,
-                height,
-                padded_width,
-                self.intensity_target,
-            );
+                #[cfg(feature = "__internal_recon_hook")]
+                (iter == iters && recon_hook::steps_capture_enabled()),
+            )?;
 
             // W45-RECON per-iter probe (2026-09-22): dump recon stats for
             // EVERY iter when JXL_RECON_ALL_ITERS=1 — the iter-1 score
@@ -2998,66 +3026,24 @@ impl VarDctEncoder {
             // bitstream (jxl-rs / jxl-oxide). Comparing the two pinpoints the bug.
             // See memory/quality_drift_investigation_2026-05-15.md.
             #[cfg(feature = "__internal_recon_hook")]
-            let pending_recon = if iter == iters && recon_hook::capture_enabled() {
-                let mut cropped_r = alloc::vec![0.0f32; width * height];
-                let mut cropped_g = alloc::vec![0.0f32; width * height];
-                let mut cropped_b = alloc::vec![0.0f32; width * height];
-                for y in 0..height {
-                    let dst = y * width;
-                    let src = y * padded_width;
-                    cropped_r[dst..dst + width].copy_from_slice(&recon_r[src..src + width]);
-                    cropped_g[dst..dst + width].copy_from_slice(&recon_g[src..src + width]);
-                    cropped_b[dst..dst + width].copy_from_slice(&recon_b[src..src + width]);
-                }
-                // Snapshot per-block strategy + per-tile CfL for chunk-2's
-                // diff-map correlation. These are cheap (a few bytes per block,
-                // 2 i8 per tile) and only allocated when capture is enabled.
-                let nblocks = xsize_blocks * ysize_blocks;
-                let mut raw_strategy_v = alloc::vec![0u8; nblocks];
-                let mut is_first_block = alloc::vec![false; nblocks];
-                for by in 0..ysize_blocks {
-                    for bx in 0..xsize_blocks {
-                        let idx = by * xsize_blocks + bx;
-                        raw_strategy_v[idx] = ac_strategy.raw_strategy(bx, by);
-                        is_first_block[idx] = ac_strategy.is_first(bx, by);
-                    }
-                }
-                let captured = recon_hook::InternalRecon {
+            if iter == iters && recon_hook::capture_enabled() {
+                recon_hook::store(build_internal_recon(
                     width,
                     height,
-                    r: cropped_r,
-                    g: cropped_g,
-                    b: cropped_b,
+                    padded_width,
+                    recon_r,
+                    recon_g,
+                    recon_b,
                     iter,
                     iters,
                     xsize_blocks,
                     ysize_blocks,
-                    raw_strategy: raw_strategy_v,
-                    is_first_block,
-                    quant_field_u8: quant_field.to_vec(),
-                    xsize_tiles: cfl_map.xsize_tiles,
-                    ysize_tiles: cfl_map.ysize_tiles,
-                    cfl_ytox: cfl_map.ytox.clone(),
-                    cfl_ytob: cfl_map.ytob.clone(),
-                    // W44-112: capture final-iter `current_params` so the
-                    // discriminator can compare them against production's
-                    // `params` (`ProductionQf`). Per code inspection these
-                    // should be byte-identical when `final_params` is recomputed
-                    // from the same `quant_field_float` post-loop — surface them
-                    // anyway so a mismatch is a loud regression.
-                    final_global_scale: current_params.global_scale,
-                    final_scale: current_params.scale,
-                    final_inv_scale: current_params.inv_scale,
-                };
-                if dc_retry {
-                    Some(captured)
-                } else {
-                    recon_hook::store(captured);
-                    None
-                }
-            } else {
-                None
-            };
+                    ac_strategy,
+                    quant_field,
+                    cfl_map,
+                    &current_params,
+                ));
+            }
 
             // Step 5: Perceptual comparison.
             //
@@ -3197,9 +3183,6 @@ impl VarDctEncoder {
                         if bref.strict_failures() || matches!(e, crate::error::Error::Cancelled) {
                             return Err(e);
                         }
-                        if dc_retry {
-                            break;
-                        }
                         let mean_qf = mean_qf_float(quant_field_float);
                         return Ok(SeedOutcome {
                             params: current_params,
@@ -3213,35 +3196,6 @@ impl VarDctEncoder {
                 };
                 result.score
             };
-
-            if dc_retry {
-                let accepted = iter_score.is_finite()
-                    && iter_score < last_score
-                    && (iter_score <= accept_bound || iter_score <= last_score * 0.90);
-                debug_rect!(
-                    "bfly/terminal_dc",
-                    0,
-                    0,
-                    width,
-                    height,
-                    "quant_dc={} stock={last_score:.6} retry={iter_score:.6} accepted={accepted}",
-                    current_params.quant_dc
-                );
-                if accepted {
-                    #[cfg(feature = "__internal_recon_hook")]
-                    {
-                        if let Some(steps) = pending_steps {
-                            recon_hook::store_steps(steps);
-                        }
-                        if let Some(captured) = pending_recon {
-                            recon_hook::store(captured);
-                        }
-                    }
-                    selected_params = Some(current_params);
-                    last_score = iter_score;
-                }
-                break;
-            }
 
             // Record metric score for the picker (rewritten every iter;
             // the value at loop exit is what the picker compares against the
@@ -3599,24 +3553,15 @@ impl VarDctEncoder {
                 });
             }
 
-            // Discrete DC lattice phase-aliasing can push saturated flat regions
-            // sharply over target. When the terminal score overshoots, prescreen
-            // adjacent quant_dc (±1) against float_dc on the peak-error blocks and
-            // verify at most one winning candidate.
             if iter == iters {
-                if retry_terminal_dc
-                    && iter_score > accept_bound
-                    && let Some(cand_qdc) = pick_terminal_dc_candidate(
+                if retry_terminal_dc && last_score.is_finite() && last_score > accept_bound {
+                    terminal_dc_cand = pick_terminal_dc_candidate(
                         &transform_out.float_dc,
                         tile_dist,
                         &current_params,
-                    )
-                {
-                    current_params.quant_dc = cand_qdc;
-                    current_params.scale_dc = current_params.quant_dc as f32 * current_params.scale;
-                    retry_params = Some(current_params);
-                    continue;
+                    );
                 }
+                terminal_params = Some(current_params);
                 break;
             }
             // Iterations 0 and 1 have their own rules (good-block
@@ -3678,8 +3623,19 @@ impl VarDctEncoder {
                 if let Some(s) = stop {
                     s.check().map_err(|_| crate::error::Error::Cancelled)?;
                 }
+                let dc_cand = (retry_terminal_dc
+                    && (iter_was_map_only
+                        || (last_score.is_finite() && last_score > accept_bound)))
+                    .then(|| {
+                        pick_terminal_dc_candidate(
+                            &transform_out.float_dc,
+                            tile_dist,
+                            &current_params,
+                        )
+                    })
+                    .flatten();
                 if iter_was_map_only
-                    && multi_seed
+                    && (multi_seed || dc_cand.is_some())
                     && let Some(bref) = backend.as_deref_mut()
                 {
                     let stop_ref: &dyn enough::Stop = stop.unwrap_or(&enough::Unstoppable);
@@ -3707,18 +3663,149 @@ impl VarDctEncoder {
                         }
                     }
                 }
+                if last_score.is_finite() && last_score > accept_bound {
+                    terminal_dc_cand = dc_cand;
+                }
+                terminal_params = Some(current_params);
                 break;
             }
         }
 
         // Compute the converged final params from the seed loop's exit
-        // state. We do this BEFORE the Phase 8d tighten pass so that
-        // both the pass-skipped branch AND the pass-active branch share
-        // the same `final_params` derivation — and so the tighten pass
-        // can PIN these params across probes (see Phase 8d design note
-        // below).
-        let final_params =
-            selected_params.unwrap_or_else(|| initial_params.with_quant_field(quant_field_float));
+        // state. We do this BEFORE the post-loop DC verification and Phase 8d
+        // tighten pass so both normal (`iter == iters`) and `fixpoint_stop`
+        // exits share identical post-loop semantics.
+        let mut final_params =
+            terminal_params.unwrap_or_else(|| initial_params.with_quant_field(quant_field_float));
+
+        // Post-loop DC phase-aliasing verification (≤ 1 pass, zero AC re-DCT).
+        // Runs identically whether the AC loop ended at `iter == iters` or via
+        // `fixpoint_stop`, preserving bit-exact fixed-point stop parity.
+        if let Some(cand_qdc) = terminal_dc_cand
+            && let Some(bref) = backend.as_mut()
+        {
+            if let Some(s) = stop {
+                s.check().map_err(|_| crate::error::Error::Cancelled)?;
+            }
+            let mut cand_params = final_params.clone();
+            cand_params.quant_dc = cand_qdc;
+            cand_params.scale_dc = cand_qdc as f32 * cand_params.scale;
+
+            super::quantize_wp::requantize_dc_from_float(
+                &mut transform_out.quant_dc,
+                &transform_out.float_dc,
+                xsize_blocks,
+                ysize_blocks,
+                &cand_params,
+            );
+            if use_chroma_prices {
+                super::quantize_wp::price_chroma_dc_group(
+                    &mut transform_out.quant_dc,
+                    &transform_out.float_dc,
+                    xsize_blocks,
+                    ysize_blocks,
+                    cand_params.inv_dc_quant,
+                    cand_params.dc_cfl_factors(),
+                    cand_params.scale_dc,
+                    cand_params.extra_dc_precision,
+                );
+            }
+            let mut cand_planes = reconstruct_to_linear(
+                transform_out,
+                &cand_params,
+                quant_field,
+                sharpness,
+                recon_r,
+                recon_g,
+                recon_b,
+                #[cfg(feature = "__internal_recon_hook")]
+                false,
+            )?;
+            let stop_ref: &dyn enough::Stop = stop.unwrap_or(&enough::Unstoppable);
+            let compare_res = bref
+                .compare_into_tiles(
+                    recon_r,
+                    recon_g,
+                    recon_b,
+                    padded_width,
+                    width,
+                    height,
+                    ac_strategy,
+                    &mut cand_planes[0][..num_blocks],
+                    stop_ref,
+                    false,
+                )
+                .unwrap_or_else(|| {
+                    bref.compare_with_stop(
+                        recon_r,
+                        recon_g,
+                        recon_b,
+                        padded_width,
+                        width,
+                        height,
+                        &mut diffmap_vec,
+                        stop_ref,
+                    )
+                });
+            match compare_res {
+                Ok(res) => {
+                    let retry_score = res.score;
+                    let accepted = retry_score.is_finite()
+                        && retry_score < last_score
+                        && (retry_score <= accept_bound || retry_score <= last_score * 0.90);
+                    debug_rect!(
+                        "bfly/terminal_dc",
+                        0,
+                        0,
+                        width,
+                        height,
+                        "quant_dc={} stock={last_score:.6} retry={retry_score:.6} accepted={accepted}",
+                        cand_params.quant_dc
+                    );
+                    if accepted {
+                        #[cfg(feature = "__internal_recon_hook")]
+                        {
+                            if recon_hook::steps_capture_enabled() {
+                                let _ = reconstruct_to_linear(
+                                    transform_out,
+                                    &cand_params,
+                                    quant_field,
+                                    sharpness,
+                                    recon_r,
+                                    recon_g,
+                                    recon_b,
+                                    true,
+                                )?;
+                            }
+                            if recon_hook::capture_enabled() {
+                                recon_hook::store(build_internal_recon(
+                                    width,
+                                    height,
+                                    padded_width,
+                                    recon_r,
+                                    recon_g,
+                                    recon_b,
+                                    iters,
+                                    iters,
+                                    xsize_blocks,
+                                    ysize_blocks,
+                                    ac_strategy,
+                                    quant_field,
+                                    cfl_map,
+                                    &cand_params,
+                                ));
+                            }
+                        }
+                        final_params = cand_params;
+                        last_score = retry_score;
+                    }
+                }
+                Err(e) if bref.strict_failures() || matches!(e, crate::error::Error::Cancelled) => {
+                    return Err(e);
+                }
+                Err(_) => {}
+            }
+        }
 
         // cvvdp-fork Phase 8d (2026-05-25): post-convergence bytes-tighten
         // exit pass (Variant 1 batched single-probe per RFC §3.3
@@ -5610,6 +5697,41 @@ mod tuning_tests {
             pick_terminal_dc_candidate(&float_dc, &tile_dist, &params),
             Some(21),
             "pink witness at GS=1527 qdc=20 should prefer finer qdc=21"
+        );
+
+        // Minimal perturbation: at GS=1018 qdc=26 (d=4.35), -1 (qdc=25) already
+        // clears the 20% drop, so ±1 must win without stepping to ±2 (qdc=28).
+        params.global_scale = 1018;
+        params.scale = 1018.0 / 65536.0;
+        params.inv_scale = 1.0 / params.scale;
+        params.quant_dc = 26;
+        params.scale_dc = params.quant_dc as f32 * params.scale;
+        assert_eq!(
+            pick_terminal_dc_candidate(&float_dc, &tile_dist, &params),
+            Some(25),
+            "when ±1 clears the drop threshold, keep minimal ±1 perturbation"
+        );
+
+        // Beat-zone fallback: at scale = 1/32 and fy = 10.02 / 16 (fx = 0,
+        // fb = fy so X and B have zero CfL residual), qdc = 25 lands at
+        // 250.50 (half-step). Both ±1 stay in the beat zone (ratio 0.852 for
+        // +1 and 1.000 for -1, both >= 0.80), so fallback must pick +2 (27,
+        // ratio 0.726 < 0.80).
+        params.global_scale = 2048;
+        params.scale = 2048.0 / 65536.0;
+        params.inv_scale = 1.0 / params.scale;
+        params.quant_dc = 25;
+        params.scale_dc = params.quant_dc as f32 * params.scale;
+        let beat_dc = [
+            alloc::vec![0.0f32; 4],
+            alloc::vec![0.626_25f32; 4],
+            alloc::vec![0.626_25f32; 4],
+        ];
+        let beat_td = alloc::vec![3.25f32; 4];
+        assert_eq!(
+            pick_terminal_dc_candidate(&beat_dc, &beat_td, &params),
+            Some(27),
+            "beat-zone witness should fall back to +2 (qdc=27) when ±1 misses 20% drop"
         );
 
         // Exact DC multiples have zero DC error — prescreen must not trigger.
