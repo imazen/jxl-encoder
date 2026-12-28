@@ -794,7 +794,7 @@ pub fn write_entropy_code(code: &EntropyCode, writer: &mut BitWriter) -> Result<
 }
 
 /// Write a single prefix code from depth/bits slices (arbitrary alphabet size).
-fn write_prefix_code_from_slices(
+pub(super) fn write_prefix_code_from_slices(
     depths: &[u8],
     _bits: &[u16],
     writer: &mut BitWriter,
