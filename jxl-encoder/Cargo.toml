@@ -59,7 +59,7 @@ brotli = { version = "9.0.0", default-features = false, features = ["std"], opti
 # so callers that don't ship YCbCr paths don't pull the extra binary.
 zenyuv = { version = "0.1.3", default-features = false, optional = true }
 # Optional zenpsy-api perceptual metric contract (feature `psy-loop`).
-zenpsy-api = { version = "0.1.2", default-features = false, optional = true }
+zenpsy-api = { version = "0.1.3", default-features = false, optional = true }
 # Pure-Rust SIMD saliency, person-matte, and face-landmark detector (feature `saliency`).
 zensally = { version = "0.2.0", default-features = false, optional = true }
 zensally-micro = { version = "0.2.0", default-features = false, features = ["std", "analyzer_v2"], optional = true }

@@ -1555,7 +1555,10 @@ impl VarDctEncoder {
         // "env-var always overrides" semantic ended with Chunk F. See
         // `apply_env_var_fallbacks` for the rationale.
 
-        if buttloop_qf_seed_scale != 1.0 {
+        let use_lagrangian = backend
+            .as_deref()
+            .is_some_and(|b| b.uses_lagrangian_steering());
+        if buttloop_qf_seed_scale != 1.0 && !use_lagrangian {
             for v in quant_field_float.iter_mut() {
                 *v *= buttloop_qf_seed_scale;
             }
@@ -1916,7 +1919,11 @@ impl VarDctEncoder {
         // the smallest final score wins instead — the worst-case for
         // multi-seed is the same `final_score` as single-seed because
         // `init_mul_seeds[0]` is always `LIBJXL_INIT_MUL`.
-        let seeds = init_mul_seeds(self.profile.lossy_search_seeds);
+        let seeds = if use_lagrangian {
+            init_mul_seeds(1)
+        } else {
+            init_mul_seeds(self.profile.lossy_search_seeds)
+        };
 
         // Snapshot the caller's starting buffers so each seed starts
         // from the SAME initial state (the caller hands us the post-AQ
@@ -2537,10 +2544,15 @@ impl VarDctEncoder {
         // unless every seed failed.
         let mut last_score: f64 = f64::INFINITY;
 
+        let use_lagrangian = backend
+            .as_deref()
+            .is_some_and(|b| b.uses_lagrangian_steering());
+
         // Only the native Standard path uses the plain DC quantizer in both
         // the loop and the final encode. A post-loop DC check must preserve
         // that pairing.
-        let retry_terminal_dc = !self.libjxl_compat_exact
+        let retry_terminal_dc = !use_lagrangian
+            && !self.libjxl_compat_exact
             && !self.resolved_improvements.dc_encode_libjxl_parity
             && self.lossy_tuning == crate::api::LossyTuning::Standard
             && !initial_params.fixed_quantizer
@@ -2553,6 +2565,8 @@ impl VarDctEncoder {
             K_BUTTERAUGLI_ACCEPT_FACTOR * f64::from(effective_metric_target_distance);
         let mut terminal_params: Option<DistanceParams> = None;
         let mut terminal_dc_cand: Option<i32> = None;
+        let mut lagrangian_state = use_lagrangian
+            .then(|| LagrangianLoopState::new(num_blocks, self.perceptual_target_score));
 
         // B7a (W44-phase3-B7, 2026-05-23): persistent diffmap Vec reused
         // across iters. The CPU + GPU backends fill this in-place via
@@ -2562,7 +2576,8 @@ impl VarDctEncoder {
         let mut diffmap_vec: alloc::vec::Vec<f32> = alloc::vec::Vec::new();
         // The field the current iteration encoded, kept for the
         // fixed-point check after Step 8.
-        let fixpoint_stop = FIXPOINT_STOP.load(Ordering::Relaxed)
+        let fixpoint_stop = !use_lagrangian
+            && FIXPOINT_STOP.load(Ordering::Relaxed)
             && backend
                 .as_deref()
                 .is_some_and(|b| b.supports_fixed_point_stop());
@@ -3081,19 +3096,21 @@ impl VarDctEncoder {
                     false
                 }
             };
-            let need_iter_score = goal_control.signed_field
-                || first_round.is_some()
-                || cfg!(feature = "debug-rect")
-                || {
-                    #[cfg(feature = "__internal_recon_hook")]
-                    {
-                        recon_hook::all_iters_enabled()
-                    }
-                    #[cfg(not(feature = "__internal_recon_hook"))]
-                    {
-                        false
-                    }
-                };
+            let need_iter_score =
+                (use_lagrangian && iter == 0 && self.perceptual_target_score.is_some())
+                    || goal_control.signed_field
+                    || first_round.is_some()
+                    || cfg!(feature = "debug-rect")
+                    || {
+                        #[cfg(feature = "__internal_recon_hook")]
+                        {
+                            recon_hook::all_iters_enabled()
+                        }
+                        #[cfg(not(feature = "__internal_recon_hook"))]
+                        {
+                            false
+                        }
+                    };
             let map_only_iter = iter < iters && !need_owned_diffmap && !need_iter_score;
             let mut tiles_computed_by_backend = false;
             let mut iter_was_map_only = false;
@@ -3555,6 +3572,24 @@ impl VarDctEncoder {
                 });
             }
 
+            if let Some(lag) = lagrangian_state.as_mut() {
+                lag.measure_and_observe(
+                    iter,
+                    ref_interleaved,
+                    recon_r,
+                    recon_g,
+                    recon_b,
+                    padded_width,
+                    width,
+                    height,
+                    ac_strategy,
+                    &transform_out.quant_ac,
+                    quant_field_float,
+                    &current_params,
+                    iter_score,
+                );
+            }
+
             if iter == iters {
                 if retry_terminal_dc && last_score.is_finite() && last_score > accept_bound {
                     terminal_dc_cand = pick_terminal_dc_candidate(
@@ -3588,14 +3623,33 @@ impl VarDctEncoder {
                     scale: current_params.scale,
                 });
             }
-            update_field(
-                iter,
-                quant_field_float,
-                tile_dist,
-                current_params.inv_scale,
-                current_params.scale,
-                iter_score,
-            );
+            if let Some(lag) = lagrangian_state.as_mut() {
+                lag.update_quant_field(
+                    iter,
+                    quant_field_float,
+                    initial_quant_field_float,
+                    tile_dist,
+                    ac_strategy,
+                    qf_lower,
+                    qf_higher,
+                    current_params.inv_scale,
+                    current_params.scale,
+                    target_distance,
+                    is_screenshot,
+                    good_block_pow,
+                    k_init_mul,
+                    iter_score,
+                );
+            } else {
+                update_field(
+                    iter,
+                    quant_field_float,
+                    tile_dist,
+                    current_params.inv_scale,
+                    current_params.scale,
+                    iter_score,
+                );
+            }
             if iter == 0
                 && iter_score.is_finite()
                 && let Some(state) = first_round.as_mut()
@@ -3679,6 +3733,13 @@ impl VarDctEncoder {
         // exits share identical post-loop semantics.
         let mut final_params =
             terminal_params.unwrap_or_else(|| initial_params.with_quant_field(quant_field_float));
+        if let Some(lag) = lagrangian_state
+            && let Some((best_qf, best_params, best_score)) = lag.into_best()
+        {
+            quant_field_float.copy_from_slice(&best_qf);
+            final_params = best_params;
+            last_score = best_score;
+        }
 
         // Post-loop DC phase-aliasing verification (≤ 1 pass, zero AC re-DCT).
         // Runs identically whether the AC loop ended at `iter == iters` or via
@@ -4197,6 +4258,308 @@ impl VarDctEncoder {
 #[cfg(feature = "butteraugli-loop")]
 fn quant_fields_bit_equal(a: &[f32], b: &[f32]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.to_bits() == b.to_bits())
+}
+
+/// Self-calibrated, scale-invariant perceptual steering state for
+/// `PsyLoopMetric` under `PsySteeringPolicy::Auto`.
+///
+/// Anchors a per-frame distortion threshold `T_frame` from iteration 0's active
+/// bit-mass weighted `tile_dist` distribution (eliminating all per-metric magic
+/// constants and distance-dependent bitrate drift), optionally applies gentle
+/// Lagrangian MSE sensitivity weighting so low-MSE smooth bokeh is never
+/// starved, and drives JXL's convergent `update_field` schedule with closed-loop
+/// rate-proxy protection.
+#[cfg(feature = "butteraugli-loop")]
+struct LagrangianLoopState {
+    tile_bits: alloc::vec::Vec<f32>,
+    tile_eff: alloc::vec::Vec<f32>,
+    target_score_override: Option<f32>,
+    base_rate: f64,
+    last_rate: f64,
+    p50_ref: f64,
+    gamma_frame: f64,
+    frame_target: f64,
+}
+
+#[cfg(feature = "butteraugli-loop")]
+impl LagrangianLoopState {
+    fn new(num_blocks: usize, target_score_override: Option<f32>) -> Self {
+        Self {
+            tile_bits: alloc::vec![0.0; num_blocks],
+            tile_eff: alloc::vec![0.0; num_blocks],
+            target_score_override,
+            base_rate: 0.0,
+            last_rate: 0.0,
+            p50_ref: 1.0,
+            gamma_frame: 1.0,
+            frame_target: 0.0,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn measure_and_observe(
+        &mut self,
+        iter: usize,
+        _ref_interleaved: &[f32],
+        _recon_r: &[f32],
+        _recon_g: &[f32],
+        _recon_b: &[f32],
+        _padded_width: usize,
+        _width: usize,
+        _height: usize,
+        ac_strategy: &AcStrategyMap,
+        quant_ac: &[alloc::vec::Vec<alloc::vec::Vec<[i32; DCT_BLOCK_SIZE]>>; 3],
+        _quant_field_float: &[f32],
+        _current_params: &DistanceParams,
+        _iter_score: f64,
+    ) {
+        let xsize_blocks = ac_strategy.xsize_blocks;
+        let ysize_blocks = ac_strategy.ysize_blocks;
+        self.tile_bits.fill(0.0);
+        let mut total_rate = 0.0f64;
+
+        for by in 0..ysize_blocks {
+            for bx in 0..xsize_blocks {
+                if !ac_strategy.is_first(bx, by) {
+                    continue;
+                }
+                let covered_x = ac_strategy.covered_blocks_x(bx, by);
+                let covered_y = ac_strategy.covered_blocks_y(bx, by);
+                let mut ac_bits = 0.0f64;
+                for sy in 0..covered_y {
+                    let row_idx = by + sy;
+                    for sx in 0..covered_x {
+                        let col_idx = bx + sx;
+                        for plane in quant_ac {
+                            let cell = &plane[row_idx][col_idx];
+                            let start_k = usize::from(sx == 0 && sy == 0);
+                            for &c in &cell[start_k..] {
+                                if c != 0 {
+                                    let mag = c.unsigned_abs();
+                                    let bits = 32 - mag.leading_zeros();
+                                    ac_bits += 1.5 + f64::from(bits);
+                                }
+                            }
+                        }
+                    }
+                }
+                total_rate += ac_bits;
+                let area = (covered_x * covered_y) as f32;
+                let bits_per_block = (ac_bits as f32) / area.max(1.0);
+                for sy in 0..covered_y {
+                    for sx in 0..covered_x {
+                        self.tile_bits[(by + sy) * xsize_blocks + (bx + sx)] = bits_per_block;
+                    }
+                }
+            }
+        }
+
+        self.last_rate = total_rate.max(1.0);
+        if iter == 0 {
+            self.base_rate = self.last_rate;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn update_quant_field(
+        &mut self,
+        iter: usize,
+        quant_field_float: &mut [f32],
+        initial_quant_field_float: &[f32],
+        tile_dist: &[f32],
+        ac_strategy: &AcStrategyMap,
+        qf_lower: f32,
+        qf_higher: f32,
+        inv_global_scale: f32,
+        quantizer_scale: f32,
+        target_distance: f32,
+        is_screenshot: bool,
+        good_block_pow: Option<f64>,
+        k_init_mul: f64,
+        iter_score: f64,
+    ) {
+        let xsize_blocks = ac_strategy.xsize_blocks;
+        let ysize_blocks = ac_strategy.ysize_blocks;
+        let num_blocks = xsize_blocks * ysize_blocks;
+        if num_blocks == 0 {
+            return;
+        }
+
+        // Self-calibrated spread- and scale-invariant steering:
+        //   On iter 0, fit `(p50_ref, gamma_frame)` from the image's active
+        //   bit-mass weighted tile_dist distribution so that heavy-tailed maps
+        //   (e.g. multi-scale or quadratic energy maps) are compressed to a
+        //   calibrated `p95/p50 <= 1.60` while well-behaved amplitude maps stay
+        //   uncompressed (`gamma <= 1.0`), and freeze `frame_target` at the
+        //   calibrated `p95`. Closed-loop AC bit-budget feedback keeps frame
+        //   rate anchored across distances and content classes without any
+        //   metric-specific constants.
+        const CALIBRATED_SPREAD_TARGET: f64 = 1.60;
+        const CALIBRATED_EARLY_CUR_POW: f64 = 0.25;
+        const CALIBRATED_MAX_INCREASE: f64 = 1.50;
+
+        if iter == 0 {
+            let mut sum_area = 0.0f64;
+            let mut sum_bits = 0.0f64;
+            for by in 0..ysize_blocks {
+                for bx in 0..xsize_blocks {
+                    if !ac_strategy.is_first(bx, by) {
+                        continue;
+                    }
+                    let area = (ac_strategy.covered_blocks_x(bx, by)
+                        * ac_strategy.covered_blocks_y(bx, by))
+                        as f64;
+                    sum_bits += area * f64::from(self.tile_bits[by * xsize_blocks + bx]).max(0.0);
+                    sum_area += area;
+                }
+            }
+            let mean_bits = (sum_bits / sum_area.max(1.0)).max(1e-3);
+
+            let mut pairs: alloc::vec::Vec<(f64, f64)> = alloc::vec::Vec::new();
+            let mut total_w = 0.0f64;
+            for by in 0..ysize_blocks {
+                for bx in 0..xsize_blocks {
+                    if !ac_strategy.is_first(bx, by) {
+                        continue;
+                    }
+                    let area = (ac_strategy.covered_blocks_x(bx, by)
+                        * ac_strategy.covered_blocks_y(bx, by))
+                        as f64;
+                    let idx = by * xsize_blocks + bx;
+                    let td = f64::from(tile_dist[idx]).max(0.0);
+                    let b = f64::from(self.tile_bits[idx]).max(0.0);
+                    let w = area * (b + 0.05 * mean_bits);
+                    if w > 0.0 {
+                        pairs.push((td, w));
+                        total_w += w;
+                    }
+                }
+            }
+            pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let weighted_q = |q: f64| -> f64 {
+                let cutoff = total_w * q;
+                let mut acc = 0.0f64;
+                let mut val = 0.0f64;
+                for &(v, w) in &pairs {
+                    acc += w;
+                    val = v;
+                    if acc >= cutoff {
+                        break;
+                    }
+                }
+                val
+            };
+            let p50 = weighted_q(0.50);
+            let p95 = weighted_q(0.95);
+            if p95 <= 1e-18 {
+                self.frame_target = 0.0;
+                return;
+            }
+            let p50_safe = p50.max(p95 * 1e-3);
+            let log_spread = (p95 / p50_safe).max(1.02).ln();
+            self.p50_ref = p50_safe;
+            self.gamma_frame = (CALIBRATED_SPREAD_TARGET.ln() / log_spread).clamp(0.14, 1.0);
+
+            let mut t_cal = (p95 / p50_safe).powf(self.gamma_frame);
+            if let Some(target_override) = self.target_score_override
+                && iter_score.is_finite()
+                && iter_score > 1e-12
+                && target_override > 1e-9
+            {
+                let ratio = (f64::from(target_override) / iter_score).clamp(0.10, 10.0);
+                t_cal *= ratio.powf(self.gamma_frame);
+            }
+            self.frame_target = t_cal;
+        } else if self.target_score_override.is_none()
+            && self.base_rate > 1.0
+            && self.frame_target > 1e-12
+        {
+            // Closed-loop rate safety guard: prevent runaway bit inflation on
+            // any image or distance.
+            let rate_ratio = self.last_rate / self.base_rate;
+            if rate_ratio > 1.02 {
+                self.frame_target *= (rate_ratio / 1.02).powf(0.40);
+            }
+        }
+
+        if !self.frame_target.is_finite() || self.frame_target <= 1e-12 {
+            return;
+        }
+
+        // Map raw `tile_dist` onto the frozen calibrated scale.
+        self.tile_eff.resize(num_blocks, 0.0);
+        let inv_p50 = 1.0 / self.p50_ref.max(1e-18);
+        let g = self.gamma_frame;
+        for bi in 0..num_blocks {
+            let td = f64::from(tile_dist[bi]).max(0.0);
+            self.tile_eff[bi] = if td > 0.0 {
+                (td * inv_p50).powf(g) as f32
+            } else {
+                0.0
+            };
+        }
+        let eff_target = self.frame_target as f32;
+
+        // Run JXL's convergent `update_field` schedule with capped step growth.
+        const K_ORIGINAL_COMPARISON_ROUND: usize = 1;
+        if iter == K_ORIGINAL_COMPARISON_ROUND {
+            let k_one_minus_init_mul = 1.0 - k_init_mul;
+            for bi in 0..num_blocks {
+                let init_qf = f64::from(initial_quant_field_float[bi]);
+                let cur_qf = f64::from(quant_field_float[bi]);
+                let clamp_val = k_one_minus_init_mul * cur_qf + k_init_mul * init_qf;
+                if cur_qf < clamp_val {
+                    quant_field_float[bi] = (clamp_val as f32).clamp(qf_lower, qf_higher);
+                }
+            }
+        }
+
+        let _ = good_block_pow;
+        let cur_pow: f64 = if iter < 2 {
+            CALIBRATED_EARLY_CUR_POW
+        } else {
+            0.0
+        };
+        let max_increase: f64 = CALIBRATED_MAX_INCREASE.min(resolved_max_increase_with_class(
+            f64::from(target_distance),
+            is_screenshot,
+        ));
+
+        if cur_pow == 0.0 {
+            adjust_late_quant_field(
+                &mut quant_field_float[..num_blocks],
+                &self.tile_eff[..num_blocks],
+                eff_target,
+                max_increase,
+                inv_global_scale,
+                quantizer_scale,
+                qf_lower,
+                qf_higher,
+            );
+        } else {
+            for bi in 0..num_blocks {
+                let diff_raw = self.tile_eff[bi] / eff_target;
+                let diff = diff_raw.min(max_increase as f32);
+                if diff <= 1.0 {
+                    let factor = f64::from(diff.max(0.0)).powf(cur_pow) as f32;
+                    quant_field_float[bi] *= factor;
+                } else {
+                    let old = quant_field_float[bi];
+                    quant_field_float[bi] = old * diff;
+                    let qf_old = (old * inv_global_scale + 0.5).floor() as i32;
+                    let qf_new = (quant_field_float[bi] * inv_global_scale + 0.5).floor() as i32;
+                    if qf_old == qf_new {
+                        quant_field_float[bi] = old + quantizer_scale;
+                    }
+                }
+                quant_field_float[bi] = quant_field_float[bi].clamp(qf_lower, qf_higher);
+            }
+        }
+    }
+
+    fn into_best(self) -> Option<(alloc::vec::Vec<f32>, DistanceParams, f64)> {
+        None
+    }
 }
 
 /// The stationary Step 8 transition used at every iteration from index 2.

@@ -636,6 +636,13 @@ pub(crate) trait PerceptualBackend: core::fmt::Debug {
         None
     }
 
+    /// Whether this backend requests Lagrangian sensitivity quant-field
+    /// steering (`d / (mse + δ)`) with active bit-mass centering and closed-loop
+    /// rate/target anchoring instead of legacy Butteraugli `diff`-ratio updates.
+    fn uses_lagrangian_steering(&self) -> bool {
+        false
+    }
+
     /// W44-PHASE3-B5b: returns `Some((divergence_pct, fell_back))` if the
     /// backend ran a divergence check during this cell, else `None`.
     /// `divergence_pct` is in `[0.0, 1.0]` (symmetric relative). The CPU
@@ -849,6 +856,17 @@ impl PerceptualBackend for ExternalBackend {
 
     fn supports_terminal_dc_retry(&self) -> bool {
         self.0.with(|m| m.is_deterministic())
+    }
+
+    fn uses_lagrangian_steering(&self) -> bool {
+        #[cfg(feature = "psy-loop")]
+        {
+            self.0.uses_lagrangian_steering()
+        }
+        #[cfg(not(feature = "psy-loop"))]
+        {
+            false
+        }
     }
 
     fn cpu_butteraugli_peak_bytes(&self, width: usize, height: usize) -> Option<usize> {

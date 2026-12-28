@@ -114,19 +114,16 @@ with `w_blur > w_art` on textured blocks. External IQA metrics plugged into Role
 
 ### 3.1 Shipped Multi-Family Matrix (`jxl-encoder`)
 
-All five built-in `zenpsy-api` families work out-of-the-box under `PsyLoopMetric::new(metric)` (`Auto`) and `GroupJudge` (`new_auto` / `PsyRegionRanker`), while custom metrics supply calibrated `PowerLaw` parameters either via `MetricId` config metadata (`jxl.steering.*`) or explicit `PsyLoopMetric::with_policy(PsySteeringPolicy::PowerLaw { .. })` DI:
+All built-in and custom `zenpsy-api` metric families work out-of-the-box under `PsyLoopMetric::new(metric)` (`PsySteeringPolicy::Auto`) and `GroupJudge` (`PsyJudgeConfig` / `new_auto`). Under `PsySteeringPolicy::Auto`, Butteraugli-family metrics (`butteraugli` and default `margarine`) use direct distance-ratio steering, while all other metrics use **scale-free relative-map steering** (normalized per-tile error density around each frame's own mean, requiring no per-metric `(s, α, p)` or `jxl.steering.*` / `jxl.target.*` metadata). Callers who want fixed-scale calibration can still pass explicit `PsySteeringPolicy::PowerLaw { .. }`, `PsySteeringPolicy::RelativeToScore { .. }`, or `PsySteeringPolicy::Butteraugli` DI:
 
-| Family | Role 4 Score Key | Map Norm | Role 4 `(s, α, p)` | Role 4 Target `T(d)` | Role 5 Linear Key & Mode |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **`butteraugli`** | `"max"` | intensive | `(1.2, 1.0, 16)` | `d` | Native / `PrepareRegion` |
-| **`margarine`** | `"max"` | intensive | `(1.2, 1.0, 16)` | `d` | `"max"` (`PrepareRegion`) |
-| **`ssimulacra2`** | `"ssimulacra2.weighted_sum"` | auto `W·H` ext->int | `(1.15, 1.0, 4)` | `S^{-1}(target_ssim2(d))` | `"ssimulacra2.weighted_sum"` (`PatchSession`) |
-| **`ssimulacra2`** (fallback) | `"ssimulacra2"` | auto `W·H` ext->int | `(14.5, 0.628, 4)` | `100 - target_ssim2(d)` | `"ssimulacra2"` (`PatchSession`) |
-| **`cvvdp`** (`WebSdr80`) | `"cvvdp"` (`10 - JOD`) | intensive `D_px` | `(0.00288, 1.0, 16)` | `0.0029..0.3005` (`0.0724 @ d=2`) | `"cvvdp.distortion"` (`PatchSession`) |
-| **`cvvdp`** (`Phone`) | `"cvvdp"` (`10 - JOD`) | intensive `D_px` | `(0.00288, 1.0, 16)` | `0.0072..0.3146` (`0.0962 @ d=2`) | `"cvvdp.distortion"` (`PatchSession`) |
-| **`cvvdp`** (`Tv` / HDR) | `"cvvdp"` (`10 - JOD`) | intensive `D_px` | `(0.00288, 1.0, 16)` | `0.0517..0.5310` (`0.2483 @ d=2`) | `"cvvdp.distortion"` (`PatchSession`) |
-| **`zensim` / `zensim-a`** | primary loss | intensive | `sqrt` + `L_2` | `d` | Primary (`PatchSession`) |
-| **`custom-*`** (DI / `jxl.steering.*`) | primary loss | intensive map | Explicit `PowerLaw` DI | `d` or override | Primary (`PatchSession` / `PrepareRegion`) |
+| Family | Role 4 Score Key | Map Norm | Role 4 Default (`Auto`) | Role 5 Linear Key & Mode |
+| :--- | :--- | :--- | :--- | :--- |
+| **`butteraugli`** | `"max"` | intensive | Direct `d`-ratio `(1.2, 1.0, 16)` | Native / `PrepareRegion` |
+| **`margarine`** | `"max"` | intensive | Direct `d`-ratio `(1.2, 1.0, 16)` | `"max"` (`PrepareRegion`) |
+| **`ssimulacra2`** | `"ssimulacra2.weighted_sum"` / primary | auto `W·H` ext->int | Scale-free relative-map steering | `rdo_score()` (`"ssimulacra2.weighted_sum"`, `PatchSession`) |
+| **`cvvdp`** (SDR / HDR) | `"cvvdp"` (`10 - JOD`) | intensive `D_px` | Scale-free relative-map steering | `rdo_score()` (`"cvvdp.distortion"`, `PatchSession`) |
+| **`zensim` / `zensim-a`** | primary loss | intensive | Scale-free relative-map steering | `rdo_score()` (`PatchSession`) |
+| **`custom-*`** (any metric) | primary loss | intensive map | Scale-free relative-map steering (or explicit `PowerLaw` DI) | `rdo_score()` (`PatchSession` / `PrepareRegion`) |
 
 ### 3.2 Reproducible 3-Step Onboarding Protocol for Any New IQA Metric
 

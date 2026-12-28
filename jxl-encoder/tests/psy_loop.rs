@@ -1029,9 +1029,14 @@ fn psy_custom_wavelet_power_law_di_and_metadata_match() {
         ("subband-l8-v2", 85.0f32, 0.65f32, 8.0f32),
     ];
     for (variant, scale, exponent, block_p_norm) in cases {
-        let meta_metric = PsyLoopMetric::new(CustomWaveletMetric {
+        let auto_meta_metric = PsyLoopMetric::new(CustomWaveletMetric {
             variant,
             metadata: Some((scale, exponent, block_p_norm)),
+        })
+        .into_external();
+        let auto_plain_metric = PsyLoopMetric::new(CustomWaveletMetric {
+            variant,
+            metadata: None,
         })
         .into_external();
         let explicit_metric = PsyLoopMetric::new(CustomWaveletMetric {
@@ -1044,11 +1049,18 @@ fn psy_custom_wavelet_power_law_di_and_metadata_match() {
             block_p_norm,
         })
         .into_external();
-        let meta_bytes = LossyConfig::new(2.0)
+        let auto_meta_bytes = LossyConfig::new(2.0)
             .with_effort(7)
             .with_butteraugli_iters(2)
             .encode_request(w as u32, h as u32, PixelLayout::Rgb8)
-            .with_external_metric(&meta_metric)
+            .with_external_metric(&auto_meta_metric)
+            .encode(&px)
+            .unwrap();
+        let auto_plain_bytes = LossyConfig::new(2.0)
+            .with_effort(7)
+            .with_butteraugli_iters(2)
+            .encode_request(w as u32, h as u32, PixelLayout::Rgb8)
+            .with_external_metric(&auto_plain_metric)
             .encode(&px)
             .unwrap();
         let explicit_bytes = LossyConfig::new(2.0)
@@ -1059,10 +1071,11 @@ fn psy_custom_wavelet_power_law_di_and_metadata_match() {
             .encode(&px)
             .unwrap();
         assert_eq!(
-            meta_bytes, explicit_bytes,
-            "Metadata-driven PowerLaw must produce bit-identical bitstream to explicit PowerLaw DI for {variant}"
+            auto_meta_bytes, auto_plain_bytes,
+            "Auto calibrated steering must ignore legacy jxl.steering.* metadata hints for {variant}"
         );
         assert!(!explicit_bytes.is_empty());
+        assert!(!auto_meta_bytes.is_empty());
     }
 }
 

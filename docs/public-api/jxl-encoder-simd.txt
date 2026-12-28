@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: jxl-encoder-simd.txt 140 lines (supported surface) | jxl-encoder-simd.features.txt 0 added (features: avx512,std) | jxl-encoder-simd.internal.txt 8 lines (8 hidden + 0 excluded-feature)
+# files: jxl-encoder-simd.txt 140 lines (supported surface) | jxl-encoder-simd.features.txt 0 added (features: avx512,std) | jxl-encoder-simd.internal.txt 8 lines (9 hidden + 0 excluded-feature)
 
 ## summary
 #

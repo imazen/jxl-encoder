@@ -19,11 +19,12 @@ use alloc::{
     vec::Vec,
 };
 use zenpsy_api::{
-    self as psy, ErrorKind, EvalOpts, FrameView, MapView, MetricError, PrepareReference,
-    PreparedReference, WarmReference,
+    self as psy, ErrorKind, EvalOpts, FrameView, InputFormatPreference, MapView, MetricError,
+    PrepareReference, PreparedReference, WarmReference,
     zenpixels::{
-        ColorSpace, PlanarView, PlaneFormat, PlaneRole, PlaneView, Primaries as ZpPrimaries,
-        SampleStride, SampleType, SignalRange, Transfer as ZpTransfer,
+        ColorSpace, PixelView, PlanarView, PlaneFormat, PlaneRole, PlaneView,
+        Primaries as ZpPrimaries, SampleStride, SampleType, SignalRange, Transfer as ZpTransfer,
+        formats,
     },
 };
 
@@ -47,23 +48,13 @@ const ZENSIM_A_K_TILE_NORM: f32 = 0.90;
 #[non_exhaustive]
 pub enum PsySteeringPolicy {
     /// Inspect `Metric::id()` automatically:
-    /// - Any metric whose `MetricId::config()` declares valid finite
-    ///   `"jxl.steering.scale"` (`> 0`), `"jxl.steering.exponent"` (`> 0`), and
-    ///   `"jxl.steering.block_p_norm"` (`>= 1`) → metadata-driven [`Self::PowerLaw`]
-    ///   (takes priority over family defaults; optional `"jxl.target.scale"` +
-    ///   `"jxl.target.exponent"` configure `T(d) = scale * d^exponent`)
     /// - `"butteraugli"` → [`Self::Butteraugli`] (bit-identical to native butteraugli)
     /// - `"margarine"` (with default `"diffmap"`) → [`Self::Butteraugli`] (row-streamed
     ///   Butteraugli-lineage `d` scale)
-    /// - `"zensim"` / `"zensim-a"` / `"zensim-b"` → profile-calibrated [`Self::PowerLaw`]
-    ///   paired with `T_A(d)` / `T_B(d)` targets
-    /// - `"ssimulacra2"` (with default `"diffmap"`) → calibrated [`Self::PowerLaw`]
-    ///   paired with CID22 per-distance target (`"ssimulacra2.weighted_sum"` linear
-    ///   energy when advertised, else `"ssimulacra2"` deficit)
-    /// - `"cvvdp"` (with default `"diffmap"`) → calibrated [`Self::PowerLaw`]
-    ///   (`0.00288 * L16(D_px)`) paired with per-display CVVDP JOD-loss targets
-    /// - Any other ordered metric with finite `perfect()` → [`Self::RelativeToScore`]
-    ///   (or override directly with [`PsyLoopMetric::with_policy`] and [`Self::PowerLaw`])
+    /// - Any other ordered metric with finite `perfect()` → metric-agnostic
+    ///   spread-calibrated RMS amplitude steering with active bit-mass centering
+    ///   and closed-loop rate feedback (use [`PsyLoopMetric::with_policy`] with
+    ///   [`Self::PowerLaw`] or [`Self::RelativeToScore`] to opt into manual steering)
     #[default]
     Auto,
     /// Native butteraugli distance scale (`L16` per-block norm, `k_tile_norm = 1.2`,
@@ -104,6 +95,7 @@ pub enum PsySteeringPolicy {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ResolvedSteering {
     Butteraugli,
+    Lagrangian,
     ZensimA,
     RelativeToScore {
         tile_scale: f32,
@@ -125,7 +117,9 @@ pub struct PsyLoopMetric<M: PrepareReference> {
     map_key: Option<Cow<'static, str>>,
     policy: PsySteeringPolicy,
     color: ColorSpace,
+    is_sdr_srgb: bool,
     intensity_target: f32,
+    f32_scratch: Vec<f32>,
 }
 
 impl<M: PrepareReference> PsyLoopMetric<M> {
@@ -139,7 +133,9 @@ impl<M: PrepareReference> PsyLoopMetric<M> {
             map_key: None,
             policy: PsySteeringPolicy::Auto,
             color: ColorSpace::LINEAR_SRGB,
+            is_sdr_srgb: true,
             intensity_target: 80.0,
+            f32_scratch: Vec::new(),
         }
     }
 
@@ -249,68 +245,14 @@ impl<M: PrepareReference> PsyLoopMetric<M> {
             },
             PsySteeringPolicy::Auto => {
                 let id = self.metric.id();
-                if let Some(power_law) = Self::power_law_from_metric_id(&id) {
-                    return power_law;
-                }
                 let family = id.family();
                 if family.eq_ignore_ascii_case("butteraugli")
                     || (family.eq_ignore_ascii_case("margarine")
                         && self.is_default_diffmap_request())
                 {
-                    ResolvedSteering::Butteraugli
-                } else if Self::is_zensim_family(family) {
-                    if Self::is_zensim_profile_b(&id) {
-                        // Profile B diffmap -> T_B(d) = 11.820 * d^0.6569 units
-                        // (mask4+sqrt fit: 1363.80 * sqrt(x)^1.8078 = 1363.80 * x^0.9039).
-                        ResolvedSteering::PowerLaw {
-                            scale: 1363.80,
-                            exponent: 0.9039,
-                            block_p_norm: 2.0,
-                        }
-                    } else {
-                        // Profile A diffmap -> T_A(d) = 12.611 * d^0.6222 units.
-                        ResolvedSteering::PowerLaw {
-                            scale: 616.14,
-                            exponent: 0.4766,
-                            block_p_norm: 2.0,
-                        }
-                    }
-                } else if family.eq_ignore_ascii_case("ssimulacra2")
-                    && self.is_default_diffmap_request()
-                {
-                    if self.effective_score_key() == Some("ssimulacra2.weighted_sum") {
-                        // In fast-ssim2, Euler pixel shares satisfy `sum(diffmap) == weighted_sum`
-                        // (extensive) or `mean(diffmap) == weighted_sum` (intensive). Once
-                        // normalized by area `W * H` to intensive density, coarse scales (s=2..=4)
-                        // dominate 85% of weight, so L4(block) ~ 1.02 * mean(block). Scaling by
-                        // 1.15 compensates the AM-GM crest gap across heterogeneous blocks so
-                        // geometric-mean block updates and `accept_bound` equilibrate near `T`.
-                        ResolvedSteering::PowerLaw {
-                            scale: 1.15,
-                            exponent: 1.0,
-                            block_p_norm: 4.0,
-                        }
-                    } else {
-                        // Maps diffmap^0.628 onto 100 - SSIM2 deficit points.
-                        ResolvedSteering::PowerLaw {
-                            scale: 14.5,
-                            exponent: 0.628,
-                            block_p_norm: 4.0,
-                        }
-                    }
-                } else if family.eq_ignore_ascii_case("cvvdp")
-                    && self.is_default_diffmap_request()
-                    && self.score_key.as_deref() != Some("cvvdp.distortion")
-                {
-                    // Matches native CVVDP Phase 8c (0.018) * Phase 8g (0.16) = 0.00288 with L16.
-                    ResolvedSteering::PowerLaw {
-                        scale: 0.00288,
-                        exponent: 1.0,
-                        block_p_norm: 16.0,
-                    }
-                } else {
-                    ResolvedSteering::RelativeToScore { tile_scale: 1.0 }
+                    return ResolvedSteering::Butteraugli;
                 }
+                ResolvedSteering::Lagrangian
             }
         }
     }
@@ -341,25 +283,52 @@ impl<M: PrepareReference> PsyLoopMetric<M> {
         }
     }
 
-    fn power_law_from_metric_id(id: &psy::MetricId) -> Option<ResolvedSteering> {
-        let scale: f32 = id.config_value("jxl.steering.scale")?.parse().ok()?;
-        let exponent: f32 = id.config_value("jxl.steering.exponent")?.parse().ok()?;
-        let block_p_norm: f32 = id.config_value("jxl.steering.block_p_norm")?.parse().ok()?;
-        if scale.is_finite()
-            && scale > 0.0
-            && exponent.is_finite()
-            && exponent > 0.0
-            && block_p_norm.is_finite()
-            && block_p_norm >= 1.0
+    fn active_input_format(&self) -> InputFormatPreference {
+        // `preferred_input_format` is an optional SDR BT.709 speed hint.
+        // Honor `LinearRgbF32Packed` only for SDR linear BT.709 (matching
+        // `formats::RGBF32_LINEAR`). Keep `LinearRgbF32Planar` for wide-gamut,
+        // PQ/HLG HDR, and `SrgbU8Packed` requests so >8-bit SDR, HDR, and
+        // non-finite values are never clipped or quantized to 8-bit sRGB.
+        if self.is_sdr_srgb
+            && self.color == ColorSpace::LINEAR_SRGB
+            && self.metric.preferred_input_format() == InputFormatPreference::LinearRgbF32Packed
         {
-            Some(ResolvedSteering::PowerLaw {
-                scale,
-                exponent,
-                block_p_norm,
-            })
-        } else {
-            None
+            return InputFormatPreference::LinearRgbF32Packed;
         }
+        InputFormatPreference::LinearRgbF32Planar
+    }
+
+    fn fill_input_scratch(
+        &mut self,
+        planes: [&[f32]; 3],
+        stride: usize,
+        width: usize,
+        height: usize,
+    ) -> Result<InputFormatPreference, String> {
+        let fmt = self.active_input_format();
+        if fmt == InputFormatPreference::LinearRgbF32Packed {
+            let needed = width
+                .checked_mul(height)
+                .and_then(|n| n.checked_mul(3))
+                .ok_or_else(|| String::from("image dimensions overflow scratch buffer"))?;
+            self.f32_scratch.clear();
+            self.f32_scratch
+                .try_reserve_exact(needed)
+                .map_err(|_| format!("failed to allocate {needed} f32 input scratch samples"))?;
+            let [rp, gp, bp] = planes;
+            for y in 0..height {
+                let row = y * stride;
+                let rr = &rp[row..row + width];
+                let gr = &gp[row..row + width];
+                let br = &bp[row..row + width];
+                for x in 0..width {
+                    self.f32_scratch.push(rr[x]);
+                    self.f32_scratch.push(gr[x]);
+                    self.f32_scratch.push(br[x]);
+                }
+            }
+        }
+        Ok(fmt)
     }
 
     fn prepare_with_stop(
@@ -371,13 +340,16 @@ impl<M: PrepareReference> PsyLoopMetric<M> {
         stop: &dyn enough::Stop,
     ) -> Result<(), String> {
         let map_req = self.effective_map_request().map(|s| s.to_string());
-        let view = FrameView::from(build_planar_view(
+        let fmt = self.fill_input_scratch(planes, stride, width, height)?;
+        let view = build_metric_frame_view(
+            fmt,
             &self.color,
             planes,
             stride,
             width,
             height,
-        )?);
+            &self.f32_scratch,
+        )?;
         let pulse = psy::how_far::WithStop::borrowed(&psy::how_far::NoPulse, stop);
         let opts = match map_req.as_deref() {
             Some(key) => EvalOpts::new().with_pulse(&pulse).with_map(key),
@@ -425,13 +397,16 @@ impl<M: PrepareReference> PsyLoopMetric<M> {
         let skip_scores = map_only
             && !matches!(steering, ResolvedSteering::RelativeToScore { .. })
             && ssim2_auto_mode == Ssim2AutoMapMode::None;
-        let view = FrameView::from(build_planar_view(
+        let fmt = self.fill_input_scratch(planes, stride, width, height)?;
+        let view = build_metric_frame_view(
+            fmt,
             &self.color,
             planes,
             stride,
             width,
             height,
-        )?);
+            &self.f32_scratch,
+        )?;
         let prepared = self
             .prepared
             .as_mut()
@@ -503,13 +478,16 @@ impl<M: PrepareReference> PsyLoopMetric<M> {
     ) -> Result<f64, String> {
         let score_key = self.effective_score_key().map(ToString::to_string);
         let map_req = self.effective_map_request().map(|s| s.to_string());
-        let view = FrameView::from(build_planar_view(
+        let fmt = self.fill_input_scratch(planes, stride, width, height)?;
+        let view = build_metric_frame_view(
+            fmt,
             &self.color,
             planes,
             stride,
             width,
             height,
-        )?);
+            &self.f32_scratch,
+        )?;
         let prepared = self
             .prepared
             .as_mut()
@@ -556,6 +534,10 @@ where
         true
     }
 
+    fn prefers_lagrangian_steering(&self) -> bool {
+        matches!(self.resolved_steering(), ResolvedSteering::Lagrangian)
+    }
+
     fn is_deterministic(&self) -> bool {
         self.prepared
             .as_ref()
@@ -565,14 +547,23 @@ where
     fn estimated_reference_bytes(&self, width: usize, height: usize) -> Option<usize> {
         let w = u32::try_from(width).ok()?;
         let h = u32::try_from(height).ok()?;
-        let bytes = self.metric.reference_memory(w, h)?.persistent_bytes;
-        usize::try_from(bytes).ok()
+        let mut bytes =
+            usize::try_from(self.metric.reference_memory(w, h)?.persistent_bytes).ok()?;
+        if self.active_input_format() == InputFormatPreference::LinearRgbF32Packed {
+            let scratch_bytes = width
+                .checked_mul(height)?
+                .checked_mul(3 * core::mem::size_of::<f32>())?;
+            bytes = bytes.checked_add(scratch_bytes)?;
+        }
+        Some(bytes)
     }
 
     fn release_scratch(&mut self) {
         if let Some(p) = self.prepared.as_mut() {
             p.release_scratch();
         }
+        self.f32_scratch.clear();
+        self.f32_scratch.shrink_to_fit();
     }
 
     fn configure_color(
@@ -582,6 +573,14 @@ where
     ) -> Result<(), String> {
         self.intensity_target = intensity_target;
         self.color = color_space_from_jxl(color, intensity_target)?;
+        self.is_sdr_srgb = match color {
+            None => (intensity_target - 80.0).abs() <= 0.5,
+            Some(ce) => {
+                ce.primaries == JxlPrimaries::Srgb
+                    && !matches!(ce.transfer_function, JxlTransfer::Pq | JxlTransfer::Hlg)
+                    && (intensity_target - 80.0).abs() <= 0.5
+            }
+        };
         Ok(())
     }
 
@@ -607,6 +606,9 @@ where
             return Ok(Some(t));
         }
         if matches!(self.policy, PsySteeringPolicy::Auto) {
+            if matches!(self.resolved_steering(), ResolvedSteering::Lagrangian) {
+                return Ok(None);
+            }
             let id = self.metric.id();
             if let Some(target) = Self::target_from_metric_id(&id, target_distance) {
                 return Ok(Some(target));
@@ -860,6 +862,31 @@ enum Ssim2AutoMapMode {
     None,
     WeightedSum,
     Deficit,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_metric_frame_view<'a>(
+    fmt: InputFormatPreference,
+    color: &'a ColorSpace,
+    planes: [&'a [f32]; 3],
+    stride: usize,
+    width: usize,
+    height: usize,
+    f32_scratch: &'a [f32],
+) -> Result<FrameView<'a>, String> {
+    let w = u32::try_from(width).map_err(|_| String::from("image width exceeds u32"))?;
+    let h = u32::try_from(height).map_err(|_| String::from("image height exceeds u32"))?;
+    match fmt {
+        InputFormatPreference::LinearRgbF32Packed => PixelView::from_bytes(
+            bytemuck::cast_slice(f32_scratch),
+            w,
+            h,
+            &formats::RGBF32_LINEAR,
+        )
+        .map(FrameView::from)
+        .map_err(|e| format!("zenpixels RGBF32_LINEAR view: {e}")),
+        _ => build_planar_view(color, planes, stride, width, height).map(FrameView::from),
+    }
 }
 
 fn build_planar_view<'a>(
@@ -1132,11 +1159,56 @@ fn reduce_map_view_to_tiles(
                 }
                 return Ok(());
             }
+            ResolvedSteering::Lagrangian => {
+                let linear_energy = map.spec.scale() == psy::ScoreScale::LinearEnergy;
+                for by in 0..ysize_blocks {
+                    for bx in 0..xsize_blocks {
+                        if !ac_strategy.is_first(bx, by) {
+                            continue;
+                        }
+                        let covered_x = ac_strategy.covered_blocks_x(bx, by);
+                        let covered_y = ac_strategy.covered_blocks_y(bx, by);
+                        let px_start_x = bx * BLOCK_DIM;
+                        let px_start_y = by * BLOCK_DIM;
+                        let px_end_x = ((bx + covered_x) * BLOCK_DIM).min(width);
+                        let px_end_y = ((by + covered_y) * BLOCK_DIM).min(height);
+                        if px_start_x >= width || px_start_y >= height {
+                            continue;
+                        }
+                        let mut acc = 0.0f64;
+                        let mut pixels = 0.0f64;
+                        for py in px_start_y..px_end_y {
+                            let row = map
+                                .f32_row(py as u32)
+                                .ok_or("map row unavailable on f32 fast path")?;
+                            for &raw in &row[px_start_x..px_end_x] {
+                                let l = map.spec.loss(raw as f64).ok_or("non-finite map sample")?;
+                                acc += if linear_energy { l } else { l * l };
+                                pixels += 1.0;
+                            }
+                        }
+                        let mean_val = if pixels > 0.0 { acc / pixels } else { 0.0 };
+                        let td = if mean_val > 0.0 {
+                            mean_val.sqrt() as f32
+                        } else {
+                            0.0
+                        };
+                        for sy in 0..covered_y {
+                            for sx in 0..covered_x {
+                                tile_dist[(by + sy) * xsize_blocks + (bx + sx)] = td;
+                            }
+                        }
+                    }
+                }
+                return Ok(());
+            }
             ResolvedSteering::ZensimA | ResolvedSteering::RelativeToScore { .. } => {
                 let (use_sqrt, scale) = match steering {
                     ResolvedSteering::ZensimA => (true, ZENSIM_A_K_TILE_NORM),
                     ResolvedSteering::RelativeToScore { tile_scale } => (false, tile_scale),
-                    ResolvedSteering::Butteraugli | ResolvedSteering::PowerLaw { .. } => {
+                    ResolvedSteering::Butteraugli
+                    | ResolvedSteering::Lagrangian
+                    | ResolvedSteering::PowerLaw { .. } => {
                         unreachable!()
                     }
                 };
@@ -1290,6 +1362,14 @@ fn reduce_map_view_to_tiles(
                     let v8 = v4 * v4;
                     v8 * v8
                 }
+                ResolvedSteering::Lagrangian => {
+                    let amp = if map.spec.scale() == psy::ScoreScale::LinearEnergy {
+                        loss.sqrt()
+                    } else {
+                        loss
+                    };
+                    amp * amp
+                }
                 ResolvedSteering::ZensimA => {
                     let amp = loss.sqrt();
                     amp * amp
@@ -1346,6 +1426,7 @@ fn reduce_map_view_to_tiles(
                     ResolvedSteering::Butteraugli => {
                         BUTTER_K_TILE_NORM * (s / w).sqrt().sqrt().sqrt().sqrt() as f32
                     }
+                    ResolvedSteering::Lagrangian => (s / w).sqrt() as f32,
                     ResolvedSteering::ZensimA => ZENSIM_A_K_TILE_NORM * (s / w).sqrt() as f32,
                     ResolvedSteering::RelativeToScore { tile_scale } => {
                         tile_scale * (s / w).sqrt() as f32
@@ -1629,7 +1710,9 @@ mod tests {
 
     #[test]
     fn auto_steering_resolves_custom_wavelet_metadata_and_fallback() {
-        // Metadata-driven PowerLaw resolution from MetricId config keys.
+        // Under Auto, non-Butteraugli/non-Margarine metrics always use
+        // metric-agnostic spread-calibrated steering (even if legacy
+        // `jxl.steering.*` config hints are attached on MetricId).
         assert_eq!(
             resolve(
                 "custom-wavelet",
@@ -1637,13 +1720,9 @@ mod tests {
                 Some("steering"),
                 Some((95.0, 0.70, 4.0)),
             ),
-            ResolvedSteering::PowerLaw {
-                scale: 95.0,
-                exponent: 0.70,
-                block_p_norm: 4.0,
-            }
+            ResolvedSteering::Lagrangian
         );
-        // Invalid metadata (block_p_norm < 1.0) safely falls back to RelativeToScore.
+        // Invalid metadata (block_p_norm < 1.0) also uses calibrated steering.
         assert_eq!(
             resolve(
                 "custom-wavelet",
@@ -1651,12 +1730,12 @@ mod tests {
                 Some("steering"),
                 Some((95.0, 0.70, 0.5)),
             ),
-            ResolvedSteering::RelativeToScore { tile_scale: 1.0 }
+            ResolvedSteering::Lagrangian
         );
-        // Unknown family without metadata defaults to generic RelativeToScore.
+        // Unknown family without metadata defaults to metric-agnostic calibrated steering.
         assert_eq!(
             resolve("custom-wavelet", Some("subband-v1"), Some("steering"), None),
-            ResolvedSteering::RelativeToScore { tile_scale: 1.0 }
+            ResolvedSteering::Lagrangian
         );
         // Explicit PsySteeringPolicy::PowerLaw DI always overrides Auto.
         let explicit = PsyLoopMetric::new(DummyMetric {
@@ -1691,7 +1770,7 @@ mod tests {
         assert_eq!(margarine.resolved_steering(), ResolvedSteering::Butteraugli);
         assert_eq!(margarine.configure_target(1.5, None).unwrap(), None);
 
-        // SSIMULACRA2 with weighted_sum selects linear weighted_sum + monotone target.
+        // SSIMULACRA2 with weighted_sum selects linear weighted_sum + metric-agnostic calibrated steering.
         let mut ssim2_linear = PsyLoopMetric::new(DummyMetric {
             specs: &SSIM2_SPECS,
             ..dummy("ssimulacra2")
@@ -1702,22 +1781,16 @@ mod tests {
         );
         assert_eq!(
             ssim2_linear.resolved_steering(),
-            ResolvedSteering::PowerLaw {
-                scale: 1.15,
-                exponent: 1.0,
-                block_p_norm: 4.0,
-            }
+            ResolvedSteering::Lagrangian
         );
-        let t1 = ssim2_linear.configure_target(1.0, None).unwrap().unwrap();
-        let t2 = ssim2_linear.configure_target(2.0, None).unwrap().unwrap();
-        let t4 = ssim2_linear.configure_target(4.0, None).unwrap().unwrap();
-        assert!(t1 > 0.60 && t1 < 0.75, "d=1.0 weighted_sum target: {t1}");
-        assert!(
-            t1 < t2 && t2 < t4,
-            "targets must increase with d: {t1} {t2} {t4}"
+        assert_eq!(ssim2_linear.configure_target(2.0, None).unwrap(), None);
+        // Caller-supplied target_score override still passes through cleanly.
+        assert_eq!(
+            ssim2_linear.configure_target(2.0, Some(1.25)).unwrap(),
+            Some(1.25)
         );
 
-        // SSIMULACRA2 without weighted_sum falls back to deficit-space PowerLaw (gamma=0.628).
+        // SSIMULACRA2 without weighted_sum also uses calibrated steering with no hardcoded target.
         let mut ssim2_deficit = PsyLoopMetric::new(DummyMetric {
             specs: &SSIM2_ONLY_SPECS,
             ..dummy("ssimulacra2")
@@ -1725,50 +1798,25 @@ mod tests {
         assert_eq!(ssim2_deficit.effective_score_key(), None);
         assert_eq!(
             ssim2_deficit.resolved_steering(),
-            ResolvedSteering::PowerLaw {
-                scale: 14.5,
-                exponent: 0.628,
-                block_p_norm: 4.0,
-            }
+            ResolvedSteering::Lagrangian
         );
-        assert!((ssim2_deficit.configure_target(1.0, None).unwrap().unwrap() - 13.0).abs() < 1e-3);
-        assert!((ssim2_deficit.configure_target(4.0, None).unwrap().unwrap() - 33.5).abs() < 1e-3);
+        assert_eq!(ssim2_deficit.configure_target(1.0, None).unwrap(), None);
 
-        // CVVDP uses Phase 8c*8g PowerLaw (0.00288 * L16) + display-aware target lookup.
+        // CVVDP uses metric-agnostic calibrated steering under Auto (with explicit target override preserved).
         let mut cv_sdr = PsyLoopMetric::new(DummyMetric {
             variant: Some("spatial"),
             display: Some("standard_4k"),
             ..dummy("cvvdp")
         });
-        let mut cv_phone = PsyLoopMetric::new(DummyMetric {
-            variant: Some("spatial"),
-            display: Some("modern_oled_phone_indoor"),
-            ..dummy("cvvdp")
-        });
-        let mut cv_hdr = PsyLoopMetric::new(DummyMetric {
-            variant: Some("spatial"),
-            display: Some("lg_oled_2026_hdr_pq"),
-            ..dummy("cvvdp")
-        });
+        assert_eq!(cv_sdr.resolved_steering(), ResolvedSteering::Lagrangian);
+        assert_eq!(cv_sdr.configure_target(2.0, None).unwrap(), None);
         assert_eq!(
-            cv_sdr.resolved_steering(),
-            ResolvedSteering::PowerLaw {
-                scale: 0.00288,
-                exponent: 1.0,
-                block_p_norm: 16.0,
-            }
-        );
-        let sdr_t = cv_sdr.configure_target(2.0, None).unwrap().unwrap();
-        let phone_t = cv_phone.configure_target(2.0, None).unwrap().unwrap();
-        let hdr_t = cv_hdr.configure_target(2.0, None).unwrap().unwrap();
-        assert!(sdr_t > 0.05 && sdr_t < 0.10, "sdr target: {sdr_t}");
-        assert!(
-            sdr_t < phone_t && phone_t < hdr_t,
-            "display targets must order SDR < Phone < HDR TV: {sdr_t} < {phone_t} < {hdr_t}"
+            cv_sdr.configure_target(2.0, Some(0.15)).unwrap(),
+            Some(0.15)
         );
 
         // Extensive Euler share map (`sum == ws`) and intensive density map (`mean == ws`)
-        // must reduce to identical `tile_dist` under `ssimulacra2` Auto normalization.
+        // must reduce to identical `tile_dist` under `ssimulacra2` PowerLaw normalization.
         let (w, h) = (16usize, 16usize);
         let npix = (w * h) as f32;
         let intensive: alloc::vec::Vec<f32> = (0..w * h)
@@ -1840,54 +1888,27 @@ mod tests {
 
     #[test]
     fn zensim_profiles_and_metadata_priority_match_target_units() {
-        let mut zensim_meta = PsyLoopMetric::new(DummyMetric {
-            variant: Some("a"),
-            steering_cfg: Some((777.0, 0.55, 4.0)),
-            target_cfg: Some((15.0, 0.50)),
-            ..dummy("zensim")
-        });
-        assert_eq!(
-            zensim_meta.resolved_steering(),
-            ResolvedSteering::PowerLaw {
-                scale: 777.0,
-                exponent: 0.55,
-                block_p_norm: 4.0
-            }
-        );
-        assert!((zensim_meta.configure_target(4.0, None).unwrap().unwrap() - 30.0).abs() < 1e-4);
-
-        let mut zensim_a = PsyLoopMetric::new(DummyMetric {
-            variant: Some("a"),
-            ..dummy("zensim")
-        });
-        assert_eq!(
-            zensim_a.resolved_steering(),
-            ResolvedSteering::PowerLaw {
-                scale: 616.14,
-                exponent: 0.4766,
-                block_p_norm: 2.0
-            }
-        );
-        let ta2 = zensim_a.configure_target(2.0, None).unwrap().unwrap();
-        let td_a2 = 616.14f32 * 0.00106f32.powf(0.4766);
-        assert!((ta2 - 19.41).abs() < 0.05 && (td_a2 / ta2 - 1.22).abs() < 0.05);
-
-        for (family, variant) in [("zensim-b", None), ("zensim", Some("b"))] {
-            let mut zensim_b = PsyLoopMetric::new(DummyMetric {
+        // Under Auto, all zensim profiles (with or without legacy config hints)
+        // use self-calibrated steering with no hardcoded target override.
+        for (family, variant, steering_cfg, target_cfg) in [
+            (
+                "zensim",
+                Some("a"),
+                Some((777.0, 0.55, 4.0)),
+                Some((15.0, 0.50)),
+            ),
+            ("zensim", Some("a"), None, None),
+            ("zensim-b", None, None, None),
+            ("zensim", Some("b"), None, None),
+        ] {
+            let mut zensim = PsyLoopMetric::new(DummyMetric {
                 variant,
+                steering_cfg,
+                target_cfg,
                 ..dummy(family)
             });
-            assert_eq!(
-                zensim_b.resolved_steering(),
-                ResolvedSteering::PowerLaw {
-                    scale: 1363.80,
-                    exponent: 0.9039,
-                    block_p_norm: 2.0
-                }
-            );
-            let tb2 = zensim_b.configure_target(2.0, None).unwrap().unwrap();
-            let td_b2 = 1363.80f32 * 0.01064f32.powf(0.9039);
-            assert!((tb2 - 18.64).abs() < 0.05 && (td_b2 / tb2 - 1.20).abs() < 0.05);
+            assert_eq!(zensim.resolved_steering(), ResolvedSteering::Lagrangian);
+            assert_eq!(zensim.configure_target(2.0, None).unwrap(), None);
         }
     }
 
@@ -1932,10 +1953,45 @@ mod tests {
         );
         assert!((td[0] - 1.0).abs() < 1e-5);
 
+        // Calibrated Auto steering also allows map-only evaluation without scalar score overhead.
+        let spy = Arc::new((AtomicUsize::new(0), AtomicUsize::new(0)));
+        let mut auto_lag = PsyLoopMetric::new(DummyMetric {
+            spy: Some(Arc::clone(&spy)),
+            ..dummy("spy")
+        });
+        auto_lag
+            .set_reference(&plane, &plane, &plane, w, h)
+            .unwrap();
+        let mut td_lag = [0.0f32; 1];
+        auto_lag
+            .compare_tiles_map_only(
+                &plane,
+                &plane,
+                &plane,
+                w,
+                w,
+                h,
+                &ac,
+                &mut td_lag,
+                &enough::Unstoppable,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (spy.0.load(Ordering::SeqCst), spy.1.load(Ordering::SeqCst)),
+            (1, 0)
+        );
+        assert!((td_lag[0] - 0.25).abs() < 1e-5);
+
+        // Explicit RelativeToScore requires scalar frame_loss so it falls back to full evaluation.
         let spy = Arc::new((AtomicUsize::new(0), AtomicUsize::new(0)));
         let mut rel = PsyLoopMetric::new(DummyMetric {
             spy: Some(Arc::clone(&spy)),
             ..dummy("spy")
+        })
+        .with_policy(PsySteeringPolicy::RelativeToScore {
+            tile_scale: 1.0,
+            target_loss: None,
         });
         rel.set_reference(&plane, &plane, &plane, w, h).unwrap();
         let mut td_rel = [0.0f32; 1];
@@ -1957,5 +2013,237 @@ mod tests {
             (0, 1)
         );
         assert!((td_rel[0] - 4.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn preferred_input_format_and_rdo_score_selection() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        use zenpsy_api::{ScoreScale, SpatialPooling};
+
+        static MAX_DEAD: ScoreSpec = ScoreSpec::new("max_dead", Direction::Lower)
+            .with_perfect(0.0)
+            .with_spatial_pooling(SpatialPooling::Max);
+        static LIN_ENERGY: ScoreSpec = ScoreSpec::new("lin_e", Direction::Lower)
+            .with_perfect(0.0)
+            .with_scale(ScoreScale::LinearEnergy)
+            .with_spatial_pooling(SpatialPooling::Mean);
+        static MAP_SPEC: ScoreSpec = ScoreSpec::new("diffmap", Direction::Lower).with_perfect(0.0);
+
+        struct DualScoreEval {
+            w: u32,
+            h: u32,
+            map: alloc::vec::Vec<f32>,
+        }
+        impl Evaluation for DualScoreEval {
+            fn scores(&self) -> impl Iterator<Item = Score<'_>> {
+                [Score::new(&MAX_DEAD, 9.5), Score::new(&LIN_ENERGY, 1.25)].into_iter()
+            }
+            fn maps(&self) -> impl Iterator<Item = MapView<'_>> {
+                let plane = PlaneView::from_samples(
+                    &self.map,
+                    self.w,
+                    self.h,
+                    PlaneFormat::new(PlaneRole::Y, SampleType::F32),
+                )
+                .unwrap();
+                core::iter::once(MapView::new(
+                    &MAP_SPEC,
+                    plane,
+                    zenpsy_api::MapGrid::new(self.w, self.h).unwrap(),
+                ))
+            }
+        }
+
+        // Format-checking mock: records observed FrameView variant kind:
+        // 1 = RGB8_SRGB packed, 2 = RGBF32_LINEAR packed, 3 = Planar.
+        struct FmtProbeMetric {
+            family: &'static str,
+            pref: InputFormatPreference,
+            seen_ref: Arc<AtomicUsize>,
+            seen_cand: Arc<AtomicUsize>,
+        }
+        struct FmtProbePrepared {
+            w: u32,
+            h: u32,
+            seen_cand: Arc<AtomicUsize>,
+        }
+
+        fn classify_frame(f: &FrameView<'_>) -> usize {
+            match f {
+                FrameView::Packed(p) if p.format() == &formats::RGB8_SRGB => 1,
+                FrameView::Packed(p) if p.format() == &formats::RGBF32_LINEAR => 2,
+                FrameView::Planar(_) => 3,
+                _ => 99,
+            }
+        }
+
+        impl Metric for FmtProbeMetric {
+            type Output = DualScoreEval;
+            fn id(&self) -> MetricId {
+                MetricId::new(self.family, Implementation::new("fmt-probe", "0.1.0", 1))
+            }
+            fn primary_map_key(&self) -> Option<&str> {
+                Some("diffmap")
+            }
+            fn preferred_input_format(&self) -> InputFormatPreference {
+                self.pref
+            }
+            fn evaluate(
+                &mut self,
+                _: &FrameView<'_>,
+                _: &FrameView<'_>,
+                _: EvalOpts<'_>,
+            ) -> MetricResult<Self::Output> {
+                fail(MetricError::new(ErrorKind::UnsupportedInput))
+            }
+        }
+        impl PrepareReference for FmtProbeMetric {
+            type Prepared = FmtProbePrepared;
+            fn warm_reference(
+                &self,
+                r: &FrameView<'_>,
+                _: EvalOpts<'_>,
+            ) -> MetricResult<Self::Prepared> {
+                self.seen_ref.store(classify_frame(r), Ordering::SeqCst);
+                Ok(FmtProbePrepared {
+                    w: r.width(),
+                    h: r.height(),
+                    seen_cand: Arc::clone(&self.seen_cand),
+                })
+            }
+        }
+        impl WarmReference for FmtProbePrepared {
+            type Output = DualScoreEval;
+            fn evaluate(
+                &mut self,
+                c: &FrameView<'_>,
+                _: EvalOpts<'_>,
+            ) -> MetricResult<Self::Output> {
+                self.seen_cand.store(classify_frame(c), Ordering::SeqCst);
+                Ok(DualScoreEval {
+                    w: self.w,
+                    h: self.h,
+                    map: alloc::vec![0.5; (self.w * self.h) as usize],
+                })
+            }
+        }
+
+        let (w, h) = (8usize, 8usize);
+        let plane = alloc::vec![0.25f32; w * h];
+        let ac = AcStrategyMap::new_dct8(1, 1);
+
+        // 1. LinearRgbF32Packed is honored on SDR BT.709 while SrgbU8Packed preserves
+        //    lossless LinearRgbF32Planar (never truncating >8-bit/HDR/NaN); headline
+        //    primary_score (9.5) is preserved for target-score/RelativeToScore parity.
+        for (pref, expected_kind) in [
+            (InputFormatPreference::SrgbU8Packed, 3usize),
+            (InputFormatPreference::LinearRgbF32Packed, 2usize),
+            (InputFormatPreference::LinearRgbF32Planar, 3usize),
+            (InputFormatPreference::Unspecified, 3usize),
+        ] {
+            let seen_ref = Arc::new(AtomicUsize::new(0));
+            let seen_cand = Arc::new(AtomicUsize::new(0));
+            let mut m = PsyLoopMetric::new(FmtProbeMetric {
+                family: "custom-rdo",
+                pref,
+                seen_ref: Arc::clone(&seen_ref),
+                seen_cand: Arc::clone(&seen_cand),
+            });
+            m.set_reference(&plane, &plane, &plane, w, h).unwrap();
+            let mut td = [0.0f32; 1];
+            let loss = m
+                .compare_with_tiles(
+                    &plane,
+                    &plane,
+                    &plane,
+                    w,
+                    w,
+                    h,
+                    &ac,
+                    &mut td,
+                    &enough::Unstoppable,
+                )
+                .unwrap()
+                .unwrap();
+            assert_eq!(seen_ref.load(Ordering::SeqCst), expected_kind);
+            assert_eq!(seen_cand.load(Ordering::SeqCst), expected_kind);
+            assert!(
+                (loss - 9.5).abs() < 1e-6,
+                "PsyLoopMetric must preserve headline primary_score (9.5), got {loss}"
+            );
+            let mut dm = alloc::vec::Vec::new();
+            let dm_loss = m.compare(&plane, &plane, &plane, w, w, h, &mut dm).unwrap();
+            assert!((dm_loss - 9.5).abs() < 1e-6);
+            m.release_scratch();
+        }
+
+        // 2. Wide-gamut Display P3 and BT.709+PQ HDR both ignore SDR packed hints
+        //    and preserve full linear PlanarView.
+        for (ce, intensity) in [
+            (
+                ColorEncoding {
+                    want_icc: false,
+                    color_space: JxlColorSpace::Rgb,
+                    white_point: JxlWhitePoint::D65,
+                    primaries: JxlPrimaries::P3,
+                    transfer_function: JxlTransfer::Srgb,
+                    rendering_intent: crate::headers::color_encoding::RenderingIntent::Relative,
+                    custom_white_point: None,
+                    custom_primaries: None,
+                    gamma: None,
+                },
+                80.0,
+            ),
+            (
+                ColorEncoding {
+                    want_icc: false,
+                    color_space: JxlColorSpace::Rgb,
+                    white_point: JxlWhitePoint::D65,
+                    primaries: JxlPrimaries::Srgb,
+                    transfer_function: JxlTransfer::Pq,
+                    rendering_intent: crate::headers::color_encoding::RenderingIntent::Relative,
+                    custom_white_point: None,
+                    custom_primaries: None,
+                    gamma: None,
+                },
+                1000.0,
+            ),
+        ] {
+            let seen_ref_hdr = Arc::new(AtomicUsize::new(0));
+            let seen_cand_hdr = Arc::new(AtomicUsize::new(0));
+            let mut hm = PsyLoopMetric::new(FmtProbeMetric {
+                family: "custom-rdo",
+                pref: InputFormatPreference::LinearRgbF32Packed,
+                seen_ref: Arc::clone(&seen_ref_hdr),
+                seen_cand: Arc::clone(&seen_cand_hdr),
+            });
+            hm.configure_color(Some(&ce), intensity).unwrap();
+            hm.set_reference(&plane, &plane, &plane, w, h).unwrap();
+            let mut dm = alloc::vec::Vec::new();
+            hm.compare(&plane, &plane, &plane, w, w, h, &mut dm)
+                .unwrap();
+            assert_eq!(seen_ref_hdr.load(Ordering::SeqCst), 3);
+            assert_eq!(seen_cand_hdr.load(Ordering::SeqCst), 3);
+        }
+
+        // 3. ExternalMetric::new(PsyLoopMetric::new(m)) matches into_external()
+        //    for both Lagrangian Auto metrics and Butteraugli steering.
+        let ext_auto = ExternalMetric::new(PsyLoopMetric::new(FmtProbeMetric {
+            family: "custom-rdo",
+            pref: InputFormatPreference::LinearRgbF32Planar,
+            seen_ref: Arc::new(AtomicUsize::new(0)),
+            seen_cand: Arc::new(AtomicUsize::new(0)),
+        }));
+        assert!(ext_auto.uses_lagrangian_steering());
+        let ext_bfly = ExternalMetric::new(PsyLoopMetric::new(FmtProbeMetric {
+            family: "butteraugli",
+            pref: InputFormatPreference::LinearRgbF32Planar,
+            seen_ref: Arc::new(AtomicUsize::new(0)),
+            seen_cand: Arc::new(AtomicUsize::new(0)),
+        }));
+        assert!(!ext_bfly.uses_lagrangian_steering());
     }
 }
