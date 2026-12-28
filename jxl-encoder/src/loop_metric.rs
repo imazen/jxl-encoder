@@ -24,10 +24,12 @@ mod psy;
 pub use psy::{PsyLoopMetric, PsySteeringPolicy};
 #[cfg(feature = "psy-loop")]
 mod psy_judge;
+#[cfg(all(feature = "psy-loop", feature = "adaptive-rdo-polish"))]
+pub(crate) use psy_judge::ErasedPreparedGroup;
 #[cfg(feature = "psy-loop")]
 pub use psy_judge::PsyJudgeConfig;
 #[cfg(all(feature = "psy-loop", feature = "adaptive-rdo"))]
-pub(crate) use psy_judge::{ErasedLocalRanker, ErasedLocalVeto, ErasedPreparedGroup, PatchRegion};
+pub(crate) use psy_judge::{ErasedLocalRanker, ErasedLocalVeto, PatchRegion};
 #[cfg(feature = "psy-loop")]
 pub(crate) use psy_judge::{ErasedPatchJudge, RdoVetoPolicy, erase_patch_judge};
 
@@ -185,6 +187,12 @@ pub trait ExternalLoopMetric: Send {
         self.compare_with_tiles(r, g, b, stride, width, height, ac_strategy, tile_dist, stop)
             .map(|res| res.map(|_| ()))
     }
+    /// Whether this loop metric expects scale-free Lagrangian relative map steering.
+    #[cfg(feature = "psy-loop")]
+    #[doc(hidden)]
+    fn prefers_lagrangian_steering(&self) -> bool {
+        false
+    }
 }
 
 /// A shared handle to an [`ExternalLoopMetric`]. Clones share one metric.
@@ -204,20 +212,11 @@ impl core::fmt::Debug for ExternalMetric {
 impl ExternalMetric {
     /// Wraps `metric` for [`crate::EncodeRequest::with_external_metric`].
     pub fn new(metric: impl ExternalLoopMetric + 'static) -> Self {
+        #[cfg(feature = "psy-loop")]
+        let lagrangian_steering = metric.prefers_lagrangian_steering();
         Self {
             inner: Arc::new(Mutex::new(Box::new(metric))),
             #[cfg(feature = "psy-loop")]
-            lagrangian_steering: false,
-        }
-    }
-
-    #[cfg(feature = "psy-loop")]
-    pub(crate) fn new_with_lagrangian(
-        metric: impl ExternalLoopMetric + 'static,
-        lagrangian_steering: bool,
-    ) -> Self {
-        Self {
-            inner: Arc::new(Mutex::new(Box::new(metric))),
             lagrangian_steering,
         }
     }

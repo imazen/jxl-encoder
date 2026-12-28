@@ -113,7 +113,7 @@ def test_numpy_downsampled_block_map_prepare_once_and_skip_scores():
         scalar = float(block_map.mean()) if want_score else None
         return scalar, block_map
 
-    # Wrap via zenpsy.PyMetric carrying jxl_steering metadata -> triggers PowerLaw + Role-4 skip_scores!
+    # Wrap via zenpsy.PyMetric -> uses scale-free Auto steering + Role-4 skip_scores!
     metric = zenpsy.PyMetric(
         "block8_mad",
         evaluate_fn,

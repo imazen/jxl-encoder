@@ -162,10 +162,12 @@ pub(super) mod polish;
 mod polish_reconstruction;
 
 #[cfg(feature = "adaptive-rdo-cvvdp")]
+use group_judge::ActiveVeto;
+#[cfg(feature = "adaptive-rdo-cvvdp")]
 pub(super) use group_judge::FrameCvvdp;
 #[cfg(feature = "adaptive-rdo-polish")]
 pub(super) use group_judge::active_display_preset;
-use group_judge::{ActiveGroupVeto, ActiveLocalRanker, ActiveVeto, GroupJudge, Ssim2Ranker};
+use group_judge::{ActiveGroupVeto, ActiveLocalRanker, GroupJudge, Ssim2Ranker};
 
 type Metrics<'a> = GroupJudge<ActiveLocalRanker<'a>, Option<ActiveGroupVeto<'a>>>;
 
@@ -486,9 +488,11 @@ fn polish(
             crate::loop_metric::RdoVetoPolicy::Custom(judge) => {
                 let veto_scale = judge.veto_scale();
                 let rate_weight = _cvvdp_slope.and_then(|slope| {
-                    (veto_scale > 0.0).then(|| {
-                        (slope / veto_scale) * 100.0 / exchange.reference_bits as f32 * share
-                    })
+                    if veto_scale > 0.0 {
+                        Some((slope / veto_scale) * 100.0 / exchange.reference_bits as f32 * share)
+                    } else {
+                        None
+                    }
                 });
                 prepared_veto
                     .as_deref()

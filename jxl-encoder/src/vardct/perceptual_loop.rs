@@ -3096,20 +3096,21 @@ impl VarDctEncoder {
                     false
                 }
             };
-            let need_iter_score = use_lagrangian
-                || goal_control.signed_field
-                || first_round.is_some()
-                || cfg!(feature = "debug-rect")
-                || {
-                    #[cfg(feature = "__internal_recon_hook")]
-                    {
-                        recon_hook::all_iters_enabled()
-                    }
-                    #[cfg(not(feature = "__internal_recon_hook"))]
-                    {
-                        false
-                    }
-                };
+            let need_iter_score =
+                (use_lagrangian && iter == 0 && self.perceptual_target_score.is_some())
+                    || goal_control.signed_field
+                    || first_round.is_some()
+                    || cfg!(feature = "debug-rect")
+                    || {
+                        #[cfg(feature = "__internal_recon_hook")]
+                        {
+                            recon_hook::all_iters_enabled()
+                        }
+                        #[cfg(not(feature = "__internal_recon_hook"))]
+                        {
+                            false
+                        }
+                    };
             let map_only_iter = iter < iters && !need_owned_diffmap && !need_iter_score;
             let mut tiles_computed_by_backend = false;
             let mut iter_was_map_only = false;

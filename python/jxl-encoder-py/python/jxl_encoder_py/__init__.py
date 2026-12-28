@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import warnings
 from typing import Any
 
 import numpy as np
@@ -183,12 +184,22 @@ def _adapt_metric(metric: Any):
     jt = getattr(metric, "jxl_target", None)
     id_cfg: list[tuple[str, str]] = [("py.name", name)]
     if isinstance(js, dict):
+        warnings.warn(
+            "metric.jxl_steering metadata is ignored under Auto steering (pass steering={...} explicitly for PowerLaw)",
+            UserWarning,
+            stacklevel=3,
+        )
         id_cfg += [
             ("jxl.steering.scale", str(float(js["scale"]))),
             ("jxl.steering.exponent", str(float(js["exponent"]))),
             ("jxl.steering.block_p_norm", str(float(js["block_p_norm"]))),
         ]
     if isinstance(jt, dict):
+        warnings.warn(
+            "metric.jxl_target metadata is ignored under Auto steering (pass target_score=... explicitly)",
+            UserWarning,
+            stacklevel=3,
+        )
         id_cfg += [
             ("jxl.target.scale", str(float(jt["scale"]))),
             ("jxl.target.exponent", str(float(jt["exponent"]))),

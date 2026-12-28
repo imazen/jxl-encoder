@@ -156,6 +156,7 @@ pub(crate) trait ErasedLocalVeto {
 pub(crate) trait ErasedPreparedGroup: Send {
     /// Score a full candidate against this prepared reference using the exact
     /// same score key resolution as [`Self::make_ranker`] / [`Self::make_veto`].
+    #[cfg(feature = "adaptive-rdo-polish")]
     fn score_candidate(
         &mut self,
         candidate: PatchRegion<'_>,
@@ -286,7 +287,7 @@ fn extract_loss(eval: &EvaluationRef<'_>, score_key: Option<&str>) -> MetricResu
                     .with_message("requested score key missing from zenpsy evaluation"),
             )
         })?,
-        None => eval.primary_score().ok_or_else(|| {
+        None => eval.rdo_score().ok_or_else(|| {
             psy::whereat::at(
                 MetricError::new(ErrorKind::Internal)
                     .with_message("zenpsy evaluation returned no scores"),
@@ -359,6 +360,11 @@ where
         let opts = EvalOpts::new().with_pulse(&pulse);
         let prepared =
             psy::prepare_reference(&self.config.metric, &view, opts).map_err(map_metric_err)?;
+        if !prepared.supports_patch_session() {
+            return Err(Error::InvalidInput(
+                "zenpsy group judge: prepared reference does not support patch sessions".into(),
+            ));
+        }
         Ok(Box::new(PsyPreparedGroup {
             prepared,
             color,
@@ -387,6 +393,7 @@ impl<P> ErasedPreparedGroup for PsyPreparedGroup<P>
 where
     P: PreparePatchSession + Send + 'static,
 {
+    #[cfg(feature = "adaptive-rdo-polish")]
     fn score_candidate(
         &mut self,
         candidate: PatchRegion<'_>,
