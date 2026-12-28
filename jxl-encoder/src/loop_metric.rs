@@ -191,6 +191,8 @@ pub trait ExternalLoopMetric: Send {
 #[derive(Clone)]
 pub struct ExternalMetric {
     inner: Arc<Mutex<Box<dyn ExternalLoopMetric>>>,
+    #[cfg(feature = "psy-loop")]
+    lagrangian_steering: bool,
 }
 
 impl core::fmt::Debug for ExternalMetric {
@@ -204,7 +206,25 @@ impl ExternalMetric {
     pub fn new(metric: impl ExternalLoopMetric + 'static) -> Self {
         Self {
             inner: Arc::new(Mutex::new(Box::new(metric))),
+            #[cfg(feature = "psy-loop")]
+            lagrangian_steering: false,
         }
+    }
+
+    #[cfg(feature = "psy-loop")]
+    pub(crate) fn new_with_lagrangian(
+        metric: impl ExternalLoopMetric + 'static,
+        lagrangian_steering: bool,
+    ) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(Box::new(metric))),
+            lagrangian_steering,
+        }
+    }
+
+    #[cfg(feature = "psy-loop")]
+    pub(crate) fn uses_lagrangian_steering(&self) -> bool {
+        self.lagrangian_steering
     }
 
     /// Wraps any [`zenpsy_api::PrepareReference`] metric using
