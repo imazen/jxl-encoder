@@ -920,6 +920,9 @@ pub(crate) fn apply_lossy_palette_with_budget(
                             total_palette_size as i32,
                             bit_depth,
                         );
+                        if index < 0 {
+                            qval[c] += predictions[c];
+                        }
                     }
                     let cd = 32.0 / (1i64 << (2 * (bit_depth - 8)).max(0)) as f32
                         * color_distance(&color_f, &qval);
@@ -985,7 +988,10 @@ pub(crate) fn apply_lossy_palette_with_budget(
         if key == [0, 0, 0] {
             continue;
         }
-        *delta_freq.entry(key).or_insert(0.0) += (delta_distances[i] as f64).sqrt().sqrt();
+        // `best_distance` can be negative when `index == -1` wins with
+        // `cd < 124.0` (`index_penalty = -124.0`); clamp at 0.0 so `.sqrt()`
+        // never produces `NaN` and poisons `delta_freq`.
+        *delta_freq.entry(key).or_insert(0.0) += (delta_distances[i].max(0.0) as f64).sqrt().sqrt();
     }
 
     // Weight by magnitude and normalize
@@ -995,9 +1001,10 @@ pub(crate) fn apply_lossy_palette_with_budget(
         *freq *= dist as f64 * delta_distance_multiplier as f64;
     }
 
-    // Sort by weighted frequency, take top deltas
+    // Sort by weighted frequency, take top deltas (total_cmp guarantees strict
+    // total ordering for Rust's driftsort even under edge-case float inputs).
     let mut sorted_deltas: Vec<([i32; 3], f64)> = delta_freq.into_iter().collect();
-    sorted_deltas.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(core::cmp::Ordering::Equal));
+    sorted_deltas.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
     let mut frequent_deltas: Vec<[i32; 3]> = Vec::new();
     for (delta, freq) in &sorted_deltas {
@@ -1036,9 +1043,7 @@ pub(crate) fn apply_lossy_palette_with_budget(
             } else {
                 lum_b
             };
-            key_a
-                .partial_cmp(&key_b)
-                .unwrap_or(core::cmp::Ordering::Equal)
+            key_a.total_cmp(&key_b)
         });
     }
 
@@ -1615,5 +1620,37 @@ mod tests {
         };
         // Negative values are treated as "unset" (defensive).
         assert_eq!(knobs.nb_prev_channels_cap(4), 4);
+    }
+
+    #[test]
+    fn lossy_palette_does_not_panic_when_index_neg1_wins() {
+        // Low-amplitude dark noise `(x / 4) + prng(0..=2)` yields >64 unique
+        // colors with many distinct non-zero deltas whose `index == -1`
+        // `best_distance = cd - 124.0 < 0.0`. Previously `.sqrt().sqrt()` on
+        // negative `delta_distances[i]` produced `NaN` and caused Rust's
+        // driftsort to panic in `sorted_deltas.sort_by`.
+        let (w, h) = (64usize, 64usize);
+        let mut rgb = Vec::with_capacity(w * h * 3);
+        let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next_u8 = || -> u8 {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((state >> 33) % 3) as u8
+        };
+        for _y in 0..h {
+            for x in 0..w {
+                let base = (x / 4) as u8;
+                rgb.push(base.saturating_add(next_u8()));
+                rgb.push(base.saturating_add(next_u8()));
+                rgb.push(base.saturating_add(next_u8()));
+            }
+        }
+        let mut img = ModularImage::from_rgb8(&rgb, w, h).expect("from_rgb8");
+        let res = apply_lossy_palette(&mut img, 0, 3, 64);
+        assert!(
+            res.is_some(),
+            "lossy palette should succeed without NaN panic"
+        );
     }
 }

@@ -2658,6 +2658,15 @@ pub struct LossyConfig {
     salience_focus: Option<SalienceFocusConfig>,
     /// Optional saliency-prioritized progressive delivery config (`None` by default).
     salience_progressive: Option<SalienceProgressiveConfig>,
+    /// Use lossy modular encoding (`FrameEncoding::Modular`) instead of VarDCT.
+    /// Mirrors `cjxl -m 1`. Default `false`.
+    modular: bool,
+    /// Optional squeeze override for lossy modular mode (`cjxl -R 0|1`).
+    /// `None` = content-adaptive auto selection; `Some(true)` = force Haar Squeeze;
+    /// `Some(false)` = force non-Squeeze closed-loop predictive quantization.
+    modular_squeeze: Option<bool>,
+    /// Optional modular group-size shift override (`cjxl -g 0..3`, `128 << shift`).
+    modular_group_size_shift: Option<u8>,
 }
 
 /// Multi-metric Phase 0 (RFC #3, 2026-05-25): which perceptual metric
@@ -3049,6 +3058,9 @@ impl LossyConfig {
             target_display: DisplayConfig::default(),
             salience_focus: None,
             salience_progressive: None,
+            modular: false,
+            modular_squeeze: None,
+            modular_group_size_shift: None,
         }
     }
 
@@ -3761,6 +3773,74 @@ impl LossyConfig {
     pub fn with_photon_noise_iso(mut self, iso: Option<f32>) -> Self {
         self.photon_noise_iso = iso.filter(|v| v.is_finite() && *v > 0.0);
         self
+    }
+
+    /// Enable or disable lossy modular encoding (`FrameEncoding::Modular`),
+    /// mirroring `cjxl -m 1` (default: `false`, uses VarDCT).
+    ///
+    /// When enabled, lossy encodes bypass VarDCT and use the lossy modular
+    /// engine (XYB Haar Squeeze with content-adaptive patches, subband deadzones,
+    /// and Modular EPF; or closed-loop predictive quantization on tiny images
+    /// `<= 144` pixels and when `with_modular_squeeze(Some(false))` is set).
+    ///
+    /// Honored settings: `distance`, `effort`, `epf_level`, `patches`, `lz77`,
+    /// `lz77_method`, `alpha_distance`, `modular_squeeze`, `modular_group_size`,
+    /// `content_class`, `simplify_invisible`, `non_finite_action`, and `threads`.
+    ///
+    /// Unsupported settings that return [`EncodeError::InvalidConfig`]:
+    /// `AdaptiveRdo`, chroma subsampling, rate-control targets, animation,
+    /// `resampling > 1` / `already_downsampled`, `noise` / `photon_noise_iso` /
+    /// `manual_noise_lut`, progressive modes, `lf_frame`, and non-default
+    /// `group_order`. VarDCT-only knobs (`ans`, `gaborish`, `faster_decoding`,
+    /// perceptual loop iteration counts) have no effect in modular mode.
+    pub fn with_modular(mut self, enable: bool) -> Self {
+        self.modular = enable;
+        self
+    }
+
+    /// Whether lossy modular encoding is enabled (default: `false`).
+    #[must_use]
+    pub fn modular(&self) -> bool {
+        self.modular
+    }
+
+    /// Override the Haar Squeeze transform selection when [`Self::modular`] is
+    /// enabled, mirroring `cjxl -R 0|1` (default: `None` = automatic).
+    ///
+    /// - `None`: uses XYB Haar Squeeze for all images with area `> 144` pixels
+    ///   (and all float/HDR inputs), and closed-loop predictive quantization for
+    ///   tiny integer images (`<= 144` pixels).
+    /// - `Some(true)`: force XYB Haar Squeeze (`cjxl -m 1 -R 1`).
+    /// - `Some(false)`: force non-Squeeze closed-loop predictive quantization in
+    ///   native RGB/YCoCg (`cjxl -m 1 -R 0`). Integer pixel layouts only; float
+    ///   layouts return [`EncodeError::UnsupportedPixelLayout`].
+    pub fn with_modular_squeeze(mut self, enable: Option<bool>) -> Self {
+        self.modular_squeeze = enable;
+        self
+    }
+
+    /// Currently-configured lossy modular squeeze override (`None` = auto).
+    #[must_use]
+    pub fn modular_squeeze(&self) -> Option<bool> {
+        self.modular_squeeze
+    }
+
+    /// Override the modular group-size shift (`0..=3`, group dimension
+    /// `128 << shift`: `0` = 128, `1` = 256, `2` = 512, `3` = 1024) when
+    /// [`Self::modular`] is enabled, mirroring `cjxl -g 0..3`.
+    ///
+    /// Values above `3` are clamped to `3`. `None` (default) selects a group
+    /// size automatically from the image dimensions. Ignored when
+    /// [`Self::modular`] is `false`.
+    pub fn with_modular_group_size(mut self, shift: Option<u8>) -> Self {
+        self.modular_group_size_shift = shift.map(|s| s.min(3));
+        self
+    }
+
+    /// Currently-configured lossy modular group-size shift override (`None` = auto).
+    #[must_use]
+    pub fn modular_group_size(&self) -> Option<u8> {
+        self.modular_group_size_shift
     }
 
     /// Enable/disable Wiener denoising pre-filter (default: false). Implies noise.
@@ -5601,15 +5681,7 @@ impl LossyConfig {
         // Conservative upper bound (the historical contract of this
         // method) = the calibrated `max`. See [`Self::estimate_encode`]
         // for the full min/typical/max breakdown.
-        crate::heuristics::estimate_encode(
-            width,
-            height,
-            layout.bytes_per_pixel() as u8,
-            layout.has_alpha(),
-            false,
-            self.effort,
-        )
-        .and_then(|e| {
+        self.estimate_encode(width, height, layout).and_then(|e| {
             let active_sal_prog = self.effective_salience_progressive();
             let planner_bytes = match active_sal_prog {
                 Some(pcfg) => pcfg.planner_memory_bytes(width, height)?,
@@ -5642,14 +5714,24 @@ impl LossyConfig {
         height: u32,
         layout: PixelLayout,
     ) -> Option<crate::heuristics::EncodeEstimate> {
-        crate::heuristics::estimate_encode(
-            width,
-            height,
-            layout.bytes_per_pixel() as u8,
-            layout.has_alpha(),
-            false,
-            self.effort,
-        )
+        if self.modular {
+            crate::heuristics::estimate_encode_lossy_modular(
+                width,
+                height,
+                layout.bytes_per_pixel() as u8,
+                layout.has_alpha(),
+                self.effort,
+            )
+        } else {
+            crate::heuristics::estimate_encode(
+                width,
+                height,
+                layout.bytes_per_pixel() as u8,
+                layout.has_alpha(),
+                false,
+                self.effort,
+            )
+        }
     }
 
     /// Butteraugli quantization loop iterations.
@@ -6627,6 +6709,13 @@ impl<'a> EncodeRequest<'a> {
             }));
         }
         if let ConfigRef::Lossy(config) = self.config
+            && config.modular
+        {
+            return Err(at!(EncodeError::InvalidConfig {
+                message: "lossy modular is not implemented for animation; use LossyConfig::with_modular(false) or LosslessConfig".into(),
+            }));
+        }
+        if let ConfigRef::Lossy(config) = self.config
             && config.lossy_tuning == LossyTuning::AdaptiveRdo
         {
             return Err(at!(EncodeError::InvalidConfig {
@@ -7409,6 +7498,24 @@ impl<'a> EncodeRequest<'a> {
     }
 
     fn preflight(&self, bound: bool) -> Result<EncodePreflight> {
+        if let ConfigRef::Lossy(cfg) = self.config
+            && cfg.modular
+        {
+            return encode_preflight_lossy_modular(
+                self.width,
+                self.height,
+                self.layout.bytes_per_pixel() as u8,
+                self.layout.has_alpha(),
+                cfg.effort,
+                if bound && !cfg!(feature = "parallel") {
+                    1
+                } else {
+                    cfg.threads
+                },
+                false,
+                self.limits,
+            );
+        }
         let (is_lossless, effort, requested_threads) = match self.config {
             ConfigRef::Lossless(cfg) => (true, cfg.effort, cfg.threads),
             ConfigRef::Lossy(cfg) => (false, cfg.effort, cfg.threads),
@@ -9021,6 +9128,9 @@ impl<'a> EncodeRequest<'a> {
         pixels: &[u8],
         budget: &alloc::sync::Arc<crate::budget::MemoryBudget>,
     ) -> core::result::Result<(Vec<u8>, EncodeStats), EncodeError> {
+        if cfg.modular {
+            return self.encode_lossy_modular(cfg, pixels, budget);
+        }
         let adaptive_rdo = cfg.lossy_tuning == LossyTuning::AdaptiveRdo;
         if adaptive_rdo {
             if !cfg!(feature = "std") {
@@ -10146,6 +10256,565 @@ impl<'a> EncodeRequest<'a> {
         Ok((output.data, stats))
     }
 
+    fn encode_lossy_modular(
+        &self,
+        cfg: &LossyConfig,
+        pixels: &[u8],
+        budget: &alloc::sync::Arc<crate::budget::MemoryBudget>,
+    ) -> core::result::Result<(Vec<u8>, EncodeStats), EncodeError> {
+        if cfg.lossy_tuning == LossyTuning::AdaptiveRdo {
+            return Err(EncodeError::InvalidConfig {
+                message: "LossyConfig::with_modular(true) cannot be combined with AdaptiveRdo"
+                    .into(),
+            });
+        }
+        if !cfg.chroma_subsampling.is_full() {
+            return Err(EncodeError::InvalidConfig {
+                message: format!(
+                    "LossyConfig::with_modular(true) does not support chroma subsampling {}",
+                    cfg.chroma_subsampling.tag()
+                ),
+            });
+        }
+        if cfg.resampling > 1 || cfg.already_downsampled {
+            return Err(EncodeError::InvalidConfig {
+                message: "LossyConfig::with_modular(true) does not support resampling or \
+                          already_downsampled"
+                    .into(),
+            });
+        }
+        if cfg.noise || cfg.photon_noise_iso.is_some() || cfg.manual_noise_lut.is_some() {
+            return Err(EncodeError::InvalidConfig {
+                message: "LossyConfig::with_modular(true) does not support noise synthesis".into(),
+            });
+        }
+        if cfg.progressive != ProgressiveMode::Single {
+            return Err(EncodeError::InvalidConfig {
+                message:
+                    "LossyConfig::with_modular(true) does not support VarDCT progressive modes"
+                        .into(),
+            });
+        }
+        if cfg.lf_frame || cfg.progressive_dc > 0 {
+            return Err(EncodeError::InvalidConfig {
+                message: "LossyConfig::with_modular(true) does not support LF frames / \
+                          progressive_dc"
+                    .into(),
+            });
+        }
+        if cfg.group_order.is_some_and(|g| g != 0) || cfg.center_first {
+            return Err(EncodeError::InvalidConfig {
+                message: "LossyConfig::with_modular(true) does not support non-default group \
+                          ordering"
+                    .into(),
+            });
+        }
+        #[cfg(feature = "rate-control")]
+        if self.rate_control.is_some() {
+            return Err(EncodeError::InvalidConfig {
+                message: "LossyConfig::with_modular(true) requires distance-based encoding".into(),
+            });
+        }
+
+        // Refuse duplicate Alpha extra channel alongside an alpha-carrying pixel layout
+        // (mirrors VarDCT's check).
+        let has_alpha_in_layout = self.layout.has_alpha();
+        if has_alpha_in_layout {
+            for ec in self.extra_channels.iter() {
+                if matches!(
+                    ec.info().ec_type,
+                    crate::headers::extra_channels::ExtraChannelType::Alpha
+                ) {
+                    return Err(EncodeError::InvalidInput {
+                        message: "Alpha extra channel conflicts with the pixel layout's alpha \
+                                 (use a non-Alpha layout or omit the extra)"
+                            .to_string(),
+                    });
+                }
+            }
+        }
+
+        let w = self.width as usize;
+        let h = self.height as usize;
+
+        // Resolve color encoding (explicit > implied by layout > source_gamma > default).
+        use crate::headers::color_encoding::{ColorEncoding, TransferFunction};
+        let color_encoding = if let Some(ce) = self.color_encoding.clone() {
+            ce
+        } else if let Some(gamma) = self.source_gamma {
+            if self.layout.is_grayscale() {
+                ColorEncoding::gray_with_gamma(gamma)
+            } else {
+                ColorEncoding::with_gamma(gamma)
+            }
+        } else {
+            match self.layout.implied_transfer_function() {
+                Some(TransferFunction::Pq) => ColorEncoding::bt2100_pq(),
+                Some(TransferFunction::Hlg) => ColorEncoding::bt2100_hlg(),
+                Some(TransferFunction::Bt709) => ColorEncoding {
+                    transfer_function: TransferFunction::Bt709,
+                    ..ColorEncoding::srgb()
+                },
+                Some(TransferFunction::Linear) => {
+                    if self.layout.is_grayscale() {
+                        ColorEncoding {
+                            transfer_function: TransferFunction::Linear,
+                            ..ColorEncoding::gray()
+                        }
+                    } else {
+                        ColorEncoding::linear_srgb()
+                    }
+                }
+                _ => {
+                    if self.layout.is_grayscale() {
+                        ColorEncoding::gray()
+                    } else {
+                        ColorEncoding::srgb()
+                    }
+                }
+            }
+        };
+
+        let mut intensity_target = match color_encoding.transfer_function {
+            TransferFunction::Pq => 10_000.0,
+            TransferFunction::Hlg => 1_000.0,
+            _ => 255.0,
+        };
+        let mut orientation = crate::headers::file_header::Orientation::Identity;
+        let mut min_nits = 0.0f32;
+        let mut relative_to_max_display = false;
+        let mut linear_below = 0.0f32;
+        let mut intrinsic_size = None;
+        let icc_profile = self.metadata.and_then(|m| m.icc_profile);
+        if let Some(meta) = self.metadata {
+            orientation = meta.orientation;
+            if let Some(it) = meta.intensity_target {
+                intensity_target = it;
+            }
+            if let Some(mn) = meta.min_nits {
+                min_nits = mn;
+            }
+            if let Some(r) = meta.relative_to_max_display {
+                relative_to_max_display = r;
+            }
+            if let Some(lb) = meta.linear_below {
+                linear_below = lb;
+            }
+            if meta.intrinsic_size.is_some() {
+                intrinsic_size = meta.intrinsic_size;
+            }
+        }
+        if let Some(it) = self.intensity_target {
+            intensity_target = it;
+        }
+        if let Some(mn) = self.min_nits {
+            min_nits = mn;
+        }
+        if let Some(r) = self.relative_to_max_display {
+            relative_to_max_display = r;
+        }
+        if let Some(lb) = self.linear_below {
+            linear_below = lb;
+        }
+
+        // Fast content classification for u8 layouts (O(1)-subsampled, < 0.3 ms).
+        let gshift =
+            crate::modular::lossy::resolve_group_size_shift(w, h, cfg.modular_group_size_shift)
+                as usize;
+        let group_dim = 128usize << gshift;
+        let analysis = match self.layout {
+            PixelLayout::Rgb8 => crate::modular::lossy::analyze_content_u8(
+                pixels, w, h, 3, false, group_dim, self.stop,
+            )
+            .map_err(EncodeError::from)?,
+            PixelLayout::Rgba8 => crate::modular::lossy::analyze_content_u8(
+                pixels, w, h, 4, false, group_dim, self.stop,
+            )
+            .map_err(EncodeError::from)?,
+            PixelLayout::Bgr8 => crate::modular::lossy::analyze_content_u8(
+                pixels, w, h, 3, false, group_dim, self.stop,
+            )
+            .map_err(EncodeError::from)?,
+            PixelLayout::Bgra8 => crate::modular::lossy::analyze_content_u8(
+                pixels, w, h, 4, false, group_dim, self.stop,
+            )
+            .map_err(EncodeError::from)?,
+            PixelLayout::Gray8 => crate::modular::lossy::analyze_content_u8(
+                pixels, w, h, 1, true, group_dim, self.stop,
+            )
+            .map_err(EncodeError::from)?,
+            PixelLayout::GrayAlpha8 => crate::modular::lossy::analyze_content_u8(
+                pixels, w, h, 2, true, group_dim, self.stop,
+            )
+            .map_err(EncodeError::from)?,
+            _ => crate::modular::lossy::ContentAnalysis {
+                class: crate::modular::lossy::LossyModularClass::Photo,
+                group_is_ui: vec![false; w.div_ceil(group_dim) * h.div_ceil(group_dim)],
+                has_text_edges: false,
+            },
+        };
+
+        let is_integer_sdr = matches!(
+            self.layout,
+            PixelLayout::Rgb8
+                | PixelLayout::Rgba8
+                | PixelLayout::Bgr8
+                | PixelLayout::Bgra8
+                | PixelLayout::Gray8
+                | PixelLayout::GrayAlpha8
+                | PixelLayout::Rgb16
+                | PixelLayout::Rgba16
+                | PixelLayout::Gray16
+                | PixelLayout::GrayAlpha16
+        );
+        let bit_depth = self
+            .bits_per_sample
+            .unwrap_or(if self.layout.is_16bit() { 16 } else { 8 });
+        let sbd = self.layout.source_bit_depth();
+        let source_bit_depth = if sbd.0 { Some(sbd) } else { None };
+        let (float_sample, exponent_bits) = self
+            .layout
+            .lossless_float_bit_depth()
+            .map_or((false, 0), |(_, eb)| (true, eb));
+
+        // Build extra-channel info metadata list (matching VarDCT / lossless order).
+        let mut extra_infos: Vec<crate::headers::extra_channels::ExtraChannelInfo> = Vec::new();
+        if has_alpha_in_layout {
+            let mut ai = crate::headers::extra_channels::ExtraChannelInfo::alpha();
+            ai.alpha_associated = self.premultiplied_alpha;
+            if let Some((fb, fe)) = self.layout.lossless_float_bit_depth() {
+                ai.bit_depth = crate::headers::file_header::BitDepth {
+                    float_sample: true,
+                    bits_per_sample: fb,
+                    exponent_bits: fe,
+                };
+            } else {
+                ai.bit_depth.bits_per_sample = bit_depth;
+            }
+            extra_infos.push(ai);
+        }
+        for ec in self.extra_channels.iter() {
+            extra_infos.push(ec.info.clone());
+        }
+
+        let lz77_method = cfg.lz77_method.unwrap_or(if cfg.effort >= 9 {
+            Lz77Method::Optimal
+        } else if cfg.effort >= 8 {
+            Lz77Method::Greedy
+        } else {
+            Lz77Method::Rle
+        });
+
+        let mod_req = crate::modular::lossy::LossyModularRequest {
+            width: w,
+            height: h,
+            distance: cfg.distance,
+            effort: cfg.effort,
+            modular_squeeze: cfg.modular_squeeze,
+            group_size_shift: cfg.modular_group_size_shift,
+            alpha_distance: cfg.alpha_distance,
+            epf_level: cfg.epf_level as i32,
+            patches_override: cfg.patches,
+            lz77_override: cfg.lz77,
+            lz77_method,
+            is_grayscale: self.layout.is_grayscale(),
+            bit_depth,
+            float_sample,
+            exponent_bits,
+            source_bit_depth,
+            color_encoding,
+            icc_profile,
+            orientation,
+            intensity_target,
+            min_nits,
+            relative_to_max_display,
+            linear_below,
+            intrinsic_size,
+            extra_channel_infos: extra_infos,
+            content_hint: cfg.content_class,
+            budget: Some(budget),
+            stop: self.stop,
+        };
+
+        let use_squeeze_xyb =
+            crate::modular::lossy::should_use_squeeze_xyb(&mod_req, &analysis, is_integer_sdr);
+
+        let (data, needs_modular_32bit, frame_level) = if use_squeeze_xyb {
+            // Fast zero-allocation sRGB u8 path: skips allocating a full-image 12 B/px
+            // `linear_rgb: Vec<f32>` buffer when input is pure sRGB-transfer u8 (no
+            // custom gamma, no ICC, no row stride).
+            let can_fast_srgb_u8 = matches!(self.layout, PixelLayout::Rgb8 | PixelLayout::Bgr8)
+                && mod_req.color_encoding.transfer_function == TransferFunction::Srgb
+                && mod_req.color_encoding.gamma.is_none()
+                && self.source_gamma.is_none()
+                && self.row_stride.is_none()
+                && self.metadata.and_then(|m| m.icc_profile).is_none();
+
+            if can_fast_srgb_u8 {
+                let mut extras_vec: Vec<crate::api::ExtraChannel<'_>> = Vec::new();
+                for ec in self.extra_channels.iter() {
+                    extras_vec.push(ec.clone());
+                }
+                let mut mod_req = mod_req;
+                mod_req.extra_channel_infos = extras_vec.iter().map(|ec| ec.info.clone()).collect();
+                let extra_mod = crate::modular::lossy::extra_channels_to_modular(
+                    &extras_vec,
+                    w,
+                    h,
+                    Some(budget),
+                    self.stop,
+                )
+                .map_err(EncodeError::from)?;
+                crate::modular::lossy::encode_lossy_modular_squeeze_xyb(
+                    &mod_req,
+                    crate::modular::lossy::SqueezeRgbInput::SrgbU8 {
+                        data: pixels,
+                        bpp: 3,
+                        bgr: matches!(self.layout, PixelLayout::Bgr8),
+                    },
+                    &extra_mod,
+                    &analysis,
+                )
+                .map_err(EncodeError::from)?
+            } else {
+                let LossyPixels {
+                    mut linear_rgb,
+                    alpha,
+                    synthesised_black_u8,
+                    synthesised_black_u16,
+                    ..
+                } = self.prepare_lossy_pixels(cfg, pixels, w, h, budget)?;
+
+                // Honor `NonFiniteAction` identically to VarDCT (vardct/encoder.rs:4151).
+                match cfg.non_finite_action {
+                    NonFiniteAction::Error => {
+                        if !jxl_simd::is_finite_plane(&linear_rgb) {
+                            return Err(EncodeError::InvalidInput {
+                                message: "non-finite (NaN / ±Inf) value detected in linear-RGB \
+                                          input. Use LossyConfig::with_non_finite_action(\
+                                          NonFiniteAction::Sanitize) to silently scrub non-finite \
+                                          values to 0.0 instead."
+                                    .into(),
+                            });
+                        }
+                    }
+                    NonFiniteAction::Sanitize => {
+                        let _ = jxl_simd::sanitize_finite(&mut linear_rgb);
+                    }
+                }
+
+                let alpha_u16: Option<Vec<u16>> = match self.layout {
+                    PixelLayout::Rgba16 => Some(extract_alpha_u16_raw(pixels, 4, 3, self.stop)),
+                    PixelLayout::GrayAlpha16 => {
+                        Some(extract_alpha_u16_raw(pixels, 2, 1, self.stop))
+                    }
+                    _ => None,
+                };
+                let lossy_alpha = cfg.alpha_distance.is_some_and(|d| d > 0.0);
+                let alpha_float: Option<AlphaPlane> = {
+                    let stride = if self.layout.is_grayscale() { 2 } else { 4 };
+                    let values: Option<Vec<f32>> = match self.layout {
+                        PixelLayout::RgbaLinearF16 | PixelLayout::GrayAlphaLinearF16 => {
+                            let h_lanes: &[u16] = &cast_pixel_lanes(pixels);
+                            Some(
+                                h_lanes
+                                    .chunks(stride)
+                                    .map(|px| crate::f16::f16_bits_to_f32(px[stride - 1]))
+                                    .collect(),
+                            )
+                        }
+                        PixelLayout::RgbaLinearF32
+                        | PixelLayout::RgbaPqF32
+                        | PixelLayout::RgbaHlgF32
+                        | PixelLayout::RgbaBt709F32
+                        | PixelLayout::GrayAlphaLinearF32 => {
+                            let f_lanes: &[f32] = &cast_pixel_lanes(pixels);
+                            Some(f_lanes.chunks(stride).map(|px| px[stride - 1]).collect())
+                        }
+                        _ => None,
+                    };
+                    values.map(|mut v| {
+                        let _ = jxl_simd::sanitize_finite(&mut v);
+                        AlphaPlane::choose(v, lossy_alpha)
+                    })
+                };
+
+                if cfg.simplify_invisible
+                    && !self.premultiplied_alpha
+                    && let Some(alpha_buf) =
+                        exact_alpha_visibility(self.layout, pixels, alpha_u16.as_deref())
+                            .as_ref()
+                            .or(alpha.as_ref())
+                    && crate::vardct::simplify_invisible::has_any_invisible_pixels(alpha_buf)
+                {
+                    crate::vardct::simplify_invisible::simplify_invisible_rgb(
+                        &mut linear_rgb,
+                        alpha_buf,
+                        w,
+                        h,
+                        false,
+                    );
+                }
+
+                let mut extras_vec: Vec<crate::api::ExtraChannel<'_>> = Vec::new();
+                let mut mod_req = mod_req;
+                if let Some(ref k_u8) = synthesised_black_u8 {
+                    let mut black = crate::api::ExtraChannel::black(k_u8);
+                    black.info.bit_depth.bits_per_sample = self.bits_per_sample.unwrap_or(8);
+                    extras_vec.push(black);
+                }
+                if let Some(ref k_u16) = synthesised_black_u16 {
+                    let mut black = crate::api::ExtraChannel::black_u16(k_u16);
+                    black.info.bit_depth.bits_per_sample = self.bits_per_sample.unwrap_or(16);
+                    extras_vec.push(black);
+                }
+                if has_alpha_in_layout {
+                    if let Some(ref a16) = alpha_u16 {
+                        extras_vec.push(crate::api::ExtraChannel::from_alpha_u16(
+                            a16,
+                            self.premultiplied_alpha,
+                            bit_depth,
+                        ));
+                    } else if let Some(ref af) = alpha_float {
+                        let ec = match af {
+                            AlphaPlane::U16(a) => crate::api::ExtraChannel::from_alpha_u16(
+                                a,
+                                self.premultiplied_alpha,
+                                16,
+                            ),
+                            AlphaPlane::F16(a) => crate::api::ExtraChannel::from_alpha_f16(
+                                a,
+                                self.premultiplied_alpha,
+                            ),
+                            AlphaPlane::F32(a) => crate::api::ExtraChannel::from_alpha_f32(
+                                a,
+                                self.premultiplied_alpha,
+                            ),
+                        };
+                        extras_vec.push(ec);
+                    } else if let Some(ref a8) = alpha {
+                        extras_vec.push(crate::api::ExtraChannel::from_alpha_buf(
+                            a8,
+                            self.premultiplied_alpha,
+                        ));
+                    }
+                }
+                for ec in self.extra_channels.iter() {
+                    extras_vec.push(ec.clone());
+                }
+                // Derive `extra_channel_infos` directly from `extras_vec` so
+                // FileHeader bit-depth/type metadata and encoded sample buffers
+                // can never disagree (including AlphaPlane::F16 / F32 / U16).
+                mod_req.extra_channel_infos = extras_vec.iter().map(|ec| ec.info.clone()).collect();
+
+                let extra_mod = crate::modular::lossy::extra_channels_to_modular(
+                    &extras_vec,
+                    w,
+                    h,
+                    Some(budget),
+                    self.stop,
+                )
+                .map_err(EncodeError::from)?;
+                crate::modular::lossy::encode_lossy_modular_squeeze_xyb(
+                    &mod_req,
+                    crate::modular::lossy::SqueezeRgbInput::LinearF32(&linear_rgb),
+                    &extra_mod,
+                    &analysis,
+                )
+                .map_err(EncodeError::from)?
+            }
+        } else {
+            // Engine 2: Closed-Loop Predictive Quantization (native RGB/Gray/YCoCg RCT).
+            use crate::modular::channel::ModularImage;
+            let budget_opt = Some(budget);
+            let mut image = match self.layout {
+                PixelLayout::Rgb8 => {
+                    ModularImage::from_rgb8_with_budget(pixels, w, h, budget_opt, self.stop)
+                }
+                PixelLayout::Rgba8 => {
+                    ModularImage::from_rgba8_with_budget(pixels, w, h, budget_opt, self.stop)
+                }
+                PixelLayout::Bgr8 => ModularImage::from_rgb8_with_budget(
+                    &bgr_to_rgb(pixels, 3, self.stop),
+                    w,
+                    h,
+                    budget_opt,
+                    self.stop,
+                ),
+                PixelLayout::Bgra8 => ModularImage::from_rgba8_with_budget(
+                    &bgr_to_rgb(pixels, 4, self.stop),
+                    w,
+                    h,
+                    budget_opt,
+                    self.stop,
+                ),
+                PixelLayout::Gray8 => ModularImage::from_gray8(pixels, w, h),
+                PixelLayout::GrayAlpha8 => ModularImage::from_grayalpha8(pixels, w, h),
+                PixelLayout::Rgb16 => ModularImage::from_rgb16_native_stop(pixels, w, h, self.stop),
+                PixelLayout::Rgba16 => {
+                    ModularImage::from_rgba16_native_stop(pixels, w, h, self.stop)
+                }
+                PixelLayout::Gray16 => ModularImage::from_gray16_native(pixels, w, h),
+                PixelLayout::GrayAlpha16 => ModularImage::from_grayalpha16_native(pixels, w, h),
+                other => {
+                    return Err(EncodeError::UnsupportedPixelLayout(other));
+                }
+            }
+            .map_err(EncodeError::from)?;
+            image.bit_depth = bit_depth;
+
+            // Simplify invisible pixels on straight RGBA/GrayAlpha for smaller closed-loop streams!
+            if cfg.simplify_invisible && image.has_alpha && !self.premultiplied_alpha {
+                let alpha_idx = image.channels.len() - 1;
+                let alpha_plane: Vec<i32> = image.channels[alpha_idx].data().to_vec();
+                if alpha_plane.contains(&0) {
+                    for ch in &mut image.channels[..alpha_idx] {
+                        let plane = ch.data_mut();
+                        let mut last_vis = 0i32;
+                        for (px, &a) in plane.iter_mut().zip(alpha_plane.iter()) {
+                            if a == 0 {
+                                *px = last_vis;
+                            } else {
+                                last_vis = *px;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Append user-supplied extra channels.
+            for ec in self.extra_channels.iter() {
+                let (ec_w, ec_h) = ec.downsampled_dims(w, h);
+                let shift = ec.info.dim_shift;
+                match ec.data {
+                    ExtraChannelBuf::U8(d) => {
+                        image.push_extra_channel_u8_with_shift(d, ec_w, ec_h, shift, shift)
+                    }
+                    ExtraChannelBuf::U16(d) => {
+                        image.push_extra_channel_u16_with_shift(d, ec_w, ec_h, shift, shift)
+                    }
+                    ExtraChannelBuf::F32(d) => {
+                        image.push_extra_channel_f32_with_shift(d, ec_w, ec_h, shift, shift)
+                    }
+                }
+                .map_err(EncodeError::from)?;
+            }
+
+            crate::modular::lossy::encode_lossy_modular_closed_loop(&mod_req, image, &analysis)
+                .map_err(EncodeError::from)?
+        };
+
+        let stats = EncodeStats {
+            mode: EncodeMode::Lossy,
+            needs_modular_32bit,
+            needs_frame_level10: frame_level == 10,
+            gaborish: false,
+            ans: true,
+            ..Default::default()
+        };
+        Ok((data, stats))
+    }
+
     #[cfg(all(
         feature = "std",
         feature = "chroma-subsampling",
@@ -10631,17 +11300,30 @@ impl LossyEncoder {
             self.cfg.validate().map_err(at_from)?;
             validate_lossy_manual_splines(&self.cfg)?;
             self.check_input_limits()?;
-            encode_preflight(
-                self.width,
-                self.height,
-                self.layout.bytes_per_pixel() as u8,
-                self.layout.has_alpha(),
-                false,
-                self.cfg.effort,
-                self.cfg.threads,
-                false,
-                self.limits.as_ref(),
-            )?;
+            if self.cfg.modular {
+                encode_preflight_lossy_modular(
+                    self.width,
+                    self.height,
+                    self.layout.bytes_per_pixel() as u8,
+                    self.layout.has_alpha(),
+                    self.cfg.effort,
+                    self.cfg.threads,
+                    false,
+                    self.limits.as_ref(),
+                )?;
+            } else {
+                encode_preflight(
+                    self.width,
+                    self.height,
+                    self.layout.bytes_per_pixel() as u8,
+                    self.layout.has_alpha(),
+                    false,
+                    self.cfg.effort,
+                    self.cfg.threads,
+                    false,
+                    self.limits.as_ref(),
+                )?;
+            }
             let input_bytes = w * self.height as usize * self.layout.bytes_per_pixel();
             self.source_pixels
                 .try_reserve(input_bytes - self.source_pixels.len())
@@ -12270,6 +12952,91 @@ pub(crate) fn encode_preflight_with_sectioned(
             1
         },
         sectioned_tree_estimate: sectioned_engages(estimate_threads),
+        bound: false,
+    })
+}
+
+/// Admission & memory-budget preflight for `LossyConfig::with_modular(true)`.
+///
+/// Uses the exact same calibrated [`crate::heuristics::estimate_encode_lossy_modular_threaded`]
+/// band as `LossyConfig::estimate_encode` / `LossyConfig::estimate_peak_memory_bytes`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn encode_preflight_lossy_modular(
+    width: u32,
+    height: u32,
+    input_bpp: u8,
+    has_alpha: bool,
+    effort: u8,
+    requested_threads: usize,
+    admission_only: bool,
+    limits: Option<&Limits>,
+) -> Result<EncodePreflight> {
+    let budget_cap = limits
+        .and_then(|l| l.max_memory_bytes())
+        .unwrap_or(Limits::default_max_memory_bytes(false));
+    let fallible = limits.is_some_and(|l| l.fallible_alloc());
+    let overflow = || {
+        at!(EncodeError::LimitExceeded {
+            message: format!("image {width}x{height} too large for working-set estimate"),
+        })
+    };
+    let est_at = |threads: usize| -> Result<u64> {
+        crate::heuristics::estimate_encode_lossy_modular_threaded(
+            width, height, input_bpp, has_alpha, effort, threads,
+        )
+        .map(|e| e.peak_memory_bytes)
+        .ok_or_else(overflow)
+    };
+    let start = if requested_threads == 0 {
+        ambient_thread_count()
+    } else {
+        requested_threads
+    }
+    .max(1);
+    let est_t1 = est_at(1)?;
+    if est_t1 > budget_cap {
+        return Err(at!(EncodeError::LimitExceeded {
+            message: format!(
+                "estimated peak working set {est_t1} bytes for {width}x{height} \
+                 lossy modular effort {effort} (minimum-thread floor) exceeds memory \
+                 budget cap {budget_cap}; raise the cap via \
+                 Limits::with_max_memory_bytes if this encode is intended"
+            ),
+        }));
+    }
+    let (threads, estimate_threads, estimated_peak_bytes) = if admission_only {
+        (requested_threads, 1, est_t1)
+    } else {
+        let thread_target = match available_ram_bytes() {
+            Some(avail) => budget_cap.min(avail.saturating_mul(4) / 5),
+            None => budget_cap,
+        };
+        let mut t = start;
+        let mut est = est_at(t)?;
+        while t > 1 && est > thread_target {
+            let next = est_at(t - 1)?;
+            if next >= est {
+                break;
+            }
+            t -= 1;
+            est = next;
+        }
+        if t == start {
+            (requested_threads, t, est)
+        } else {
+            (t, t, est)
+        }
+    };
+    Ok(EncodePreflight {
+        budget: crate::budget::MemoryBudget::with_alloc_policy(budget_cap, fallible),
+        threads,
+        estimated_peak_bytes,
+        effective_threads: if cfg!(feature = "parallel") {
+            estimate_threads
+        } else {
+            1
+        },
+        sectioned_tree_estimate: false,
         bound: false,
     })
 }

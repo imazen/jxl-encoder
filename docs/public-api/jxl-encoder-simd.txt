@@ -6,23 +6,23 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: jxl-encoder-simd.txt 140 lines (supported surface) | jxl-encoder-simd.features.txt 0 added (features: avx512,std) | jxl-encoder-simd.internal.txt 8 lines (9 hidden + 0 excluded-feature)
+# files: jxl-encoder-simd.txt 146 lines (supported surface) | jxl-encoder-simd.features.txt 0 added (features: avx512,std) | jxl-encoder-simd.internal.txt 8 lines (8 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                 1
 #   pub types (struct/enum/trait/alias)         2
 #   pub consts/statics                          6
-#   free functions                            120
+#   free functions                            126
 #   struct fields                               4
 #   enum variants                               4
 #   trait roster entries (type × trait)         8
 #   auto-trait-complete types                   2
 #
 # per-module pub lines:
-#   (root)                          137
+#   (root)                          143
 
-## items (137 lines)
+## items (143 lines)
 
 pub mod jxl_encoder_simd
 pub enum XybCubeRoot
@@ -99,6 +99,10 @@ pub fn fast_powf(f32, f32) -> f32
 pub fn forward_xyb_scalar(XybCubeRoot, &[f32], &[f32], &[f32], &mut [f32], &mut [f32], &mut [f32], usize)
 pub fn fused_dct8_entropy(&[f32], usize, usize, usize, &[f32; 64], &[f32; 64], &[f32; 64], f32, f32, f32, &mut [f32; 64], core::option::Option<&mut [f32; 64]>) -> EntropyCoeffResult
 pub fn fused_dct8_entropy_fallback(&[f32], usize, usize, usize, &[f32; 64], &[f32; 64], &[f32; 64], f32, f32, f32, &mut [f32; 64], core::option::Option<&mut [f32; 64]>) -> EntropyCoeffResult
+pub fn fwd_h_squeeze_row(&[i32], &mut [i32], &mut [i32])
+pub fn fwd_h_squeeze_row_scalar(&[i32], &mut [i32], &mut [i32])
+pub fn fwd_v_squeeze_row(core::option::Option<&[i32]>, &[i32], &[i32], core::option::Option<&[i32]>, core::option::Option<&[i32]>, &mut [i32], &mut [i32])
+pub fn fwd_v_squeeze_row_scalar(core::option::Option<&[i32]>, &[i32], &[i32], core::option::Option<&[i32]>, core::option::Option<&[i32]>, &mut [i32], &mut [i32])
 pub fn gab_smooth_channel(&mut [f32], &mut [f32], usize, usize, f32, f32, f32)
 pub fn gab_smooth_scalar(&mut [f32], &[f32], usize, usize, f32, f32, f32)
 pub fn gaborish_5x5_channel(&mut [f32], &mut [f32], usize, usize, f32, f32, f32, f32, f32, f32)
@@ -152,6 +156,8 @@ pub fn quantize_block_dct8_libjxl(&[f32; 64], &[f32; 64], f32, &[f32; 4], &mut [
 pub fn quantize_block_large(&[f32], &[f32], f32, &[f32; 4], usize, usize, usize, usize, &mut [i32])
 pub fn quantize_block_large_libjxl(&[f32], &[f32], f32, &[f32; 4], usize, usize, usize, usize, &mut [i32])
 pub fn quantize_dct8_scalar(&[f32; 64], &[f32; 64], f32, &[f32; 4], &mut [i32; 64])
+pub fn quantize_deadzone_i32(&mut [i32], i32, i32, i32)
+pub fn quantize_deadzone_i32_scalar(&mut [i32], i32, i32, i32)
 pub fn quantize_large_scalar(&[f32], &[f32], f32, &[f32; 4], usize, usize, usize, usize, &mut [i32])
 pub fn sanitize_finite(&mut [f32]) -> bool
 pub fn sanitize_finite_scalar(&mut [f32]) -> bool

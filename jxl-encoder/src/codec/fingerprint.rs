@@ -53,6 +53,11 @@ impl ResolvedState<'_> {
                 alpha.map(float_bits).hash(&mut hash);
                 (alpha.is_some() && config.alpha_squeeze()).hash(&mut hash);
                 config.codec_keeps_invisible().hash(&mut hash);
+                if config.modular() {
+                    hash.write_u8(0x4d);
+                    config.modular_squeeze().hash(&mut hash);
+                    config.modular_group_size().hash(&mut hash);
+                }
             }
             Self::Modular(config) => {
                 hash.write_u8(2);

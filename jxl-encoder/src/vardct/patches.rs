@@ -535,6 +535,43 @@ impl PatchesData {
         effective
     }
 
+    /// Lossy-modular variant of [`Self::is_cost_effective`].
+    ///
+    /// Unlike VarDCT (where 8×8 DCT blocks absorb repeating edges at high
+    /// distances), Haar-Squeeze lossy modular has no block transform, so
+    /// repeating UI/text glyphs continue saving substantial bits even at
+    /// `distance >= 10`. Clamping the distance decay at `d = 4.0` and using a
+    /// modular-calibrated per-pixel savings factor prevents sudden size jumps
+    /// when `distance` crosses 10.
+    pub(crate) fn is_cost_effective_modular(
+        &self,
+        distance: f32,
+        use_ans: bool,
+        stop: Option<&dyn enough::Stop>,
+    ) -> crate::error::Result<bool> {
+        crate::error::check_stop(stop)?;
+        let ref_overhead = trial_encode_ref_frame_bytes(self, distance, use_ans);
+        if ref_overhead == usize::MAX {
+            return Ok(false);
+        }
+        crate::error::check_stop(stop)?;
+        let dict_overhead = trial_encode_dict_section_bytes(self, use_ans)
+            .unwrap_or_else(|| self.ref_positions.len() * 5 + self.positions.len() * 5);
+        let total_overhead = ref_overhead.saturating_add(dict_overhead);
+        let total_patch_pixels: usize = self
+            .positions
+            .iter()
+            .map(|pos| {
+                let rp = &self.ref_positions[pos.ref_pos_idx];
+                (rp.xsize as usize) * (rp.ysize as usize)
+            })
+            .sum();
+        const MODULAR_SAVINGS_BPP: f64 = 1.15;
+        let d_clamped = (distance.clamp(1.0, 4.0) as f64).sqrt();
+        let savings_est = (total_patch_pixels as f64 / d_clamped * MODULAR_SAVINGS_BPP) as usize;
+        Ok(2usize.saturating_mul(savings_est) >= 3usize.saturating_mul(total_overhead))
+    }
+
     /// Lossless variant of [`Self::is_cost_effective`] — RFC#45 chunks
     /// 4-7 backport to the lossless (`find_and_build_lossless`) path.
     ///
@@ -742,6 +779,26 @@ impl PatchesData {
             self.ref_image[1][i] = y_int as f32 * DC_QUANT_Y;
             // B roundtrips through: round(B*256)/256 (B-Y cancels in decoder)
             self.ref_image[2][i] = b_int as f32 * DC_QUANT_B;
+        }
+    }
+
+    /// Distance-aware counterpart to [`Self::quantize_ref_image`] matching the
+    /// exact `compute_patches_dc_quant(distance)` factors written by
+    /// [`encode_reference_frame`]. Ensures encoder subtraction and decoder
+    /// reference-frame reconstruction agree bit-for-bit at any `distance > 0`.
+    pub(crate) fn quantize_ref_image_for_distance(&mut self, distance: f32) {
+        let Some((inv, dq)) = compute_patches_dc_quant(distance) else {
+            self.quantize_ref_image();
+            return;
+        };
+        let n = self.ref_width * self.ref_height;
+        for i in 0..n {
+            let x_int = safe_round_to_i32(self.ref_image[0][i] * inv[0]);
+            let y_int = safe_round_to_i32(self.ref_image[1][i] * inv[1]);
+            let b_int = safe_round_to_i32(self.ref_image[2][i] * inv[2]);
+            self.ref_image[0][i] = x_int as f32 * dq[0];
+            self.ref_image[1][i] = y_int as f32 * dq[1];
+            self.ref_image[2][i] = b_int as f32 * dq[2];
         }
     }
 }
@@ -1410,7 +1467,9 @@ pub(crate) fn find_text_like_patches_with_min_peak(
     min_peak: i32,
     budget: Option<&alloc::sync::Arc<crate::budget::MemoryBudget>>,
 ) -> crate::error::Result<Vec<PatchInfo>> {
-    find_text_like_patches_impl(xyb, width, height, stride, is_xyb, min_peak, false, budget)
+    find_text_like_patches_impl(
+        xyb, width, height, stride, is_xyb, min_peak, false, budget, None,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1423,7 +1482,9 @@ fn find_text_like_patches_impl(
     min_peak: i32,
     allow_gentle_gradient: bool,
     budget: Option<&alloc::sync::Arc<crate::budget::MemoryBudget>>,
+    stop: Option<&dyn enough::Stop>,
 ) -> crate::error::Result<Vec<PatchInfo>> {
+    crate::error::check_stop(stop)?;
     #[cfg(feature = "__env_var_diagnostics")]
     let _t_steps = crate::clock::Instant::now();
     let cs = if is_xyb {
@@ -1447,7 +1508,10 @@ fn find_text_like_patches_impl(
     // Each block's flatness is a pure function of its pixels, so the
     // per-block-row map is order-free — parallel rows produce the
     // identical `is_flat` plane.
-    let is_flat: Vec<bool> = crate::parallel::parallel_map(bh, |by| {
+    let is_flat_rows: Vec<Vec<bool>> = crate::parallel::parallel_map_result(bh, |by| {
+        if by & 15 == 0 {
+            crate::error::check_stop(stop)?;
+        }
         let mut row = vec![false; bw];
         for (bx, cell) in row.iter_mut().enumerate() {
             *cell = if allow_gentle_gradient {
@@ -1456,11 +1520,9 @@ fn find_text_like_patches_impl(
                 is_flat_block(&xyb_ref, stride, bx, by)
             };
         }
-        row
-    })
-    .into_iter()
-    .flatten()
-    .collect();
+        Ok(row)
+    })?;
+    let is_flat: Vec<bool> = is_flat_rows.into_iter().flatten().collect();
 
     // Step 2: Screenshot-like detection (block-level).
     // Central block must be flat. Count 3×3 neighbor block origins (single pixel
@@ -1471,42 +1533,46 @@ fn find_text_like_patches_impl(
     // bh.saturating_sub(2) as exclusive end → by goes from 1 to bh-3
     // inclusive; bx from 1 to bw-2 inclusive (matches libjxl).
     let interior_rows = bh.saturating_sub(2).saturating_sub(1);
-    let seed_rows: Vec<(Vec<bool>, u32)> = crate::parallel::parallel_map(interior_rows, |ri| {
-        let by = ri + 1;
-        let mut row = vec![false; bw];
-        let mut row_seeds = 0u32;
-        for bx in 1..bw.saturating_sub(1) {
-            if !is_flat[by * bw + bx] {
-                continue;
+    let seed_rows: Vec<(Vec<bool>, u32)> =
+        crate::parallel::parallel_map_result(interior_rows, |ri| {
+            if ri & 15 == 0 {
+                crate::error::check_stop(stop)?;
             }
-            let base_x = bx * PATCH_SIDE;
-            let base_y = by * PATCH_SIDE;
-            let base_i = base_y * stride + base_x;
-            let base_color = [xyb[0][base_i], xyb[1][base_i], xyb[2][base_i]];
+            let by = ri + 1;
+            let mut row = vec![false; bw];
+            let mut row_seeds = 0u32;
+            for bx in 1..bw.saturating_sub(1) {
+                if !is_flat[by * bw + bx] {
+                    continue;
+                }
+                let base_x = bx * PATCH_SIDE;
+                let base_y = by * PATCH_SIDE;
+                let base_i = base_y * stride + base_x;
+                let base_color = [xyb[0][base_i], xyb[1][base_i], xyb[2][base_i]];
 
-            // Check 3×3 neighborhood — single pixel at each block origin
-            // (NOT checking if neighbor block is flat — matches libjxl)
-            let mut num_same = 0usize;
-            for nby in by - 1..=by + 1 {
-                for nbx in bx - 1..=bx + 1 {
-                    let ny = nby * PATCH_SIDE;
-                    let nx = nbx * PATCH_SIDE;
-                    if if allow_gentle_gradient {
-                        is_gentle_same_color(&xyb_ref, stride, nx, ny, &base_color, &cs)
-                    } else {
-                        is_same_color(&xyb_ref, stride, nx, ny, &base_color)
-                    } {
-                        num_same += 1;
+                // Check 3×3 neighborhood — single pixel at each block origin
+                // (NOT checking if neighbor block is flat — matches libjxl)
+                let mut num_same = 0usize;
+                for nby in by - 1..=by + 1 {
+                    for nbx in bx - 1..=bx + 1 {
+                        let ny = nby * PATCH_SIDE;
+                        let nx = nbx * PATCH_SIDE;
+                        if if allow_gentle_gradient {
+                            is_gentle_same_color(&xyb_ref, stride, nx, ny, &base_color, &cs)
+                        } else {
+                            is_same_color(&xyb_ref, stride, nx, ny, &base_color)
+                        } {
+                            num_same += 1;
+                        }
                     }
                 }
+                if num_same >= SCREENSHOT_FLAT_NEIGHBOR_RATIO {
+                    row[bx] = true;
+                    row_seeds += 1;
+                }
             }
-            if num_same >= SCREENSHOT_FLAT_NEIGHBOR_RATIO {
-                row[bx] = true;
-                row_seeds += 1;
-            }
-        }
-        (row, row_seeds)
-    });
+            Ok((row, row_seeds))
+        })?;
     let mut is_screenshot_like = vec![false; bw * bh];
     let mut num_seeds = 0u32;
     for (ri, (row, row_seeds)) in seed_rows.into_iter().enumerate() {
@@ -1629,6 +1695,7 @@ fn find_text_like_patches_impl(
         let mut level: Vec<(u32, u32, u32, u32)> = core::mem::take(&mut queue);
         let mut next: Vec<(u32, u32, u32, u32)> = Vec::new();
         while !level.is_empty() {
+            crate::error::check_stop(stop)?;
             // Per-level dispatch: narrow frontiers (below the fan-out
             // floor) evaluate sequentially — same math, same claim
             // pass, byte-identical either way.
@@ -1661,7 +1728,8 @@ fn find_text_like_patches_impl(
                     cs.channel_weights[1],
                     cs.channel_weights[2],
                 );
-                let eval_chunk = |ci: usize| {
+                let eval_chunk = |ci: usize| -> crate::error::Result<Vec<u8>> {
+                    crate::error::check_stop(stop)?;
                     let lo = ci * chunk;
                     let hi = (lo + chunk).min(level.len());
                     let mut out = Vec::with_capacity(hi - lo);
@@ -1709,17 +1777,22 @@ fn find_text_like_patches_impl(
                         }
                         out.push(mask);
                     }
-                    out
+                    Ok(out)
                 };
                 if level_parallel {
-                    crate::parallel::parallel_map(n_chunks, eval_chunk)
+                    crate::parallel::parallel_map_result(n_chunks, eval_chunk)?
                 } else {
-                    (0..n_chunks).map(eval_chunk).collect()
+                    (0..n_chunks)
+                        .map(eval_chunk)
+                        .collect::<crate::error::Result<Vec<_>>>()?
                 }
             };
             // Sequential claim application in exact (pop, k) order.
             let mut mask_iter = masks.iter().flat_map(|v| v.iter().copied());
-            for &(cx, cy, sx, sy) in &level {
+            for (li, &(cx, cy, sx, sy)) in level.iter().enumerate() {
+                if li & 0x3FFF == 0 {
+                    crate::error::check_stop(stop)?;
+                }
                 let mask = mask_iter.next().unwrap_or(0);
                 let ci = cy as usize * stride + cx as usize;
                 let si = sy as usize * stride + sx as usize;
@@ -1810,7 +1883,9 @@ fn find_text_like_patches_impl(
     // worker, so the single-thread result is the same bytes.
     let dfs_labeled = n >= DFS_CC_PAR_MIN_PIXELS;
     if dfs_labeled {
+        crate::error::check_stop(stop)?;
         let starts = patches_cc_min_starts(&is_background, width, height, stride, budget)?;
+        crate::error::check_stop(stop)?;
         let ctx = CcReplayCtx {
             xyb: &xyb_ref,
             background: [&background[0], &background[1], &background[2]],
@@ -1822,8 +1897,13 @@ fn find_text_like_patches_impl(
             min_peak,
             allow_gentle_gradient,
         };
-        let outcomes: Vec<CcOutcome> =
-            crate::parallel::parallel_map(starts.len(), |i| replay_cc(&ctx, starts[i] as usize));
+        let outcomes: Vec<CcOutcome> = crate::parallel::parallel_map_result(starts.len(), |i| {
+            if i & 63 == 0 {
+                crate::error::check_stop(stop)?;
+            }
+            Ok(replay_cc(&ctx, starts[i] as usize))
+        })?;
+        crate::error::check_stop(stop)?;
         stat_raw_ccs = starts.len() as u32;
         for oc in outcomes {
             match oc {
@@ -1852,6 +1932,9 @@ fn find_text_like_patches_impl(
         debug_assert!(n <= u32::MAX as usize, "patches DFS: flat index needs u64");
         let mut stack: Vec<u32> = Vec::new();
         for start_y in 0..height {
+            if start_y & 31 == 0 {
+                crate::error::check_stop(stop)?;
+            }
             for start_x in 0..width {
                 let si = start_y * stride + start_x;
                 if is_background[si] || visited[si] {
@@ -1877,7 +1960,12 @@ fn find_text_like_patches_impl(
                     VERY_SIMILAR_THRESHOLD
                 };
 
+                let mut dfs_pops = 0u32;
                 while let Some(pi32) = stack.pop() {
+                    dfs_pops = dfs_pops.wrapping_add(1);
+                    if dfs_pops & 0xFFFF == 0 {
+                        crate::error::check_stop(stop)?;
+                    }
                     let pi = pi32 as usize;
                     let (px, py) = (pi % stride, pi / stride);
                     let (px32, py32) = (px as u32, py as u32);
@@ -2118,7 +2206,10 @@ fn find_text_like_patches_impl(
     use std::collections::HashMap;
     let mut patch_groups: HashMap<Vec<u8>, Vec<(u32, u32, QuantizedPatch)>> = HashMap::new();
 
-    for (patch, x, y) in patches {
+    for (pi, (patch, x, y)) in patches.into_iter().enumerate() {
+        if pi & 255 == 0 {
+            crate::error::check_stop(stop)?;
+        }
         let mut key = Vec::with_capacity(4 + patch.pixels[0].len() * 3);
         key.extend_from_slice(&(patch.xsize as u16).to_le_bytes());
         key.extend_from_slice(&(patch.ysize as u16).to_le_bytes());
@@ -2150,7 +2241,10 @@ fn find_text_like_patches_impl(
     // patch order varies between runs, changing entropy coding.
     let mut groups: Vec<_> = patch_groups.into_iter().collect();
     groups.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
-    for (_key, group) in groups {
+    for (gi, (_key, group)) in groups.into_iter().enumerate() {
+        if gi & 255 == 0 {
+            crate::error::check_stop(stop)?;
+        }
         if group.len() < MIN_PATCH_OCCURRENCES {
             continue;
         }
@@ -2374,9 +2468,17 @@ fn find_text_like_patches_impl(
 /// Returns the reference frame dimensions and positions of each patch.
 type BinPackResult = core::result::Result<(usize, usize, Vec<(u32, u32)>), &'static str>;
 
+#[cfg(test)]
 fn bin_pack_patches(patches: &[PatchInfo]) -> BinPackResult {
+    bin_pack_patches_stop(patches, None).expect("None stop cannot cancel")
+}
+
+fn bin_pack_patches_stop(
+    patches: &[PatchInfo],
+    stop: Option<&dyn enough::Stop>,
+) -> crate::error::Result<BinPackResult> {
     if patches.is_empty() {
-        return Ok((0, 0, Vec::new()));
+        return Ok(Ok((0, 0, Vec::new())));
     }
 
     // Patches should already be sorted largest-first by caller
@@ -2397,6 +2499,7 @@ fn bin_pack_patches(patches: &[PatchInfo]) -> BinPackResult {
     // future bug invariant breaks.
     const BIN_PACK_MAX_RETRIES: usize = 50;
     for _retry in 0..BIN_PACK_MAX_RETRIES {
+        crate::error::check_stop(stop)?;
         // Grow by 5% + 1 before each attempt (matches libjxl: grow at start of do-while)
         ref_width = (ref_width as f32 * BIN_PACKING_SLACKNESS) as usize + 1;
         ref_height = (ref_height as f32 * BIN_PACKING_SLACKNESS) as usize + 1;
@@ -2459,7 +2562,7 @@ fn bin_pack_patches(patches: &[PatchInfo]) -> BinPackResult {
 
         if success {
             // Trim height to actual used extent
-            return Ok((ref_width, max_y, positions));
+            return Ok(Ok((ref_width, max_y, positions)));
         }
     }
     // Fell through retry cap without packing. This is suspicious — the
@@ -2472,7 +2575,9 @@ fn bin_pack_patches(patches: &[PatchInfo]) -> BinPackResult {
         "bin_pack_patches: failed to pack {} patches in {BIN_PACK_MAX_RETRIES} retries",
         patches.len()
     );
-    Err("bin_pack_patches: retry cap reached without successful pack")
+    Ok(Err(
+        "bin_pack_patches: retry cap reached without successful pack",
+    ))
 }
 
 // ── Build PatchesData ──────────────────────────────────────────────────────────
@@ -2481,9 +2586,17 @@ fn bin_pack_patches(patches: &[PatchInfo]) -> BinPackResult {
 ///
 /// Performs bin-packing, builds the reference frame, and creates the position lists.
 /// Returns None if no valid patches were found.
-pub(crate) fn build_patches_data(mut infos: Vec<PatchInfo>) -> Option<PatchesData> {
+pub(crate) fn build_patches_data(infos: Vec<PatchInfo>) -> Option<PatchesData> {
+    build_patches_data_stop(infos, None).ok().flatten()
+}
+
+pub(crate) fn build_patches_data_stop(
+    mut infos: Vec<PatchInfo>,
+    stop: Option<&dyn enough::Stop>,
+) -> crate::error::Result<Option<PatchesData>> {
+    crate::error::check_stop(stop)?;
     if infos.is_empty() {
-        return None;
+        return Ok(None);
     }
 
     // Sort by area (largest first) for better bin-packing
@@ -2493,15 +2606,15 @@ pub(crate) fn build_patches_data(mut infos: Vec<PatchInfo>) -> Option<PatchesDat
     // bin_pack_patches surfaces an Err when its retry cap is hit (a
     // genuinely-degenerate input or a bug); treat that the same as "no
     // patches detected" so we degrade quality but don't kill the encode.
-    let (ref_width, ref_height, pack_positions) = match bin_pack_patches(&infos) {
+    let (ref_width, ref_height, pack_positions) = match bin_pack_patches_stop(&infos, stop)? {
         Ok(v) => v,
         Err(reason) => {
             debug_rect!("patches/build", 0, 0, 0, 0, "bin_pack failed: {reason}");
-            return None;
+            return Ok(None);
         }
     };
     if ref_width == 0 || ref_height == 0 {
-        return None;
+        return Ok(None);
     }
 
     // Build reference image
@@ -2557,13 +2670,13 @@ pub(crate) fn build_patches_data(mut infos: Vec<PatchInfo>) -> Option<PatchesDat
         }
     }
 
-    Some(PatchesData {
+    Ok(Some(PatchesData {
         positions: all_positions,
         ref_positions,
         ref_image,
         ref_width,
         ref_height,
-    })
+    }))
 }
 
 // ── Subtraction ────────────────────────────────────────────────────────────────
@@ -2584,6 +2697,16 @@ pub(crate) fn build_patches_data(mut infos: Vec<PatchInfo>) -> Option<PatchesDat
 /// post-gab subtract avoids re-running the 5x5 gaborish filter on a
 /// freshly subtracted pre-gab triple).
 pub fn subtract_patches(xyb: &mut [Vec<f32>; 3], xyb_stride: usize, patches: &PatchesData) {
+    let _ = subtract_patches_stop(xyb, xyb_stride, patches, None);
+}
+
+/// Cancellable variant of [`subtract_patches`].
+pub(crate) fn subtract_patches_stop(
+    xyb: &mut [Vec<f32>; 3],
+    xyb_stride: usize,
+    patches: &PatchesData,
+    stop: Option<&dyn enough::Stop>,
+) -> crate::error::Result<()> {
     debug_rect!(
         "patches/subtract",
         0,
@@ -2594,7 +2717,10 @@ pub fn subtract_patches(xyb: &mut [Vec<f32>; 3], xyb_stride: usize, patches: &Pa
         patches.positions.len(),
         patches.ref_positions.len()
     );
-    for pos in &patches.positions {
+    for (idx, pos) in patches.positions.iter().enumerate() {
+        if idx & 255 == 0 {
+            crate::error::check_stop(stop)?;
+        }
         let ref_pos = &patches.ref_positions[pos.ref_pos_idx];
         let pw = ref_pos.xsize as usize;
         let ph = ref_pos.ysize as usize;
@@ -2630,6 +2756,7 @@ pub fn subtract_patches(xyb: &mut [Vec<f32>; 3], xyb_stride: usize, patches: &Pa
             }
         }
     }
+    Ok(())
 }
 
 /// Add the decoded patch reference to XYB planes.
@@ -2921,7 +3048,25 @@ pub fn find_and_build_with_per_patch_gate(
     budget: Option<&alloc::sync::Arc<crate::budget::MemoryBudget>>,
 ) -> crate::error::Result<Option<PatchesData>> {
     find_and_build_with_per_patch_gate_inner(
-        xyb, width, height, stride, min_peak, distance, use_ans, false, budget,
+        xyb, width, height, stride, min_peak, distance, use_ans, false, budget, None,
+    )
+}
+
+/// Cancellable variant of [`find_and_build_with_per_patch_gate`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn find_and_build_with_per_patch_gate_stop(
+    xyb: [&[f32]; 3],
+    width: usize,
+    height: usize,
+    stride: usize,
+    min_peak: i32,
+    distance: Option<f32>,
+    use_ans: bool,
+    budget: Option<&alloc::sync::Arc<crate::budget::MemoryBudget>>,
+    stop: Option<&dyn enough::Stop>,
+) -> crate::error::Result<Option<PatchesData>> {
+    find_and_build_with_per_patch_gate_inner(
+        xyb, width, height, stride, min_peak, distance, use_ans, false, budget, stop,
     )
 }
 
@@ -2957,14 +3102,14 @@ pub(crate) fn find_and_build_with_per_patch_gate_adaptive(
     let _ = take_last_patches_stats();
     let _ = take_last_patches_detect_stats();
     let exact = find_and_build_with_per_patch_gate_inner(
-        xyb, width, height, stride, min_peak, distance, use_ans, false, budget,
+        xyb, width, height, stride, min_peak, distance, use_ans, false, budget, stop,
     )?;
     let exact_stats = take_last_patches_stats();
     let exact_detect = take_last_patches_detect_stats();
 
     crate::error::check_stop(stop)?;
     let gentle = match find_and_build_with_per_patch_gate_inner(
-        xyb, width, height, stride, min_peak, distance, use_ans, true, budget,
+        xyb, width, height, stride, min_peak, distance, use_ans, true, budget, stop,
     ) {
         Ok(g) => g,
         Err(crate::error::Error::AllocationLimit { .. } | crate::error::Error::OutOfMemory(_))
@@ -3050,6 +3195,7 @@ fn find_and_build_with_per_patch_gate_inner(
     use_ans: bool,
     allow_gentle_gradient: bool,
     budget: Option<&alloc::sync::Arc<crate::budget::MemoryBudget>>,
+    stop: Option<&dyn enough::Stop>,
 ) -> crate::error::Result<Option<PatchesData>> {
     let infos = find_text_like_patches_impl(
         xyb,
@@ -3060,6 +3206,7 @@ fn find_and_build_with_per_patch_gate_inner(
         min_peak,
         allow_gentle_gradient,
         budget,
+        stop,
     )?;
     if infos.is_empty() {
         debug_rect!("patches/detect", 0, 0, width, height, "no patches detected");
@@ -3129,7 +3276,7 @@ fn find_and_build_with_per_patch_gate_inner(
     // `build_patches_data` returns `None` when there's nothing to build —
     // surface that as `Ok(None)` (no patches), preserving the original
     // Option-`?` short-circuit semantics now that the fn returns `Result`.
-    let Some(patches_data) = build_patches_data(infos) else {
+    let Some(patches_data) = build_patches_data_stop(infos, stop)? else {
         return Ok(None);
     };
 
@@ -4812,6 +4959,7 @@ final_unique, final_occurrences, final_total_patch_pixels)"
             true,
             true,
             None,
+            None,
         )
         .expect("gentle scan ok");
         let adaptive = find_and_build_with_per_patch_gate_adaptive(
@@ -4866,6 +5014,7 @@ final_unique, final_occurrences, final_total_patch_pixels)"
             true,
             true,
             None,
+            None,
         )
         .expect("gentle scan ok")
         .expect("gentle pass must return patches on the 2 unfringed rows");
@@ -4878,6 +5027,7 @@ final_unique, final_occurrences, final_total_patch_pixels)"
             Some(1.0),
             true,
             false,
+            None,
             None,
         )
         .expect("exact scan ok")
@@ -4927,6 +5077,7 @@ final_unique, final_occurrences, final_total_patch_pixels)"
             true,
             true,
             Some(&one),
+            None,
         )
         .expect("single pass ok");
 
@@ -5096,6 +5247,7 @@ final_unique, final_occurrences, final_total_patch_pixels)"
             Some(1.0),
             true,
             true,
+            None,
             None,
         )
         .expect("gentle ok")

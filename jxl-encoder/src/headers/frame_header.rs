@@ -296,6 +296,9 @@ pub struct FrameHeader {
     /// Optional custom EPF sigma parameters `[quant_mul, pass0_sigma_scale, pass2_sigma_scale, border_sad_mul]`.
     /// `None` writes `epf_sigma_custom = false` (100% byte-identical default).
     pub epf_sigma: Option<[f32; 4]>,
+    /// EPF sigma for Modular frames (`epf_sigma_for_modular`, ISO 18181-1 / libjxl `loop_filter.cc:90`).
+    /// Always serialized as F16 when `encoding == Encoding::Modular && epf_iters > 0`. Must be >= 1e-4.
+    pub epf_sigma_for_modular: f32,
 }
 
 impl Default for FrameHeader {
@@ -340,6 +343,7 @@ impl Default for FrameHeader {
             gaborish: true,
             epf_iters: 2,
             epf_sigma: None,
+            epf_sigma_for_modular: 1.0,
         }
     }
 }
@@ -777,7 +781,9 @@ impl FrameHeader {
 
         // EPF custom parameters (only when epf_iters > 0)
         if self.epf_iters > 0 {
-            writer.write_bit(false)?; // epf_sharp_custom = false
+            if self.encoding != Encoding::Modular {
+                writer.write_bit(false)?; // epf_sharp_custom = false (VarDCT only)
+            }
             writer.write_bit(false)?; // epf_weight_custom = false
             if let Some(sig) = self.epf_sigma {
                 writer.write_bit(true)?; // epf_sigma_custom = true
@@ -791,6 +797,9 @@ impl FrameHeader {
                 }
             } else {
                 writer.write_bit(false)?; // epf_sigma_custom = false
+            }
+            if self.encoding == Encoding::Modular {
+                crate::f16::write_f16(self.epf_sigma_for_modular.max(1e-4), writer)?;
             }
         }
 

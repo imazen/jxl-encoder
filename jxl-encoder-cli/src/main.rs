@@ -375,8 +375,21 @@ struct Args {
     #[arg(long, conflicts_with = "tree_learning")]
     no_tree_learning: bool,
 
+    /// Enable lossy modular mode (`-m` / `-m 1` / `--modular`), mirroring
+    /// libjxl `cjxl -m 0|1`. `1` forces modular encoding even for lossy
+    /// distances; `0` uses VarDCT (default).
+    #[arg(
+        short = 'm',
+        long = "modular",
+        num_args = 0..=1,
+        default_missing_value = "1",
+        value_name = "0|1",
+        value_parser = clap::value_parser!(u8).range(0..=1)
+    )]
+    modular: Option<u8>,
+
     /// Enable squeeze (Haar wavelet) transform (on by default at effort 7+).
-    /// For lossless encoding.
+    /// For lossless and lossy modular encoding.
     #[arg(long)]
     squeeze: bool,
 
@@ -1745,6 +1758,15 @@ fn main() {
         }
 
         // ── A1 passthrough — libjxl cjxl parity knobs ─────────────
+        if args.modular == Some(1) {
+            cfg = cfg.with_modular(true);
+            if args.squeeze {
+                cfg = cfg.with_modular_squeeze(Some(true));
+            } else if args.no_squeeze {
+                cfg = cfg.with_modular_squeeze(Some(false));
+            }
+            cfg = cfg.with_modular_group_size(args.modular_group_size);
+        }
         cfg = cfg.with_alpha_distance(args.alpha_distance);
         cfg = cfg.with_group_order(args.group_order);
         cfg = cfg.with_center_x(args.center_x);

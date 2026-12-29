@@ -515,6 +515,100 @@ pub fn estimate_encode_threaded(
     Some(e)
 }
 
+/// Calibrated peak-memory / latency / output estimate for Lossy Modular
+/// encoding (`LossyConfig::with_modular(true)`).
+///
+/// Separate from both VarDCT (no butteraugli perceptual loop scratch) and
+/// lossless tree-learning (lossy modular uses compact strided tree learning
+/// plus strip XYB conversion, peaking ~38–55 B/px on 4K photo/UI and ~112 B/px
+/// on small images due to fixed overhead). Used identically by
+/// `LossyConfig::estimate_encode`, `LossyConfig::estimate_peak_memory_bytes`,
+/// and `EncodeRequest::preflight` so estimates and admission agree.
+#[must_use]
+pub(crate) fn estimate_encode_lossy_modular(
+    width: u32,
+    height: u32,
+    input_bpp: u8,
+    has_alpha: bool,
+    effort: u8,
+) -> Option<EncodeEstimate> {
+    let pixels = (width as u64).checked_mul(height as u64)?;
+    let input = pixels.checked_mul(input_bpp as u64)?;
+    let fixed: u64 = if effort >= 9 {
+        32 << 20
+    } else if effort >= 7 {
+        24 << 20
+    } else {
+        16 << 20
+    };
+    let mut bpp: f64 = if effort >= 9 {
+        76.0
+    } else if effort >= 7 {
+        64.0
+    } else {
+        52.0
+    };
+    if has_alpha {
+        bpp += 20.0;
+    }
+    let working = (pixels as f64 * bpp) as u64;
+    let base = fixed.checked_add(input)?;
+    let typical = base.checked_add(working)?;
+    let min = base.checked_add((working as f64 * 0.75) as u64)?;
+    let max = base.checked_add((working as f64 * 1.65) as u64)?;
+
+    let us_per_px = if effort <= 2 {
+        0.045
+    } else if effort <= 4 {
+        0.065
+    } else if effort <= 6 {
+        0.13
+    } else if effort <= 7 {
+        0.20
+    } else if effort <= 8 {
+        0.42
+    } else {
+        0.75
+    };
+    let time_ms = (pixels as f64 * us_per_px / 1_000.0) as f32;
+    let output_bytes = (input as f64 * 0.12) as u64;
+
+    Some(EncodeEstimate {
+        peak_memory_bytes_min: min,
+        peak_memory_bytes: typical,
+        peak_memory_bytes_max: max,
+        time_ms,
+        output_bytes,
+    })
+}
+
+/// Thread-adjusted counterpart to [`estimate_encode_lossy_modular`].
+#[must_use]
+pub(crate) fn estimate_encode_lossy_modular_threaded(
+    width: u32,
+    height: u32,
+    input_bpp: u8,
+    has_alpha: bool,
+    effort: u8,
+    cores: usize,
+) -> Option<EncodeEstimate> {
+    let mut e = estimate_encode_lossy_modular(width, height, input_bpp, has_alpha, effort)?;
+    let ti = ThreadingInfo {
+        parallel: true,
+        max_useful_threads: 16,
+        parallel_fraction: 0.78,
+        mem_bytes_per_thread: 1_500_000,
+    };
+    e.time_ms = (e.time_ms as f64 / ti.speedup(cores) as f64) as f32;
+    let extra = ti
+        .mem_bytes_per_thread
+        .saturating_mul((cores.max(1) as u64).saturating_sub(1));
+    e.peak_memory_bytes_min = e.peak_memory_bytes_min.saturating_add(extra);
+    e.peak_memory_bytes = e.peak_memory_bytes.saturating_add(extra);
+    e.peak_memory_bytes_max = e.peak_memory_bytes_max.saturating_add(extra);
+    Some(e)
+}
+
 // ── Sectioned local-tree lossless mode (imazen/jxl-encoder#96) ─────────────
 
 /// Effort band the sectioned estimate is calibrated for: the tree-learning
