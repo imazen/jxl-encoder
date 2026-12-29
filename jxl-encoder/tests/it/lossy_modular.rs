@@ -1042,4 +1042,23 @@ fn lossy_modular_peer_review_regressions() {
             assert!(psnr > 32.0, "tiny {w}x{h} PSNR too low: {psnr:.2} dB");
         }
     }
+
+    // Extra channels (16-bit depth) work identically on both Squeeze and Closed-Loop engines.
+    {
+        let (w, h) = (96usize, 80usize);
+        let rgb = load_frymire_crop(w as u32, h as u32);
+        let depth: Vec<u16> = (0..w * h).map(|i| ((i * 37) % 65536) as u16).collect();
+        let extras = [ExtraChannel::depth_u16(&depth)];
+        for sq in [Some(true), Some(false)] {
+            let data = LossyConfig::new(1.5)
+                .with_effort(5)
+                .with_modular(true)
+                .with_modular_squeeze(sq)
+                .encode_request(w as u32, h as u32, PixelLayout::Rgb8)
+                .with_extra_channels(&extras)
+                .encode(&rgb)
+                .expect("depth_u16 extra channel");
+            verify_three_decoders(&data, w, h, &format!("depth_u16_sq_{sq:?}"));
+        }
+    }
 }

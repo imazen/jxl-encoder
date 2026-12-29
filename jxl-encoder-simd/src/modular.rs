@@ -57,6 +57,47 @@ fn smooth_tendency_scalar(b: i32, a: i32, n: i32) -> i32 {
     diff as i32
 }
 
+/// Compute SIMD `smooth_tendency(prev, av, next_avg)` for 8 in-range lanes
+/// (`|v| <= SQUEEZE_SIMD_MAX`) inside an `#[attune]` function body.
+macro_rules! simd_smooth_tendency {
+    (
+        $prev:expr, $av:expr, $next_avg:expr,
+        $dec_mask:expr, $inc_mask:expr,
+        $zero:expr, $one:expr, $three:expr, $four:expr, $six:expr, $twelve:expr, $inv12:expr
+    ) => {{
+        let prev = $prev;
+        let av = $av;
+        let next_avg = $next_avg;
+        // Core numerator: 4*prev - 3*next_avg - av ± 6 (guaranteed within ±FAST_DIV_MAX)
+        let base_num = $four * prev - $three * next_avg - av;
+        let num_dec = base_num + $six;
+        let num_inc = -(base_num - $six);
+
+        // Decreasing branch: diff = num_dec / 12 (>= 0)
+        let mut q_dec = (num_dec.max($zero).to_f32x8() * $inv12).to_i32();
+        let rem_dec = num_dec - q_dec * $twelve;
+        q_dec = q_dec + (rem_dec.simd_ge($twelve) & $one) - (rem_dec.simd_lt($zero) & $one);
+        let two_ba = (prev - av).shl_const::<1>();
+        let two_an = (av - next_avg).shl_const::<1>();
+        let q_dec_even = q_dec - (q_dec & $one);
+        let q_dec = i32x8::blend(q_dec_even.simd_gt(two_ba), two_ba + $one, q_dec);
+        let q_dec_even2 = q_dec + (q_dec & $one);
+        let q_dec = i32x8::blend(q_dec_even2.simd_gt(two_an), two_an, q_dec);
+
+        // Increasing branch: diff = -(num_inc / 12) (<= 0)
+        let mut q_inc_abs = (num_inc.max($zero).to_f32x8() * $inv12).to_i32();
+        let rem_inc = num_inc - q_inc_abs * $twelve;
+        q_inc_abs = q_inc_abs + (rem_inc.simd_ge($twelve) & $one) - (rem_inc.simd_lt($zero) & $one);
+        let q_inc = $zero - q_inc_abs;
+        let q_inc_p = q_inc + (q_inc & $one);
+        let q_inc = i32x8::blend(q_inc_p.simd_lt(two_ba), two_ba - $one, q_inc);
+        let q_inc_m = q_inc - (q_inc & $one);
+        let q_inc = i32x8::blend(q_inc_m.simd_lt(two_an), two_an, q_inc);
+
+        i32x8::blend($dec_mask, q_dec, i32x8::blend($inc_mask, q_inc, $zero))
+    }};
+}
+
 // ============================================================================
 // Forward Vertical Squeeze Row
 // ============================================================================
@@ -196,48 +237,21 @@ fn fwd_v_squeeze_row_impl(
         }
 
         if top.abs().simd_gt(safe_in).any_true() || next_avg.abs().simd_gt(safe_in).any_true() {
-            for i in 0..8 {
-                let x = base + i;
-                let t = row_top.map_or(avg[x], |r| r[x]);
-                let na = match (row_next_a, row_next_b) {
-                    (Some(c), Some(d)) => average_scalar(c[x], d[x]),
-                    (Some(tail), None) => tail[x],
-                    _ => avg[x],
-                };
-                res[x] = row_a[x]
-                    .wrapping_sub(row_b[x])
-                    .wrapping_sub(smooth_tendency_scalar(t, avg[x], na));
-            }
+            fwd_v_squeeze_row_scalar(
+                row_top.map(|r| &r[base..base + 8]),
+                &row_a[base..base + 8],
+                &row_b[base..base + 8],
+                row_next_a.map(|r| &r[base..base + 8]),
+                row_next_b.map(|r| &r[base..base + 8]),
+                &mut avg[base..base + 8],
+                &mut res[base..base + 8],
+            );
             continue;
         }
 
-        // Core numerator: 4*top - 3*next_avg - av ± 6 (guaranteed within ±FAST_DIV_MAX)
-        let base_num = four * top - three * next_avg - av;
-        let num_dec = base_num + six;
-        let num_inc = -(base_num - six);
-
-        // Decreasing branch: diff = num_dec / 12 (>= 0)
-        let mut q_dec = (num_dec.max(zero).to_f32x8() * inv12).to_i32();
-        let rem_dec = num_dec - q_dec * twelve;
-        q_dec = q_dec + (rem_dec.simd_ge(twelve) & one) - (rem_dec.simd_lt(zero) & one);
-        let two_ba = (top - av).shl_const::<1>();
-        let two_an = (av - next_avg).shl_const::<1>();
-        let q_dec_even = q_dec - (q_dec & one);
-        let q_dec = i32x8::blend(q_dec_even.simd_gt(two_ba), two_ba + one, q_dec);
-        let q_dec_even2 = q_dec + (q_dec & one);
-        let q_dec = i32x8::blend(q_dec_even2.simd_gt(two_an), two_an, q_dec);
-
-        // Increasing branch: diff = -(num_inc / 12) (<= 0)
-        let mut q_inc_abs = (num_inc.max(zero).to_f32x8() * inv12).to_i32();
-        let rem_inc = num_inc - q_inc_abs * twelve;
-        q_inc_abs = q_inc_abs + (rem_inc.simd_ge(twelve) & one) - (rem_inc.simd_lt(zero) & one);
-        let q_inc = zero - q_inc_abs;
-        let q_inc_p = q_inc + (q_inc & one);
-        let q_inc = i32x8::blend(q_inc_p.simd_lt(two_ba), two_ba - one, q_inc);
-        let q_inc_m = q_inc - (q_inc & one);
-        let q_inc = i32x8::blend(q_inc_m.simd_lt(two_an), two_an, q_inc);
-
-        let tendency = i32x8::blend(dec_mask, q_dec, i32x8::blend(inc_mask, q_inc, zero));
+        let tendency = simd_smooth_tendency!(
+            top, av, next_avg, dec_mask, inc_mask, zero, one, three, four, six, twelve, inv12
+        );
         let out_res = diff_ab - tendency;
         let res_arr: &mut [i32; 8] = (&mut res[base..base + 8]).try_into().unwrap();
         out_res.store(res_arr);
@@ -369,7 +383,9 @@ fn fwd_h_squeeze_row_impl(token: Token, src: &[i32], avg: &mut [i32], res: &mut 
         let b = src[1];
         let av = avg[0];
         let next_avg = if 1 < avg_w { avg[1] } else { av };
-        res[0] = (a - b) - smooth_tendency_scalar(av, av, next_avg);
+        res[0] = a
+            .wrapping_sub(b)
+            .wrapping_sub(smooth_tendency_scalar(av, av, next_avg));
     }
 
     // Interior SIMD loop: x in 1..simd_end where x + 8 <= res_w and x + 8 < avg_w (so avg[x+1..x+9] is in bounds).
@@ -417,30 +433,9 @@ fn fwd_h_squeeze_row_impl(token: Token, src: &[i32], avg: &mut [i32], res: &mut 
             continue;
         }
 
-        let base_num = four * left - three * next_avg - av;
-        let num_dec = base_num + six;
-        let num_inc = -(base_num - six);
-
-        let mut q_dec = (num_dec.max(zero).to_f32x8() * inv12).to_i32();
-        let rem_dec = num_dec - q_dec * twelve;
-        q_dec = q_dec + (rem_dec.simd_ge(twelve) & one) - (rem_dec.simd_lt(zero) & one);
-        let two_ba = (left - av).shl_const::<1>();
-        let two_an = (av - next_avg).shl_const::<1>();
-        let q_dec_even = q_dec - (q_dec & one);
-        let q_dec = i32x8::blend(q_dec_even.simd_gt(two_ba), two_ba + one, q_dec);
-        let q_dec_even2 = q_dec + (q_dec & one);
-        let q_dec = i32x8::blend(q_dec_even2.simd_gt(two_an), two_an, q_dec);
-
-        let mut q_inc_abs = (num_inc.max(zero).to_f32x8() * inv12).to_i32();
-        let rem_inc = num_inc - q_inc_abs * twelve;
-        q_inc_abs = q_inc_abs + (rem_inc.simd_ge(twelve) & one) - (rem_inc.simd_lt(zero) & one);
-        let q_inc = zero - q_inc_abs;
-        let q_inc_p = q_inc + (q_inc & one);
-        let q_inc = i32x8::blend(q_inc_p.simd_lt(two_ba), two_ba - one, q_inc);
-        let q_inc_m = q_inc - (q_inc & one);
-        let q_inc = i32x8::blend(q_inc_m.simd_lt(two_an), two_an, q_inc);
-
-        let tendency = i32x8::blend(dec_mask, q_dec, i32x8::blend(inc_mask, q_inc, zero));
+        let tendency = simd_smooth_tendency!(
+            left, av, next_avg, dec_mask, inc_mask, zero, one, three, four, six, twelve, inv12
+        );
         let out_res = diff_ab - tendency;
         let res_arr: &mut [i32; 8] = (&mut res[x..x + 8]).try_into().unwrap();
         out_res.store(res_arr);
@@ -454,7 +449,9 @@ fn fwd_h_squeeze_row_impl(token: Token, src: &[i32], avg: &mut [i32], res: &mut 
         let av = avg[x];
         let next_avg = if x + 1 < avg_w { avg[x + 1] } else { av };
         let left = src[x * 2 - 1];
-        res[x] = (a - b) - smooth_tendency_scalar(left, av, next_avg);
+        res[x] = a
+            .wrapping_sub(b)
+            .wrapping_sub(smooth_tendency_scalar(left, av, next_avg));
         x += 1;
     }
 }

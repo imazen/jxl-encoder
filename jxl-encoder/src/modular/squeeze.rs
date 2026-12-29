@@ -575,9 +575,7 @@ pub(crate) fn apply_squeeze_stop(
                 image.channels[begin_c + k] = avg;
                 residuals.push(res);
             }
-            for (k, res) in residuals.into_iter().enumerate() {
-                image.channels.insert(offset + k, res);
-            }
+            image.channels.splice(offset..offset, residuals);
         } else {
             crate::error::check_stop(stop)?;
             let c = begin_c;
