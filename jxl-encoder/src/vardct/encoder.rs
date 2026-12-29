@@ -4409,6 +4409,7 @@ impl VarDctEncoder {
                     Some(self.distance),
                     self.use_ans,
                     self.budget.as_ref(),
+                    stop,
                 )?
             } else {
                 super::patches::find_and_build_with_per_patch_gate(

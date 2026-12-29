@@ -465,6 +465,22 @@ pub(crate) fn try_alloc_zeroed_permanent<T: Copy + bytemuck::Zeroable>(
     zeroed_vec(budget.is_some_and(|b| b.is_fallible()), len)
 }
 
+/// Reserve `len * size_of::<T>()` with an RAII [`BudgetGuard`] that releases
+/// the reservation on drop, then allocate a zeroed `Vec<T>`, honoring the
+/// budget's runtime fallible-allocation policy ([`MemoryBudget::is_fallible`]).
+///
+/// Use this for transient scratch planes (such as patch-detection BFS/DFS
+/// buffers) whose lifetime ends before later encoder phases or sibling passes.
+pub(crate) fn try_alloc_zeroed<T: Copy + bytemuck::Zeroable>(
+    budget: Option<&Arc<MemoryBudget>>,
+    len: usize,
+) -> Result<(Vec<T>, BudgetGuard)> {
+    let bytes = elem_bytes::<T>(len)?;
+    let guard = MemoryBudget::reserve_opt(budget, bytes)?;
+    let vec = zeroed_vec(budget.is_some_and(|b| b.is_fallible()), len)?;
+    Ok((vec, guard))
+}
+
 /// Convenience macro: `try_alloc_plane_f32!(budget, w, h)` reserves and
 /// allocates a `width * height` `f32` plane, propagating allocation
 /// errors with `?`.

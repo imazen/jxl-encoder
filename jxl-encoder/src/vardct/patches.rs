@@ -1538,16 +1538,16 @@ fn find_text_like_patches_impl(
     // Step 3: BFS background flood-fill with (current, source) pairs.
     // Each background pixel stores its seed's opsin color in the background image.
     // Source propagates unchanged through BFS — Manhattan distance is from source.
-    // These `n = stride * height` planes (~13 MB at 1 MP for the 3 f32 + 2 bool
-    // buffers) are the largest patches-detection allocations; route them through
-    // the runtime fallible-alloc policy. `try_alloc_zeroed_permanent(None, n)`
-    // zeroes exactly like `vec![v; n]`, so byte-identical on the infallible path.
-    let mut is_background = crate::budget::try_alloc_zeroed_permanent::<bool>(budget, n)?;
-    let mut background = [
-        crate::budget::try_alloc_zeroed_permanent::<f32>(budget, n)?,
-        crate::budget::try_alloc_zeroed_permanent::<f32>(budget, n)?,
-        crate::budget::try_alloc_zeroed_permanent::<f32>(budget, n)?,
-    ];
+    // These `n = stride * height` planes (~13 MB at 1 MP for the 3 f32 + 1 bool
+    // buffers) are transient scratch dropped on return; hold RAII `BudgetGuard`s
+    // so peak memory is still enforced during the pass while freeing the
+    // reservation before sibling passes (such as AdaptiveRdo's dual-pass scan)
+    // and later encode phases.
+    let (mut is_background, _bg_mask_guard) = crate::budget::try_alloc_zeroed::<bool>(budget, n)?;
+    let (bg0, _bg0_guard) = crate::budget::try_alloc_zeroed::<f32>(budget, n)?;
+    let (bg1, _bg1_guard) = crate::budget::try_alloc_zeroed::<f32>(budget, n)?;
+    let (bg2, _bg2_guard) = crate::budget::try_alloc_zeroed::<f32>(budget, n)?;
+    let mut background = [bg0, bg1, bg2];
     // Queue entries: (cur_x, cur_y, src_x, src_y) as u32 to match libjxl's
     // std::pair<XY, XY> (16 bytes vs 32 bytes with usize — halves cache pressure).
     //
@@ -1841,7 +1841,7 @@ fn find_text_like_patches_impl(
             }
         }
     } else {
-        let mut visited = crate::budget::try_alloc_zeroed_permanent::<bool>(budget, n)?;
+        let (mut visited, _visited_guard) = crate::budget::try_alloc_zeroed::<bool>(budget, n)?;
         // One reused DFS stack of FLAT u32 indices. Entries were (u32, u32)
         // pairs in a per-CC Vec; on photo content one giant connected component
         // grew that Vec through doubling reallocs to 128 MiB at the exact encode
@@ -2925,8 +2925,22 @@ pub fn find_and_build_with_per_patch_gate(
     )
 }
 
-/// Adaptive-RDO variant that also tolerates smooth paper/UI gradients behind
-/// repeating glyphs while preserving a strictly 3-channel RGB codestream.
+/// Adaptive-RDO variant: evaluates both exact flat-background detection and
+/// gentle-gradient detection and keeps whichever set covers more total patch
+/// pixels (tie-breaking toward exact).
+///
+/// Why both passes are needed:
+/// - On high-contrast crisp UI/web text with light anti-aliased kerning
+///   fringes, `gentle` (`GENTLE_BFS_STEP_MAX = 0.035`) stops at the fringe and
+///   fuses entire text rows into `too_large` CCs, dropping 40-100% of glyphs;
+///   `exact` (`SIMILAR_THRESHOLD = 0.8`) absorbs the fringe and keeps them.
+/// - On dark/colored/gradient UI screenshots and smooth-gradient documents,
+///   `exact` either finds fewer occurrences (e.g. `imessage` gradient chat
+///   bubbles), produces smaller covered glyph area (e.g. `terminal`,
+///   `codec_wiki`), or finds no bit-exact 4×4 flat seeds; `gentle` stops at
+///   sharper local boundaries and recovers higher patch coverage.
+///
+/// Preserves a strictly 3-channel RGB codestream.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn find_and_build_with_per_patch_gate_adaptive(
     xyb: [&[f32]; 3],
@@ -2937,10 +2951,92 @@ pub(crate) fn find_and_build_with_per_patch_gate_adaptive(
     distance: Option<f32>,
     use_ans: bool,
     budget: Option<&alloc::sync::Arc<crate::budget::MemoryBudget>>,
+    stop: Option<&dyn enough::Stop>,
 ) -> crate::error::Result<Option<PatchesData>> {
-    find_and_build_with_per_patch_gate_inner(
+    crate::error::check_stop(stop)?;
+    let _ = take_last_patches_stats();
+    let _ = take_last_patches_detect_stats();
+    let exact = find_and_build_with_per_patch_gate_inner(
+        xyb, width, height, stride, min_peak, distance, use_ans, false, budget,
+    )?;
+    let exact_stats = take_last_patches_stats();
+    let exact_detect = take_last_patches_detect_stats();
+
+    crate::error::check_stop(stop)?;
+    let gentle = match find_and_build_with_per_patch_gate_inner(
         xyb, width, height, stride, min_peak, distance, use_ans, true, budget,
-    )
+    ) {
+        Ok(g) => g,
+        Err(crate::error::Error::AllocationLimit { .. } | crate::error::Error::OutOfMemory(_))
+            if exact.is_some() =>
+        {
+            if let Some(s) = exact_stats {
+                set_last_patches_stats(s);
+            }
+            if let Some(d) = exact_detect {
+                set_last_patches_detect_stats(d);
+            }
+            return Ok(exact);
+        }
+        Err(e) => return Err(e),
+    };
+    let gentle_stats = take_last_patches_stats();
+    let gentle_detect = take_last_patches_detect_stats();
+
+    let total_px = |pd: &PatchesData| -> u64 {
+        pd.positions
+            .iter()
+            .map(|p| {
+                let r = &pd.ref_positions[p.ref_pos_idx];
+                (r.xsize as u64) * (r.ysize as u64)
+            })
+            .sum()
+    };
+    match (exact, gentle) {
+        (Some(ex), Some(gn)) => {
+            if total_px(&gn) > total_px(&ex) {
+                if let Some(s) = gentle_stats {
+                    set_last_patches_stats(s);
+                }
+                if let Some(d) = gentle_detect {
+                    set_last_patches_detect_stats(d);
+                }
+                Ok(Some(gn))
+            } else {
+                if let Some(s) = exact_stats {
+                    set_last_patches_stats(s);
+                }
+                if let Some(d) = exact_detect {
+                    set_last_patches_detect_stats(d);
+                }
+                Ok(Some(ex))
+            }
+        }
+        (Some(ex), None) => {
+            if let Some(s) = exact_stats {
+                set_last_patches_stats(s);
+            }
+            if let Some(d) = exact_detect {
+                set_last_patches_detect_stats(d);
+            }
+            Ok(Some(ex))
+        }
+        (None, Some(gn)) => {
+            if let Some(s) = gentle_stats {
+                set_last_patches_stats(s);
+            }
+            if let Some(d) = gentle_detect {
+                set_last_patches_detect_stats(d);
+            }
+            Ok(Some(gn))
+        }
+        (None, None) => {
+            if let Some(d) = gentle_detect.or(exact_detect) {
+                set_last_patches_detect_stats(d);
+            }
+            Ok(None)
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4667,5 +4763,434 @@ final_unique, final_occurrences, final_total_patch_pixels)"
             !pd.is_cost_effective_lossless(8, true),
             "tiny-savings huge-ref synthetic case must FAIL the lossless gate"
         );
+    }
+
+    fn make_light_ui_planes(fringe_rows: usize) -> (Vec<f32>, Vec<f32>) {
+        // Flat digital UI background (exact constant XYB) with 8 rows x 6 glyphs.
+        // The first `fringe_rows` rows have a light anti-aliased kerning fringe
+        // (weighted XYB distance 0.32: well below `SIMILAR_THRESHOLD = 0.8`,
+        // well above `GENTLE_BFS_STEP_MAX = 0.035`). Gentle BFS stops at the
+        // fringe and fuses each fringed row into a `too_large` CC.
+        let (w, h) = (256usize, 256usize);
+        let mut yb = vec![0.80f32; w * h];
+        for gy in 0..8 {
+            let y0 = 16 + gy * 28;
+            if gy < fringe_rows {
+                for x in 16..180 {
+                    yb[(y0 + 5) * w + x] = 0.72;
+                }
+            }
+            for gx in 0..6 {
+                let x0 = 20 + gx * 24;
+                for dy in 0..10 {
+                    for dx in 0..8 {
+                        if [0usize, 1, 6, 7].contains(&dx) || (4..6).contains(&dy) {
+                            yb[(y0 + dy) * w + x0 + dx] = 0.10;
+                        }
+                    }
+                }
+            }
+        }
+        (vec![0.0f32; w * h], yb)
+    }
+
+    #[test]
+    fn adaptive_patch_gate_preserves_exact_flat_background_antialiased_glyphs() {
+        let (w, h) = (256usize, 256usize);
+        let (x, yb) = make_light_ui_planes(8);
+        let planes = [&x[..], &yb[..], &yb[..]];
+        let exact = find_and_build_with_per_patch_gate(planes, w, h, w, 1, Some(1.0), true, None)
+            .expect("exact scan ok")
+            .expect("exact scan must detect flat-bg glyphs");
+        let gentle_only = find_and_build_with_per_patch_gate_inner(
+            planes,
+            w,
+            h,
+            w,
+            1,
+            Some(1.0),
+            true,
+            true,
+            None,
+        )
+        .expect("gentle scan ok");
+        let adaptive = find_and_build_with_per_patch_gate_adaptive(
+            planes,
+            w,
+            h,
+            w,
+            1,
+            Some(1.0),
+            true,
+            None,
+            None,
+        )
+        .expect("adaptive scan ok")
+        .expect("adaptive scan must detect flat-bg glyphs");
+
+        let total_px = |pd: &PatchesData| -> usize {
+            pd.positions
+                .iter()
+                .map(|p| {
+                    let r = &pd.ref_positions[p.ref_pos_idx];
+                    (r.xsize as usize) * (r.ysize as usize)
+                })
+                .sum()
+        };
+        assert_eq!(adaptive.positions.len(), exact.positions.len());
+        assert_eq!(total_px(&adaptive), total_px(&exact));
+        let gentle_px = gentle_only.as_ref().map_or(0, total_px);
+        assert!(
+            total_px(&adaptive) > gentle_px,
+            "dual-pass adaptive ({} px) must preserve more glyph area than gentle-only ({gentle_px} px)",
+            total_px(&adaptive)
+        );
+    }
+
+    #[test]
+    fn adaptive_patch_gate_picks_exact_when_both_passes_return_patches() {
+        // Fringe on 6 of 8 rows so BOTH exact (48 glyphs) and gentle (12 glyphs)
+        // return `Some`. Adaptive must pick exact and preserve exact's stats and
+        // detect stats (kills "prefer gentle whenever Some" and stats-restore
+        // mutations).
+        let (w, h) = (256usize, 256usize);
+        let (x, yb) = make_light_ui_planes(6);
+        let planes = [&x[..], &yb[..], &yb[..]];
+        let gentle = find_and_build_with_per_patch_gate_inner(
+            planes,
+            w,
+            h,
+            w,
+            1,
+            Some(1.0),
+            true,
+            true,
+            None,
+        )
+        .expect("gentle scan ok")
+        .expect("gentle pass must return patches on the 2 unfringed rows");
+        let exact = find_and_build_with_per_patch_gate_inner(
+            planes,
+            w,
+            h,
+            w,
+            1,
+            Some(1.0),
+            true,
+            false,
+            None,
+        )
+        .expect("exact scan ok")
+        .expect("exact pass must return patches on all 8 rows");
+        let exact_detect = take_last_patches_detect_stats().expect("exact detect stats");
+        assert!(
+            exact.positions.len() > gentle.positions.len(),
+            "exact ({}) must find more glyphs than gentle ({})",
+            exact.positions.len(),
+            gentle.positions.len()
+        );
+
+        let adaptive = find_and_build_with_per_patch_gate_adaptive(
+            planes,
+            w,
+            h,
+            w,
+            1,
+            Some(1.0),
+            true,
+            None,
+            None,
+        )
+        .expect("adaptive scan ok")
+        .expect("adaptive scan must return patches");
+        assert_eq!(adaptive.positions.len(), exact.positions.len());
+        let stats = take_last_patches_stats().expect("winning stats");
+        assert_eq!(stats.total_occurrences_after_gate, exact.positions.len());
+        let detect = take_last_patches_detect_stats().expect("winning detect stats");
+        assert_eq!(format!("{detect:?}"), format!("{exact_detect:?}"));
+    }
+
+    #[test]
+    fn adaptive_patch_gate_charges_no_more_budget_than_one_pass() {
+        let (w, h) = (256usize, 256usize);
+        let (x, yb) = make_light_ui_planes(6);
+        let planes = [&x[..], &yb[..], &yb[..]];
+
+        let one = crate::budget::MemoryBudget::new(1 << 30);
+        find_and_build_with_per_patch_gate_inner(
+            planes,
+            w,
+            h,
+            w,
+            1,
+            Some(1.0),
+            true,
+            true,
+            Some(&one),
+        )
+        .expect("single pass ok");
+
+        let two = crate::budget::MemoryBudget::new(1 << 30);
+        find_and_build_with_per_patch_gate_adaptive(
+            planes,
+            w,
+            h,
+            w,
+            1,
+            Some(1.0),
+            true,
+            Some(&two),
+            None,
+        )
+        .expect("adaptive dual pass ok");
+
+        assert_eq!(one.used(), 0, "transient patch planes must release on drop");
+        assert_eq!(two.used(), 0, "dual-pass patch planes must release on drop");
+        assert!(
+            two.peak() <= one.peak(),
+            "dual-pass peak ({}) must not exceed single-pass peak ({})",
+            two.peak(),
+            one.peak()
+        );
+
+        // Tight cap equal to single-pass peak must still succeed on dual-pass.
+        let tight = crate::budget::MemoryBudget::new(one.peak());
+        let res = find_and_build_with_per_patch_gate_adaptive(
+            planes,
+            w,
+            h,
+            w,
+            1,
+            Some(1.0),
+            true,
+            Some(&tight),
+            None,
+        )
+        .expect("dual pass must fit inside single-pass peak budget");
+        assert!(res.is_some());
+    }
+
+    #[test]
+    fn adaptive_patch_gate_falls_back_to_gentle_gradient_when_exact_finds_none() {
+        // Smooth vertical paper gradient (no 4x4 block is bit-exact flat) with
+        // repeated crisp dark glyphs. Exact scan returns None; adaptive must
+        // fall back to gentle-gradient detection and find the glyphs.
+        let (w, h) = (256usize, 256usize);
+        let mut xyb = [
+            vec![0.0f32; w * h],
+            vec![0.0f32; w * h],
+            vec![0.0f32; w * h],
+        ];
+        for y in 0..h {
+            let bg_y = 0.78 + (y as f32) * 0.00025; // step 0.00025/px << GENTLE_STEP_MAX
+            for x in 0..w {
+                let i = y * w + x;
+                xyb[0][i] = 0.0;
+                xyb[1][i] = bg_y;
+                xyb[2][i] = bg_y;
+            }
+        }
+        let ink = [0.0f32, 0.10, 0.10];
+        for gy in 0..8 {
+            for gx in 0..6 {
+                let x0 = 16 + gx * 36;
+                let y0 = 16 + gy * 28;
+                for dy in 0..10 {
+                    for dx in [0usize, 1, 6, 7] {
+                        let i = (y0 + dy) * w + (x0 + dx);
+                        xyb[0][i] = ink[0];
+                        xyb[1][i] = ink[1];
+                        xyb[2][i] = ink[2];
+                    }
+                }
+                for dy in 4..6 {
+                    for dx in 0..8 {
+                        let i = (y0 + dy) * w + (x0 + dx);
+                        xyb[0][i] = ink[0];
+                        xyb[1][i] = ink[1];
+                        xyb[2][i] = ink[2];
+                    }
+                }
+            }
+        }
+        let planes = [&xyb[0][..], &xyb[1][..], &xyb[2][..]];
+        let exact = find_and_build_with_per_patch_gate(planes, w, h, w, 1, Some(1.0), true, None)
+            .expect("exact scan ok");
+        assert!(
+            exact.is_none(),
+            "exact scan should return None on continuous gradient background"
+        );
+        let adaptive = find_and_build_with_per_patch_gate_adaptive(
+            planes,
+            w,
+            h,
+            w,
+            1,
+            Some(1.0),
+            true,
+            None,
+            None,
+        )
+        .expect("adaptive scan ok")
+        .expect("adaptive scan must fall back to gentle-gradient on paper gradient");
+        assert!(
+            adaptive.positions.len() >= 30,
+            "expected >= 30 glyph occurrences on gentle gradient, got {}",
+            adaptive.positions.len()
+        );
+    }
+
+    #[test]
+    fn adaptive_patch_gate_prefers_gentle_when_exact_swallows_low_contrast_glyphs() {
+        // Dark UI background with two glyph bands:
+        // - Top half: high-contrast glyphs (detected by BOTH exact and gentle)
+        // - Bottom half: low-contrast dim glyphs whose distance from background
+        //   (~0.40) is below `SIMILAR_THRESHOLD = 0.8` (so exact BFS swallows
+        //   them) yet has a sharp edge step > `GENTLE_BFS_STEP_MAX = 0.035`
+        //   (so gentle BFS preserves them).
+        // Adaptive must pick the gentle set because it covers strictly more
+        // patch pixels, and report the chosen set's stats and detect stats.
+        let (w, h) = (256usize, 256usize);
+        let bg = [0.0f32, 0.15, 0.15];
+        let bright_ink = [0.0f32, 0.85, 0.85];
+        let dim_ink = [0.0f32, 0.25, 0.25];
+        let mut xyb = [vec![bg[0]; w * h], vec![bg[1]; w * h], vec![bg[2]; w * h]];
+        let mut paint_glyph = |x0: usize, y0: usize, c: [f32; 3]| {
+            for dy in 0..10 {
+                for dx in [0usize, 1, 6, 7] {
+                    let i = (y0 + dy) * w + (x0 + dx);
+                    xyb[0][i] = c[0];
+                    xyb[1][i] = c[1];
+                    xyb[2][i] = c[2];
+                }
+            }
+            for dy in 4..6 {
+                for dx in 0..8 {
+                    let i = (y0 + dy) * w + (x0 + dx);
+                    xyb[0][i] = c[0];
+                    xyb[1][i] = c[1];
+                    xyb[2][i] = c[2];
+                }
+            }
+        };
+        for gy in 0..3 {
+            for gx in 0..6 {
+                paint_glyph(16 + gx * 36, 16 + gy * 28, bright_ink);
+            }
+        }
+        for gy in 4..8 {
+            for gx in 0..6 {
+                paint_glyph(16 + gx * 36, 16 + gy * 28, dim_ink);
+            }
+        }
+        let planes = [&xyb[0][..], &xyb[1][..], &xyb[2][..]];
+        let exact = find_and_build_with_per_patch_gate(planes, w, h, w, 1, Some(1.0), true, None)
+            .expect("exact ok")
+            .expect("exact must detect bright glyphs");
+        let gentle = find_and_build_with_per_patch_gate_inner(
+            planes,
+            w,
+            h,
+            w,
+            1,
+            Some(1.0),
+            true,
+            true,
+            None,
+        )
+        .expect("gentle ok")
+        .expect("gentle must detect both bright and dim glyphs");
+        let gentle_detect = take_last_patches_detect_stats().expect("gentle detect stats");
+        let adaptive = find_and_build_with_per_patch_gate_adaptive(
+            planes,
+            w,
+            h,
+            w,
+            1,
+            Some(1.0),
+            true,
+            None,
+            None,
+        )
+        .expect("adaptive ok")
+        .expect("adaptive must detect glyphs");
+        let stats = take_last_patches_stats().expect("adaptive must preserve winning stats");
+        let detect = take_last_patches_detect_stats().expect("adaptive must preserve detect stats");
+
+        let total_px = |pd: &PatchesData| -> usize {
+            pd.positions
+                .iter()
+                .map(|p| {
+                    let r = &pd.ref_positions[p.ref_pos_idx];
+                    (r.xsize as usize) * (r.ysize as usize)
+                })
+                .sum()
+        };
+        assert!(
+            total_px(&gentle) > total_px(&exact),
+            "gentle ({} px) must recover dim glyphs swallowed by exact ({} px)",
+            total_px(&gentle),
+            total_px(&exact)
+        );
+        assert_eq!(adaptive.positions.len(), gentle.positions.len());
+        assert_eq!(total_px(&adaptive), total_px(&gentle));
+        assert_eq!(stats.total_occurrences_after_gate, adaptive.positions.len());
+        assert_eq!(format!("{detect:?}"), format!("{gentle_detect:?}"));
+    }
+
+    #[test]
+    fn adaptive_patch_gate_honors_stop_and_preserves_gentle_detect_when_both_none() {
+        struct AlwaysCancel;
+        impl enough::Stop for AlwaysCancel {
+            fn check(&self) -> core::result::Result<(), enough::StopReason> {
+                Err(enough::StopReason::Cancelled)
+            }
+        }
+        // Pre-cancelled stop token aborts immediately.
+        let (w, h) = (64usize, 64usize);
+        let z = vec![0.0f32; w * h];
+        let planes = [&z[..], &z[..], &z[..]];
+        let stop = AlwaysCancel;
+        let err = find_and_build_with_per_patch_gate_adaptive(
+            planes,
+            w,
+            h,
+            w,
+            1,
+            Some(1.0),
+            true,
+            None,
+            Some(&stop),
+        );
+        assert!(matches!(err, Err(crate::error::Error::Cancelled)));
+
+        // Smooth empty gradient: exact finds 0 seeds (no detect stats), gentle
+        // scans and finds 0 CCs (populates detect stats). When both return None,
+        // adaptive preserves gentle's detect stats matching single-pass behavior.
+        let mut grad = vec![0.0f32; w * h];
+        for y in 0..h {
+            let v = 0.70 + (y as f32) * 0.00025;
+            for x in 0..w {
+                grad[y * w + x] = v;
+            }
+        }
+        let gplanes = [&z[..], &grad[..], &grad[..]];
+        let res = find_and_build_with_per_patch_gate_adaptive(
+            gplanes,
+            w,
+            h,
+            w,
+            1,
+            Some(1.0),
+            true,
+            None,
+            None,
+        )
+        .expect("empty gradient ok");
+        assert!(res.is_none());
+        let detect = take_last_patches_detect_stats()
+            .expect("gentle detect stats must be preserved when both passes return None");
+        assert!(detect.num_seeds > 0);
+        assert_eq!(detect.final_occurrences, 0);
     }
 }
