@@ -229,6 +229,7 @@ mod idct16;
 mod idct32;
 mod idct64;
 mod mask1x1;
+mod modular;
 mod noise;
 mod pixel_loss;
 mod quantize;
@@ -267,6 +268,7 @@ pub use idct16::{idct_8x16, idct_16x8, idct_16x16};
 pub use idct32::{idct_16x32, idct_32x16, idct_32x32};
 pub use idct64::{idct_32x64, idct_64x32, idct_64x64};
 pub use mask1x1::compute_mask1x1;
+pub use modular::{fwd_h_squeeze_row, fwd_v_squeeze_row, quantize_deadzone_i32};
 pub use noise::denoise_channel;
 pub use pixel_loss::pixel_domain_loss;
 pub use quantize::{
@@ -308,6 +310,9 @@ pub use idct16::{idct_8x16_scalar, idct_16x8_scalar, idct_16x16_scalar};
 pub use idct32::{idct_16x32_scalar, idct_32x16_scalar, idct_32x32_scalar};
 pub use idct64::{idct_32x64_scalar, idct_64x32_scalar, idct_64x64_scalar};
 pub use mask1x1::compute_mask1x1_scalar;
+pub use modular::{
+    fwd_h_squeeze_row_scalar, fwd_v_squeeze_row_scalar, quantize_deadzone_i32_scalar,
+};
 pub use noise::denoise_channel_scalar;
 pub use pixel_loss::pixel_domain_loss_scalar;
 pub use quantize::{quantize_dct8_scalar, quantize_large_scalar};

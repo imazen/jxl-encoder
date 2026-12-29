@@ -20,7 +20,7 @@ use super::channel::Channel;
 ///
 /// Index: `[component][shift]` where `shift = hshift + vshift - 1` (clamped to 0..15).
 /// Component 0 = Y, 1 = X, 2 = B-Y.
-const SQUEEZE_XYB_QTABLE: [[f32; 16]; 3] = [
+pub(crate) const SQUEEZE_XYB_QTABLE: [[f32; 16]; 3] = [
     // Y
     [
         163.84, 81.92, 40.96, 20.48, 10.24, 5.12, 2.56, 1.28, 0.64, 0.32, 0.16, 0.08, 0.04, 0.02,

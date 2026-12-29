@@ -31,6 +31,7 @@ const MAX_FIRST_PREVIEW_SIZE: usize = 8;
 ///
 /// B = previous value, a = current average, n = next average.
 /// Returns predicted difference for smooth (monotonic) regions.
+#[cfg(test)]
 #[inline]
 fn smooth_tendency(b: i32, a: i32, n: i32) -> i32 {
     let mut diff = 0i32;
@@ -72,6 +73,7 @@ pub(crate) fn squeeze_fits(image: &ModularImage) -> bool {
 }
 
 /// Rounded average matching libjxl's AVERAGE macro.
+#[cfg(test)]
 #[inline]
 fn average(x: i32, y: i32) -> i32 {
     (x + y + (if x > y { 1 } else { 0 })) >> 1
@@ -102,34 +104,7 @@ fn fwd_h_squeeze(channel: &Channel, stop: Option<&dyn enough::Stop>) -> Result<(
         if y & 0x3F == 0 {
             crate::error::check_stop(stop)?;
         }
-        for x in 0..res_w {
-            let a = channel.get(x * 2, y);
-            let b = channel.get(x * 2 + 1, y);
-            let av = average(a, b);
-            avg.set(x, y, av);
-
-            let diff = a - b;
-
-            let next_avg = if x + 1 < res_w {
-                let c = channel.get(x * 2 + 2, y);
-                let d = channel.get(x * 2 + 3, y);
-                average(c, d)
-            } else if w & 1 != 0 {
-                channel.get(x * 2 + 2, y)
-            } else {
-                av
-            };
-
-            let left = if x > 0 { channel.get(x * 2 - 1, y) } else { av };
-            let tendency = smooth_tendency(left, av, next_avg);
-            res.set(x, y, diff - tendency);
-        }
-
-        // Odd width: last pixel goes directly to average
-        if w & 1 != 0 {
-            let x = avg_w - 1;
-            avg.set(x, y, channel.get(x * 2, y));
-        }
+        jxl_simd::fwd_h_squeeze_row(channel.row(y), avg.row_mut(y), res.row_mut(y));
     }
 
     Ok((avg, res))
@@ -160,36 +135,35 @@ fn fwd_v_squeeze(channel: &Channel, stop: Option<&dyn enough::Stop>) -> Result<(
         if y & 0x3F == 0 {
             crate::error::check_stop(stop)?;
         }
-        for x in 0..w {
-            let a = channel.get(x, y * 2);
-            let b = channel.get(x, y * 2 + 1);
-            let av = average(a, b);
-            avg.set(x, y, av);
-
-            let diff = a - b;
-
-            let next_avg = if y + 1 < res_h {
-                let c = channel.get(x, y * 2 + 2);
-                let d = channel.get(x, y * 2 + 3);
-                average(c, d)
-            } else if h & 1 != 0 {
-                channel.get(x, y * 2 + 2)
-            } else {
-                av
-            };
-
-            let top = if y > 0 { channel.get(x, y * 2 - 1) } else { av };
-            let tendency = smooth_tendency(top, av, next_avg);
-            res.set(x, y, diff - tendency);
-        }
+        let row_top = if y > 0 {
+            Some(channel.row(y * 2 - 1))
+        } else {
+            None
+        };
+        let row_a = channel.row(y * 2);
+        let row_b = channel.row(y * 2 + 1);
+        let (row_next_a, row_next_b) = if y + 1 < res_h {
+            (Some(channel.row(y * 2 + 2)), Some(channel.row(y * 2 + 3)))
+        } else if h & 1 != 0 {
+            (Some(channel.row(y * 2 + 2)), None)
+        } else {
+            (None, None)
+        };
+        jxl_simd::fwd_v_squeeze_row(
+            row_top,
+            row_a,
+            row_b,
+            row_next_a,
+            row_next_b,
+            avg.row_mut(y),
+            res.row_mut(y),
+        );
     }
 
     // Odd height: last row goes directly to average
     if h & 1 != 0 {
         let y = avg_h - 1;
-        for x in 0..w {
-            avg.set(x, y, channel.get(x, y * 2));
-        }
+        avg.row_mut(y).copy_from_slice(channel.row(y * 2));
     }
 
     Ok((avg, res))
@@ -247,15 +221,17 @@ fn default_dimensions_fit(image: &ModularImage, params: &[SqueezeParams]) -> boo
     true
 }
 
-fn build_default_squeeze_params(image: &ModularImage, implicit: bool) -> Vec<SqueezeParams> {
-    let nb_channels = image.channels.len();
+fn build_default_squeeze_params_dims(
+    dims: &[(usize, usize)],
+    implicit: bool,
+) -> Vec<SqueezeParams> {
+    let nb_channels = dims.len();
     if nb_channels == 0 {
         return Vec::new();
     }
 
     let mut params = Vec::new();
-    let mut w = image.channels[0].width();
-    let mut h = image.channels[0].height();
+    let (mut w, mut h) = dims[0];
 
     // Skip squeeze entirely if both dimensions are already small
     if !implicit && w <= MAX_FIRST_PREVIEW_SIZE && h <= MAX_FIRST_PREVIEW_SIZE {
@@ -265,9 +241,9 @@ fn build_default_squeeze_params(image: &ModularImage, implicit: bool) -> Vec<Squ
     // 4:2:0 chroma squeeze if channels 1 and 2 have same dimensions as channel 0
     // Skip squeeze directions that would produce 0-sized residual channels.
     if nb_channels > 2
-        && image.channels[1].width() == w
-        && image.channels[1].height() == h
-        && (implicit || (image.channels[2].width() == w && image.channels[2].height() == h))
+        && dims[1].0 == w
+        && dims[1].1 == h
+        && (implicit || (dims[2].0 == w && dims[2].1 == h))
     {
         if implicit || w > 1 {
             params.push(SqueezeParams {
@@ -323,6 +299,15 @@ fn build_default_squeeze_params(image: &ModularImage, implicit: bool) -> Vec<Squ
     params
 }
 
+fn build_default_squeeze_params(image: &ModularImage, implicit: bool) -> Vec<SqueezeParams> {
+    let dims: Vec<(usize, usize)> = image
+        .channels
+        .iter()
+        .map(|c| (c.width(), c.height()))
+        .collect();
+    build_default_squeeze_params_dims(&dims, implicit)
+}
+
 /// Derive an encodable multi-group schedule without changing valid full plans.
 ///
 /// Remaining channels must have nonzero tiles in their assigned group grid.
@@ -333,7 +318,23 @@ pub(crate) fn default_squeeze_params_for_groups(
     group_dim: usize,
     fallible: bool,
 ) -> Result<Vec<SqueezeParams>> {
-    let mut params = default_squeeze_params(image);
+    let geom: Vec<(usize, usize, u32, u32)> = image
+        .channels
+        .iter()
+        .map(|c| (c.width(), c.height(), c.hshift, c.vshift))
+        .collect();
+    default_squeeze_params_for_groups_dims(&geom, group_dim, fallible)
+}
+
+/// Geometry-only counterpart to [`default_squeeze_params_for_groups`] that takes
+/// `(width, height, hshift, vshift)` tuples without cloning pixel data.
+pub(crate) fn default_squeeze_params_for_groups_dims(
+    channel_geom: &[(usize, usize, u32, u32)],
+    group_dim: usize,
+    fallible: bool,
+) -> Result<Vec<SqueezeParams>> {
+    let dims: Vec<(usize, usize)> = channel_geom.iter().map(|&(w, h, _, _)| (w, h)).collect();
+    let mut params = build_default_squeeze_params_dims(&dims, false);
     if params.is_empty() {
         return Ok(params);
     }
@@ -358,14 +359,18 @@ pub(crate) fn default_squeeze_params_for_groups(
     }
     // Every operation selects the original prefix or its two chroma channels.
     // Public channel/dimension limits bound this metadata-only allocation.
-    let capacity = image.channels.len() + params.iter().map(|p| p.num_c as usize).sum::<usize>();
+    let capacity = channel_geom.len() + params.iter().map(|p| p.num_c as usize).sum::<usize>();
     let mut channels = crate::budget::vec_with_capacity_fallible(fallible, capacity)?;
-    channels.extend(image.channels.iter().map(|channel| SqueezeGeometry {
-        width: channel.width(),
-        height: channel.height(),
-        hshift: channel.hshift,
-        vshift: channel.vshift,
-    }));
+    channels.extend(
+        channel_geom
+            .iter()
+            .map(|&(width, height, hshift, vshift)| SqueezeGeometry {
+                width,
+                height,
+                hshift,
+                vshift,
+            }),
+    );
     let mut keep = 0;
     let mut full_valid = false;
     for (index, step) in params.iter().enumerate() {
@@ -552,20 +557,35 @@ pub(crate) fn apply_squeeze_stop(
 
         // Process channels in order, inserting residuals.
         // Matches C++ FwdSqueeze: c iterates beginc..=endc, insert at offset+c-beginc.
-        // For in_place, offset = end_c+1 so residuals go right after data channels.
-        // For not in_place, offset = original channels.len() so residuals append.
-        for c in begin_c..=end_c {
+        // All channels in begin_c..=end_c are independent, so run them in parallel via Rayon!
+        let num_c = end_c - begin_c + 1;
+        if num_c > 1 {
+            let results: Vec<(Channel, Channel)> =
+                crate::parallel::parallel_map_result(num_c, |k| {
+                    crate::error::check_stop(stop)?;
+                    let c = begin_c + k;
+                    if param.horizontal {
+                        fwd_h_squeeze(&image.channels[c], stop)
+                    } else {
+                        fwd_v_squeeze(&image.channels[c], stop)
+                    }
+                })?;
+            let mut residuals = Vec::with_capacity(num_c);
+            for (k, (avg, res)) in results.into_iter().enumerate() {
+                image.channels[begin_c + k] = avg;
+                residuals.push(res);
+            }
+            image.channels.splice(offset..offset, residuals);
+        } else {
             crate::error::check_stop(stop)?;
-            let rc = offset + c - begin_c;
-
+            let c = begin_c;
             let (avg, res) = if param.horizontal {
                 fwd_h_squeeze(&image.channels[c], stop)?
             } else {
                 fwd_v_squeeze(&image.channels[c], stop)?
             };
-
             image.channels[c] = avg;
-            image.channels.insert(rc, res);
+            image.channels.insert(offset, res);
         }
     }
     Ok(())

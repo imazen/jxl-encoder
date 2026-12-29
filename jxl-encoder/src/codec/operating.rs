@@ -271,6 +271,12 @@ pub(super) fn add_evidence(
     let (cost, size) = match (mode, graphic) {
         (Mode::Lossless(_), true) => (MODULAR_GRAPHIC_COST[level], MODULAR_GRAPHIC_SIZE[level]),
         (Mode::Lossless(_), false) => (MODULAR_PHOTO_COST[level], MODULAR_PHOTO_SIZE[level]),
+        (Mode::Lossy(c), true) if c.modular() => {
+            (MODULAR_GRAPHIC_COST[level], MODULAR_GRAPHIC_SIZE[level])
+        }
+        (Mode::Lossy(c), false) if c.modular() => {
+            (MODULAR_PHOTO_COST[level], MODULAR_PHOTO_SIZE[level])
+        }
         (Mode::Lossy(_), true) => (VARDCT_GRAPHIC_COST[level], VARDCT_GRAPHIC_SIZE[level]),
         (Mode::Lossy(_), false) => (VARDCT_PHOTO_COST[level], VARDCT_PHOTO_SIZE[level]),
     };
@@ -281,7 +287,8 @@ pub(super) fn add_evidence(
                 && config.modular_group_size().is_none()
         }
         Mode::Lossy(config) => {
-            config.distance() == 1.0
+            !config.modular()
+                && config.distance() == 1.0
                 && !config.noise()
                 && config.progressive() == ProgressiveMode::Single
                 && config.epf_level() == -1

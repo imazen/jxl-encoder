@@ -91,6 +91,7 @@ mod lossy_alpha_roundtrip;
 mod lossy_f16;
 mod lossy_knobs_wiring;
 mod lossy_mixed_extras_alpha;
+mod lossy_modular;
 mod low_effort_static_codes;
 mod lz77_oob_repro;
 mod many_extra_channels;

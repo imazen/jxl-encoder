@@ -2658,6 +2658,15 @@ pub struct LossyConfig {
     salience_focus: Option<SalienceFocusConfig>,
     /// Optional saliency-prioritized progressive delivery config (`None` by default).
     salience_progressive: Option<SalienceProgressiveConfig>,
+    /// Use lossy modular encoding (`FrameEncoding::Modular`) instead of VarDCT.
+    /// Mirrors `cjxl -m 1`. Default `false`.
+    modular: bool,
+    /// Optional squeeze override for lossy modular mode (`cjxl -R 0|1`).
+    /// `None` = content-adaptive auto selection; `Some(true)` = force Haar Squeeze;
+    /// `Some(false)` = force non-Squeeze closed-loop predictive quantization.
+    modular_squeeze: Option<bool>,
+    /// Optional modular group-size shift override (`cjxl -g 0..3`, `128 << shift`).
+    modular_group_size_shift: Option<u8>,
 }
 
 /// Multi-metric Phase 0 (RFC #3, 2026-05-25): which perceptual metric
@@ -3049,6 +3058,9 @@ impl LossyConfig {
             target_display: DisplayConfig::default(),
             salience_focus: None,
             salience_progressive: None,
+            modular: false,
+            modular_squeeze: None,
+            modular_group_size_shift: None,
         }
     }
 
@@ -3761,6 +3773,74 @@ impl LossyConfig {
     pub fn with_photon_noise_iso(mut self, iso: Option<f32>) -> Self {
         self.photon_noise_iso = iso.filter(|v| v.is_finite() && *v > 0.0);
         self
+    }
+
+    /// Enable or disable lossy modular encoding (`FrameEncoding::Modular`),
+    /// mirroring `cjxl -m 1` (default: `false`, uses VarDCT).
+    ///
+    /// When enabled, lossy encodes bypass VarDCT and use the lossy modular
+    /// engine (XYB Haar Squeeze with content-adaptive patches, subband deadzones,
+    /// and Modular EPF; or closed-loop predictive quantization on tiny images
+    /// `<= 144` pixels and when `with_modular_squeeze(Some(false))` is set).
+    ///
+    /// Honored settings: `distance`, `effort`, `epf_level`, `patches`, `lz77`,
+    /// `lz77_method`, `alpha_distance`, `modular_squeeze`, `modular_group_size`,
+    /// `content_class`, `simplify_invisible`, `non_finite_action`, and `threads`.
+    ///
+    /// Unsupported settings that return [`EncodeError::InvalidConfig`]:
+    /// `AdaptiveRdo`, chroma subsampling, rate-control targets, animation,
+    /// `resampling > 1` / `already_downsampled`, `noise` / `photon_noise_iso` /
+    /// `manual_noise_lut`, progressive modes, `lf_frame`, and non-default
+    /// `group_order`. VarDCT-only knobs (`ans`, `gaborish`, `faster_decoding`,
+    /// perceptual loop iteration counts) have no effect in modular mode.
+    pub fn with_modular(mut self, enable: bool) -> Self {
+        self.modular = enable;
+        self
+    }
+
+    /// Whether lossy modular encoding is enabled (default: `false`).
+    #[must_use]
+    pub fn modular(&self) -> bool {
+        self.modular
+    }
+
+    /// Override the Haar Squeeze transform selection when [`Self::modular`] is
+    /// enabled, mirroring `cjxl -R 0|1` (default: `None` = automatic).
+    ///
+    /// - `None`: uses XYB Haar Squeeze for all images with area `> 144` pixels
+    ///   (and all float/HDR inputs), and closed-loop predictive quantization for
+    ///   tiny integer images (`<= 144` pixels).
+    /// - `Some(true)`: force XYB Haar Squeeze (`cjxl -m 1 -R 1`).
+    /// - `Some(false)`: force non-Squeeze closed-loop predictive quantization in
+    ///   native RGB/YCoCg (`cjxl -m 1 -R 0`). Integer pixel layouts only; float
+    ///   layouts return [`EncodeError::UnsupportedPixelLayout`].
+    pub fn with_modular_squeeze(mut self, enable: Option<bool>) -> Self {
+        self.modular_squeeze = enable;
+        self
+    }
+
+    /// Currently-configured lossy modular squeeze override (`None` = auto).
+    #[must_use]
+    pub fn modular_squeeze(&self) -> Option<bool> {
+        self.modular_squeeze
+    }
+
+    /// Override the modular group-size shift (`0..=3`, group dimension
+    /// `128 << shift`: `0` = 128, `1` = 256, `2` = 512, `3` = 1024) when
+    /// [`Self::modular`] is enabled, mirroring `cjxl -g 0..3`.
+    ///
+    /// Values above `3` are clamped to `3`. `None` (default) selects a group
+    /// size automatically from the image dimensions. Ignored when
+    /// [`Self::modular`] is `false`.
+    pub fn with_modular_group_size(mut self, shift: Option<u8>) -> Self {
+        self.modular_group_size_shift = shift.map(|s| s.min(3));
+        self
+    }
+
+    /// Currently-configured lossy modular group-size shift override (`None` = auto).
+    #[must_use]
+    pub fn modular_group_size(&self) -> Option<u8> {
+        self.modular_group_size_shift
     }
 
     /// Enable/disable Wiener denoising pre-filter (default: false). Implies noise.
@@ -5601,15 +5681,7 @@ impl LossyConfig {
         // Conservative upper bound (the historical contract of this
         // method) = the calibrated `max`. See [`Self::estimate_encode`]
         // for the full min/typical/max breakdown.
-        crate::heuristics::estimate_encode(
-            width,
-            height,
-            layout.bytes_per_pixel() as u8,
-            layout.has_alpha(),
-            false,
-            self.effort,
-        )
-        .and_then(|e| {
+        self.estimate_encode(width, height, layout).and_then(|e| {
             let active_sal_prog = self.effective_salience_progressive();
             let planner_bytes = match active_sal_prog {
                 Some(pcfg) => pcfg.planner_memory_bytes(width, height)?,
@@ -5642,14 +5714,24 @@ impl LossyConfig {
         height: u32,
         layout: PixelLayout,
     ) -> Option<crate::heuristics::EncodeEstimate> {
-        crate::heuristics::estimate_encode(
-            width,
-            height,
-            layout.bytes_per_pixel() as u8,
-            layout.has_alpha(),
-            false,
-            self.effort,
-        )
+        if self.modular {
+            crate::heuristics::estimate_encode_lossy_modular(
+                width,
+                height,
+                layout.bytes_per_pixel() as u8,
+                layout.has_alpha(),
+                self.effort,
+            )
+        } else {
+            crate::heuristics::estimate_encode(
+                width,
+                height,
+                layout.bytes_per_pixel() as u8,
+                layout.has_alpha(),
+                false,
+                self.effort,
+            )
+        }
     }
 
     /// Butteraugli quantization loop iterations.
@@ -6627,6 +6709,13 @@ impl<'a> EncodeRequest<'a> {
             }));
         }
         if let ConfigRef::Lossy(config) = self.config
+            && config.modular
+        {
+            return Err(at!(EncodeError::InvalidConfig {
+                message: "lossy modular is not implemented for animation; use LossyConfig::with_modular(false) or LosslessConfig".into(),
+            }));
+        }
+        if let ConfigRef::Lossy(config) = self.config
             && config.lossy_tuning == LossyTuning::AdaptiveRdo
         {
             return Err(at!(EncodeError::InvalidConfig {
@@ -7409,6 +7498,24 @@ impl<'a> EncodeRequest<'a> {
     }
 
     fn preflight(&self, bound: bool) -> Result<EncodePreflight> {
+        if let ConfigRef::Lossy(cfg) = self.config
+            && cfg.modular
+        {
+            return encode_preflight_lossy_modular(
+                self.width,
+                self.height,
+                self.layout.bytes_per_pixel() as u8,
+                self.layout.has_alpha(),
+                cfg.effort,
+                if bound && !cfg!(feature = "parallel") {
+                    1
+                } else {
+                    cfg.threads
+                },
+                false,
+                self.limits,
+            );
+        }
         let (is_lossless, effort, requested_threads) = match self.config {
             ConfigRef::Lossless(cfg) => (true, cfg.effort, cfg.threads),
             ConfigRef::Lossy(cfg) => (false, cfg.effort, cfg.threads),
@@ -9021,6 +9128,9 @@ impl<'a> EncodeRequest<'a> {
         pixels: &[u8],
         budget: &alloc::sync::Arc<crate::budget::MemoryBudget>,
     ) -> core::result::Result<(Vec<u8>, EncodeStats), EncodeError> {
+        if cfg.modular {
+            return self.encode_lossy_modular(cfg, pixels, budget);
+        }
         let adaptive_rdo = cfg.lossy_tuning == LossyTuning::AdaptiveRdo;
         if adaptive_rdo {
             if !cfg!(feature = "std") {
@@ -9139,34 +9249,7 @@ impl<'a> EncodeRequest<'a> {
         // as lossless f16 does). Other in-range f32 values use binary32;
         // lossy or out-of-range non-half values use the existing U16 fallback.
         let lossy_alpha = cfg.alpha_distance.is_some_and(|d| d > 0.0);
-        let alpha_u16: Option<Vec<u16>> = match self.layout {
-            PixelLayout::Rgba16 => Some(extract_alpha_u16_raw(pixels, 4, 3, self.stop)),
-            PixelLayout::GrayAlpha16 => Some(extract_alpha_u16_raw(pixels, 2, 1, self.stop)),
-            _ => None,
-        };
-        let alpha_float: Option<AlphaPlane> = {
-            let stride = if self.layout.is_grayscale() { 2 } else { 4 };
-            let values: Option<Vec<f32>> = match self.layout {
-                PixelLayout::RgbaLinearF16 | PixelLayout::GrayAlphaLinearF16 => {
-                    let h: &[u16] = &cast_pixel_lanes(pixels);
-                    Some(
-                        h.chunks(stride)
-                            .map(|px| crate::f16::f16_bits_to_f32(px[stride - 1]))
-                            .collect(),
-                    )
-                }
-                PixelLayout::RgbaLinearF32
-                | PixelLayout::RgbaPqF32
-                | PixelLayout::RgbaHlgF32
-                | PixelLayout::RgbaBt709F32
-                | PixelLayout::GrayAlphaLinearF32 => {
-                    let f: &[f32] = &cast_pixel_lanes(pixels);
-                    Some(f.chunks(stride).map(|px| px[stride - 1]).collect())
-                }
-                _ => None,
-            };
-            values.map(|v| AlphaPlane::choose(v, lossy_alpha))
-        };
+        let (alpha_u16, alpha_float) = self.extract_lossy_alpha_planes(pixels, lossy_alpha, false);
         crate::error::check_stop(self.stop)?;
 
         // W44-35: cheap smooth-photo auto-detect on the raw sRGB u8
@@ -10146,6 +10229,48 @@ impl<'a> EncodeRequest<'a> {
         Ok((output.data, stats))
     }
 
+    fn extract_lossy_alpha_planes(
+        &self,
+        pixels: &[u8],
+        lossy_alpha: bool,
+        sanitize_float: bool,
+    ) -> (Option<Vec<u16>>, Option<AlphaPlane>) {
+        let alpha_u16 = match self.layout {
+            PixelLayout::Rgba16 => Some(extract_alpha_u16_raw(pixels, 4, 3, self.stop)),
+            PixelLayout::GrayAlpha16 => Some(extract_alpha_u16_raw(pixels, 2, 1, self.stop)),
+            _ => None,
+        };
+        let alpha_float = {
+            let stride = if self.layout.is_grayscale() { 2 } else { 4 };
+            let values: Option<Vec<f32>> = match self.layout {
+                PixelLayout::RgbaLinearF16 | PixelLayout::GrayAlphaLinearF16 => {
+                    let h: &[u16] = &cast_pixel_lanes(pixels);
+                    Some(
+                        h.chunks(stride)
+                            .map(|px| crate::f16::f16_bits_to_f32(px[stride - 1]))
+                            .collect(),
+                    )
+                }
+                PixelLayout::RgbaLinearF32
+                | PixelLayout::RgbaPqF32
+                | PixelLayout::RgbaHlgF32
+                | PixelLayout::RgbaBt709F32
+                | PixelLayout::GrayAlphaLinearF32 => {
+                    let f: &[f32] = &cast_pixel_lanes(pixels);
+                    Some(f.chunks(stride).map(|px| px[stride - 1]).collect())
+                }
+                _ => None,
+            };
+            values.map(|mut v| {
+                if sanitize_float {
+                    let _ = jxl_simd::sanitize_finite(&mut v);
+                }
+                AlphaPlane::choose(v, lossy_alpha)
+            })
+        };
+        (alpha_u16, alpha_float)
+    }
+
     #[cfg(all(
         feature = "std",
         feature = "chroma-subsampling",
@@ -10631,17 +10756,30 @@ impl LossyEncoder {
             self.cfg.validate().map_err(at_from)?;
             validate_lossy_manual_splines(&self.cfg)?;
             self.check_input_limits()?;
-            encode_preflight(
-                self.width,
-                self.height,
-                self.layout.bytes_per_pixel() as u8,
-                self.layout.has_alpha(),
-                false,
-                self.cfg.effort,
-                self.cfg.threads,
-                false,
-                self.limits.as_ref(),
-            )?;
+            if self.cfg.modular {
+                encode_preflight_lossy_modular(
+                    self.width,
+                    self.height,
+                    self.layout.bytes_per_pixel() as u8,
+                    self.layout.has_alpha(),
+                    self.cfg.effort,
+                    self.cfg.threads,
+                    false,
+                    self.limits.as_ref(),
+                )?;
+            } else {
+                encode_preflight(
+                    self.width,
+                    self.height,
+                    self.layout.bytes_per_pixel() as u8,
+                    self.layout.has_alpha(),
+                    false,
+                    self.cfg.effort,
+                    self.cfg.threads,
+                    false,
+                    self.limits.as_ref(),
+                )?;
+            }
             let input_bytes = w * self.height as usize * self.layout.bytes_per_pixel();
             self.source_pixels
                 .try_reserve(input_bytes - self.source_pixels.len())
@@ -12219,45 +12357,9 @@ pub(crate) fn encode_preflight_with_sectioned(
     let (threads, estimate_threads, estimated_peak_bytes) = if admission_only {
         (requested_threads, 1, est_t1)
     } else {
-        // Thread choice target: the budget cap, additionally soft-capped
-        // by detected available RAM × 0.8 (availability shapes the thread
-        // count only — the rejection above is already done).
-        let thread_target = match available_ram_bytes() {
-            Some(avail) => budget_cap.min(avail.saturating_mul(4) / 5),
-            None => budget_cap,
-        };
-        let mut t = start;
-        let mut est = path_est_at(t)?.0;
-        while t > 1 && est > thread_target {
-            // Walking down only helps while the estimate falls: a
-            // thread-invariant band (lossless global, γ = 0) or the
-            // sectioned 1-worker excess would otherwise trade wall time
-            // for no memory (or for MORE), and could step an admitted
-            // request into an estimate above the cap.
-            //
-            // The sectioned band is STRICTLY falling by construction even
-            // where its two phases plateau (`SECTIONED_POOL_BYTES_PER_THREAD`
-            // is the measured slope of that plateau), so this guard does not
-            // stop the walk early on it. Where it does stop early the
-            // reduction was genuinely worth nothing: the loop exits at the
-            // LARGEST thread count whose estimate fits `thread_target`, which
-            // stays correct for a non-monotone arm too.
-            let next = path_est_at(t - 1)?.0;
-            if next >= est {
-                break;
-            }
-            t -= 1;
-            est = next;
-        }
-        if t == start {
-            // No reduction needed: preserve the caller's exact request
-            // (notably 0 = ambient pool, which `run_with_threads` treats
-            // specially — byte-and-pool-identical to the pre-existing
-            // behaviour).
-            (requested_threads, t, est)
-        } else {
-            (t, t, est)
-        }
+        preflight_thread_walkdown(requested_threads, start, budget_cap, |t| {
+            path_est_at(t).map(|(e, _)| e)
+        })?
     };
 
     Ok(EncodePreflight {
@@ -12272,6 +12374,38 @@ pub(crate) fn encode_preflight_with_sectioned(
         sectioned_tree_estimate: sectioned_engages(estimate_threads),
         bound: false,
     })
+}
+
+/// Shared thread-count walk-down under budget and available-RAM soft cap.
+///
+/// Walks down from `start` only while the estimated working set strictly falls,
+/// preserving `requested_threads` (notably `0` = ambient pool) when no reduction
+/// is needed.
+fn preflight_thread_walkdown(
+    requested_threads: usize,
+    start: usize,
+    budget_cap: u64,
+    mut est_at: impl FnMut(usize) -> Result<u64>,
+) -> Result<(usize, usize, u64)> {
+    let thread_target = match available_ram_bytes() {
+        Some(avail) => budget_cap.min(avail.saturating_mul(4) / 5),
+        None => budget_cap,
+    };
+    let mut t = start;
+    let mut est = est_at(t)?;
+    while t > 1 && est > thread_target {
+        let next = est_at(t - 1)?;
+        if next >= est {
+            break;
+        }
+        t -= 1;
+        est = next;
+    }
+    if t == start {
+        Ok((requested_threads, t, est))
+    } else {
+        Ok((t, t, est))
+    }
 }
 
 // ── Thread pool helper ──────────────────────────────────────────────────────
@@ -12357,10 +12491,12 @@ fn run_with_threads_policy<T>(
     Ok(f())
 }
 
-// ── Animation encode implementations ────────────────────────────────────────
+// ── Animation & lossy modular encode implementations ────────────────────────
 
 mod animate;
 use animate::{encode_animation_lossless, encode_animation_lossy};
+mod lossy_modular;
+pub(crate) use lossy_modular::encode_preflight_lossy_modular;
 
 // ── Pixel conversion helpers ────────────────────────────────────────────────
 
