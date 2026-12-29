@@ -3211,3 +3211,9 @@ matching the pinned v0.12 metadata visitor's 12-bit offset range. Native public
 Level 10 admission separately refuses 257. Part 1 D.3/Annex M distinguish those
 limits. No count value, registry permission, named policy or quantizer changes.
 [Actual before/reference and qualification evidence](EXTRA_METADATA_CONTRACT.md).
+
+### AdaptiveRdo dual-pass patch detection (`vardct::patches::find_and_build_with_per_patch_gate_adaptive`)
+
+| Site | Encoder selection | libjxl control | Status |
+|---|---|---|---|
+| `vardct/patches.rs::find_and_build_with_per_patch_gate_adaptive` (active only under `LossyTuning::AdaptiveRdo`) | Run both exact flat-background detection (`allow_gentle_gradient = false`, matching libjxl's `FindTextLikePatches`) and gentle-gradient detection (`allow_gentle_gradient = true`, `GENTLE_BFS_STEP_MAX = 0.035`), then keep whichever candidate covers more total patch pixels (ties go to exact). Transient BFS/DFS plane buffers hold RAII `BudgetGuard`s across shared patch detection so the second pass does not double-charge `MemoryBudget` and single-pass encodes release transient scratch earlier; `stop` is checked before each pass. | libjxl runs only the exact flat-background pass (no gentle-gradient pass and no cost-effectiveness gate). | Intentional `AdaptiveRdo`-only divergence in pass selection; Standard/Balanced/Zensim/Cvvdp paths keep single-pass exact detection and remain byte-identical (`64/64` `hash_lock_features` pass) while sharing the RAII budget release. Recovers crisp UI/web text patches dropped by gentle-only BFS while retaining gentle-gradient coverage on dark/gradient UIs and smooth-gradient documents. Known tradeoff: total patch pixel area is an imperfect proxy on borderline cases, and some mobile screenshots score worse on max-norm Butteraugli while improving on SSIMULACRA2. |

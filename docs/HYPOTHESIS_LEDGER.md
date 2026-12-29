@@ -150,3 +150,9 @@ worker and caller-owned output at d1. The native lossless feature panel
 clears the speed and rate gates across all three measured modes. Keep
 the current settings and use Balanced for the single-worker d1 reuse case.
 [Measurements and decoder pins](../benchmarks/libjxl_v013_photo_replay_2026-11-25.md).
+
+## December 28: AdaptiveRdo dual-pass patch detection
+
+- **PROVEN:** Running only gentle-gradient BFS (`GENTLE_BFS_STEP_MAX = 0.035`) under `LossyTuning::AdaptiveRdo` fused anti-aliased kerning fringes on crisp digital UI and web screenshots into `too_large` components, dropping 40–100% of glyph patches (`gb82-sc/windows`, `qoi-web/{amazon,apple,cnn,nytimes,hackernews,duckduckgo,microsoft}`).
+- **PROVEN:** Running exact-only (`SIMILAR_THRESHOLD = 0.8`) recovered those web/UI screenshots but gave back patch coverage on dark/gradient screenshots (`gb82-sc/{terminal,imessage,codec_wiki}`) and missed smooth-gradient documents. Evaluating both passes and keeping the larger total patch-pixel coverage (ties to exact) captures both regimes on the 30-image development panel (built-in `AdaptiveRdo` E12 vs E9 `gaborish=false`: Butteraugli max-norm `+7.12% -> +0.16%`, VMAF `-0.81% -> -12.30%`, FSIMc `-11.89% -> -18.23%`, SSIMULACRA2 `-19.92% -> -26.89%`, CVVDP `-9.62% -> -16.41%`) and matches or improves on the 8-image second development set (7/8 unchanged; `windows95` improved).
+- **KNOWN LIMIT:** Total covered patch pixels is an imperfect proxy (e.g. mobile screenshot `8022` picks gentle on a 0.3% area margin where exact scored better, and independent spot-checks found four of six fresh mobile screenshots scored worse on max-norm Butteraugli by 1.4% to 16.1% BD-rate while improving on SSIMULACRA2). Transient BFS/DFS plane reservations now use RAII `BudgetGuard`s across shared patch detection so dual-pass does not double-charge `MemoryBudget`. No belief change to Standard-path tuning or hash locks.

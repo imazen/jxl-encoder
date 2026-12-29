@@ -142,3 +142,148 @@ fn patches_handles_all_zero_input() {
         .expect("encode failed on all-zero (all-black) input");
     assert_eq!(&bytes[..2], &[0xFF, 0x0A], "missing JXL signature");
 }
+
+#[cfg(feature = "adaptive-rdo")]
+#[test]
+fn adaptive_rdo_dual_pass_patches_shrink_and_roundtrip() {
+    use jxl_encoder::LossyTuning;
+
+    let (w, h) = (256u32, 256u32);
+    let (wu, hu) = (w as usize, h as usize);
+    let paint_glyph = |buf: &mut [u8], x0: usize, y0: usize, c: [u8; 3]| {
+        for dy in 0..10 {
+            for dx in [0usize, 1, 6, 7] {
+                let i = ((y0 + dy) * wu + (x0 + dx)) * 3;
+                buf[i..i + 3].copy_from_slice(&c);
+            }
+        }
+        for dy in 4..6 {
+            for dx in 0..8 {
+                let i = ((y0 + dy) * wu + (x0 + dx)) * 3;
+                buf[i..i + 3].copy_from_slice(&c);
+            }
+        }
+    };
+
+    // Regime 1: Light flat UI with anti-aliased kerning fringe joining glyphs
+    // across each row (exact-pass wins over gentle-pass).
+    let mut light_ui = vec![248u8; wu * hu * 3];
+    for gy in 0..8 {
+        let y0 = 16 + gy * 28;
+        for x in 16..180 {
+            let i = ((y0 + 5) * wu + x) * 3;
+            light_ui[i..i + 3].copy_from_slice(&[224, 224, 224]);
+        }
+        for gx in 0..6 {
+            paint_glyph(&mut light_ui, 20 + gx * 24, y0, [16, 16, 16]);
+        }
+    }
+
+    // Regime 2: Dark UI with bright + dim glyphs (gentle-pass wins over
+    // exact-pass because exact BFS swallows the low-contrast dim glyphs).
+    let mut dark_ui = vec![28u8; wu * hu * 3];
+    for gy in 0..3 {
+        for gx in 0..6 {
+            paint_glyph(&mut dark_ui, 16 + gx * 36, 16 + gy * 28, [230, 230, 230]);
+        }
+    }
+    for gy in 4..8 {
+        for gx in 0..6 {
+            paint_glyph(&mut dark_ui, 16 + gx * 36, 16 + gy * 28, [56, 56, 56]);
+        }
+    }
+
+    // Regime 3: Subtle sRGB8 blue-channel ripple (1/255 step every 2 rows).
+    // Every 4x4 block spans both b=240 and b=241 so exact-only finds zero flat
+    // seeds (`e9_on == e9_off`), while the weighted XYB step (~0.0038) stays
+    // below `GENTLE_STEP_MAX = 0.006` so gentle-gradient BFS seeds the whole
+    // background and recovers every glyph.
+    let mut grad_doc = vec![0u8; wu * hu * 3];
+    for y in 0..hu {
+        let b = 240u8 + (((y / 2) & 1) as u8);
+        for x in 0..wu {
+            let i = (y * wu + x) * 3;
+            grad_doc[i] = 240;
+            grad_doc[i + 1] = 240;
+            grad_doc[i + 2] = b;
+        }
+    }
+    for gy in 0..8 {
+        for gx in 0..6 {
+            paint_glyph(&mut grad_doc, 16 + gx * 36, 16 + gy * 28, [18, 18, 18]);
+        }
+    }
+
+    // Verify Regime 3 truly exercises the gentle fallback (not exact): standard
+    // effort 9 uses exact-only patches and must produce identical bytes with
+    // patches on vs off on `grad_doc`.
+    let e9_on = LossyConfig::new(1.0)
+        .with_effort(9)
+        .with_patches(true)
+        .encode(&grad_doc, w, h, PixelLayout::Rgb8)
+        .expect("e9 grad_doc patches on");
+    let e9_off = LossyConfig::new(1.0)
+        .with_effort(9)
+        .with_patches(false)
+        .encode(&grad_doc, w, h, PixelLayout::Rgb8)
+        .expect("e9 grad_doc patches off");
+    assert_eq!(
+        e9_on, e9_off,
+        "grad_doc must have zero exact flat seeds so only the gentle pass fires"
+    );
+
+    for (label, pixels) in [
+        ("light_aa_ui", &light_ui),
+        ("dark_low_contrast_ui", &dark_ui),
+        ("smooth_grad_doc", &grad_doc),
+    ] {
+        let bytes = LossyConfig::new(1.0)
+            .with_effort(12)
+            .with_lossy_tuning(LossyTuning::AdaptiveRdo)
+            .with_patches(true)
+            .encode(pixels, w, h, PixelLayout::Rgb8)
+            .unwrap_or_else(|e| panic!("AdaptiveRdo encode failed for {label}: {e:?}"));
+        let bytes_no_patches = LossyConfig::new(1.0)
+            .with_effort(12)
+            .with_lossy_tuning(LossyTuning::AdaptiveRdo)
+            .with_patches(false)
+            .encode(pixels, w, h, PixelLayout::Rgb8)
+            .unwrap_or_else(|e| panic!("AdaptiveRdo no-patches encode failed for {label}: {e:?}"));
+        assert_eq!(
+            &bytes[..2],
+            &[0xFF, 0x0A],
+            "missing JXL signature ({label})"
+        );
+        assert!(
+            bytes.len() < bytes_no_patches.len(),
+            "{label}: patches must fire and shrink the file (on={} B vs off={} B)",
+            bytes.len(),
+            bytes_no_patches.len()
+        );
+
+        let img = jxl_oxide::JxlImage::builder()
+            .read(std::io::Cursor::new(&bytes))
+            .unwrap_or_else(|e| panic!("jxl-oxide read failed ({label}): {e:?}"));
+        assert_eq!(
+            (img.width(), img.height()),
+            (w, h),
+            "dims mismatch ({label})"
+        );
+        let render = img
+            .render_frame(0)
+            .unwrap_or_else(|e| panic!("jxl-oxide render failed ({label}): {e:?}"));
+        let dec = render.image_all_channels();
+        let buf = dec.buf();
+        assert_eq!(buf.len(), wu * hu * 3, "channel count mismatch ({label})");
+        let mae: f64 = buf
+            .iter()
+            .zip(pixels.iter())
+            .map(|(&d, &s)| (f64::from(d.clamp(0.0, 1.0)) * 255.0 - f64::from(s)).abs())
+            .sum::<f64>()
+            / buf.len() as f64;
+        assert!(
+            mae < 4.0,
+            "{label}: decoded MAE {mae:.3} too high (patches/VarDCT mismatch?)"
+        );
+    }
+}

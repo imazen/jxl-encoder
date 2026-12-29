@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- **AdaptiveRdo patch detection (`vardct/patches.rs`):** `find_and_build_with_per_patch_gate_adaptive` previously ran only the gentle-gradient BFS (`GENTLE_BFS_STEP_MAX = 0.035`), which stopped at anti-aliased kerning fringes on crisp UI and web screenshots and fused text rows into oversized components (dropping 40–100% of text patches on screenshots such as `gb82-sc/windows`, `qoi-web/{cnn,nytimes,hackernews,duckduckgo,amazon,apple,microsoft}`). It now evaluates both the exact flat-background and gentle-gradient passes, keeps whichever covers more total patch pixels (ties go to exact), and holds transient BFS/DFS plane allocations under RAII `BudgetGuard`s across all patch-scanning paths so the second pass does not double-charge `MemoryBudget` and single-pass encodes release transient scratch earlier. This recovers crisp UI and web text that the gentle pass dropped. Results vary by image: some mobile screenshots score worse on max-norm Butteraugli while improving on SSIMULACRA2.
+
 ## [0.4.1] - 2026-12-22
 
 Additive release enabling multicore encoding by default, adding native
