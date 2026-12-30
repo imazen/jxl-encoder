@@ -417,8 +417,24 @@ fn fixpoint_stop_matches_full_schedule_on_dc_aliased_flat_saturated_input() {
     }
     let mut stopped_early = 0usize;
     for distance in [2.35f32, 2.45, 2.95, 3.5, 4.35] {
-        let (full, full_frames) = encode_at_effort(&px, w, h, distance, 8, false, 8);
-        let (stop, stop_frames) = encode_at_effort(&px, w, h, distance, 8, true, 8);
+        // Explicit gaborish(true): this DC phase-aliasing flat-saturated
+        // corner fixture exercises the gaborish-enabled early-exit path
+        // (gaborish=false early exit is covered by the main test above).
+        let encode_gab = |stop: bool| {
+            let _switch = FixpointSwitch::set(stop);
+            let trace = LoopTrace::new();
+            let bytes = LossyConfig::new(distance)
+                .with_effort(8)
+                .with_gaborish(true)
+                .with_butteraugli_iters(8)
+                .encode_request(w as u32, h as u32, PixelLayout::Rgb8)
+                .with_loop_trace(&trace)
+                .encode(&px)
+                .unwrap();
+            (bytes, trace.take())
+        };
+        let (full, full_frames) = encode_gab(false);
+        let (stop, stop_frames) = encode_gab(true);
         assert_eq!(
             stop, full,
             "flat-pink e8 d={distance}: fixpoint_stop diverged from full schedule (post-loop DC check parity)"

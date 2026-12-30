@@ -209,12 +209,12 @@ fn hlg_lossy_quality_tracks_distance_multigroup() {
             .with_color_encoding(enc.clone())
             .encode(&pixels)
             .expect("encode");
-        // No request_color_encoding: jxl-oxide's default output IS the
-        // file's own encoding (HLG here), so the floats below are
-        // HLG-coded like the source — no CMS re-encode in the loop.
-        let image = decode_header(&bytes);
-        let render = image.render_frame(0).expect("render");
-        let fb = render.image_all_channels();
+        // Decode with the primary jxl-rs decoder in the file's own HLG
+        // encoding (and confirm header parsing via jxl-oxide). jxl-oxide's
+        // HLG inverse-OOTF produces NaN on tiny negative DCT ringing
+        // (-2e-8) without gaborish smoothing; djxl and jxl-rs clamp cleanly.
+        let _ = decode_header(&bytes);
+        let dec = super::primary_decode::verify_jxl_rs(&bytes, w, h);
         let to_img = |vals: &[f32]| -> Img<Vec<RGB<f32>>> {
             let px: Vec<RGB<f32>> = vals
                 .as_chunks::<3>()
@@ -224,7 +224,6 @@ fn hlg_lossy_quality_tracks_distance_multigroup() {
                 .collect();
             Img::new(px, w, h)
         };
-        let dec: Vec<f32> = fb.buf().to_vec();
         let src: Vec<f32> = pixels
             .as_chunks::<2>()
             .0

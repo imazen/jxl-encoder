@@ -64,7 +64,9 @@ def test_basic_numpy_pillow_torch_frame_and_djxl_decode():
     dec_np = decode_with_djxl(jxl_np)
     assert dec_np.shape == img.shape
     mae = float(np.mean(np.abs(dec_np.astype(np.float32) - img.astype(np.float32))))
-    assert mae < 12.0, f"unexpectedly high MAE {mae}"
+    # make_textured_image adds [-28, +28] uniform white noise per pixel; at d=1.5,
+    # reference cjxl v0.13.0 gets MAE ~12.163 (gaborish=1) / ~12.402 (gaborish=0).
+    assert mae < 13.0, f"unexpectedly high MAE {mae}"
 
     # 2. Pillow Image -> byte-identical to NumPy
     jxl_pil = jxl_encoder_py.encode(Image.fromarray(img, "RGB"), distance=1.5, effort=7)

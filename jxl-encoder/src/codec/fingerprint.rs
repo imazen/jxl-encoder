@@ -183,8 +183,12 @@ mod tests {
 
     #[test]
     fn migration_fingerprints_match_the_existing_sweep_contract() {
-        let base = LossyConfig::new(1.0);
-        let progressive = LossyConfig::new(1.5).with_progressive(ProgressiveMode::Quantized3Pass);
+        // Explicit `with_gaborish(true)` preserves the pre-gaborish-default-off
+        // facade fingerprints captured from the preceding sweep contract.
+        let base = LossyConfig::new(1.0).with_gaborish(true);
+        let progressive = LossyConfig::new(1.5)
+            .with_gaborish(true)
+            .with_progressive(ProgressiveMode::Quantized3Pass);
         let modular = LosslessConfig::new().with_effort(7).with_faster_decoding(3);
         let srgb = PixelFormat::RGB8_SRGB;
         let p3 = srgb.clone().with_primaries(Primaries::DisplayP3).unwrap();
@@ -203,13 +207,34 @@ mod tests {
                 None,
                 0xe148fdc835a5c810,
             ),
-            (Mode::Lossless(modular), srgb, None, 0x1d2e8e6c2ed6e239),
-            (Mode::Lossy(base), p3, Some(gain_map), 0xebc76f9ce35e3c56),
+            (
+                Mode::Lossless(modular),
+                srgb.clone(),
+                None,
+                0x1d2e8e6c2ed6e239,
+            ),
+            (
+                Mode::Lossy(base.clone()),
+                p3,
+                Some(gain_map),
+                0xebc76f9ce35e3c56,
+            ),
         ];
         for (mode, format, gain_map, expected) in arms {
             let actual = fingerprint(&mode, &format, gain_map);
             assert_eq!(actual, expected);
         }
+        // New default (gaborish=false) must match explicit with_gaborish(false)
+        // and stay distinct from explicit with_gaborish(true).
+        let default_fp = fingerprint(&Mode::Lossy(LossyConfig::new(1.0)), &srgb, None);
+        let explicit_off_fp = fingerprint(
+            &Mode::Lossy(LossyConfig::new(1.0).with_gaborish(false)),
+            &srgb,
+            None,
+        );
+        let explicit_on_fp = fingerprint(&Mode::Lossy(base), &srgb, None);
+        assert_eq!(default_fp, explicit_off_fp);
+        assert_ne!(default_fp, explicit_on_fp);
     }
 
     #[test]

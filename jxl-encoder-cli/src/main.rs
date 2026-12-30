@@ -252,7 +252,8 @@ struct Args {
     #[arg(long)]
     small_image_fallback: bool,
 
-    /// Disable gaborish inverse pre-filter (on by default).
+    /// Disable gaborish inverse pre-filter (off by default on Zen strategies;
+    /// on by default for `--strategy libjxl` at effort >= 5).
     /// Without gaborish, the decoder skips its 3x3 blur post-filter.
     #[arg(long)]
     no_gaborish: bool,

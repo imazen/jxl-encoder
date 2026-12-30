@@ -15,7 +15,7 @@
 #   pub macros                                 13
 #   free functions                            234
 #   inherent methods                          496
-#   struct fields                            1079
+#   struct fields                            1080
 #   enum variants                             102
 #   trait roster entries (type × trait)       341
 #   auto-trait-complete types                  64
@@ -28,7 +28,7 @@
 #   __internals                      78
 #   __pre_quantized                 265
 #   __test_exports                  437
-#   api                             220
+#   api                             221
 #   codec                             1
 #   hdr                               1
 #   jpeg                             29
@@ -39,7 +39,7 @@
 #   test_helpers                     13
 #   vardct                          270
 
-## items (2101 lines)
+## items (2102 lines)
 
 #[non_exhaustive] pub struct EffortProfile [also: __pre_quantized]
 #[non_exhaustive] pub struct EncodeEstimate
@@ -1747,6 +1747,7 @@ pub api::EncoderImprovementsCustom::dc_encode_libjxl_parity: bool
 pub api::EncoderImprovementsCustom::dct32_search_policy: api::Dct32SearchPolicy
 pub api::EncoderImprovementsCustom::dct64_search_policy: api::Dct64SearchPolicy
 pub api::EncoderImprovementsCustom::dct_pass_order_libjxl: bool
+pub api::EncoderImprovementsCustom::disable_gaborish_default: bool
 pub api::EncoderImprovementsCustom::entropy_codes_libjxl_parity: bool
 pub api::EncoderImprovementsCustom::epf_dispatch: api::EpfDispatch
 pub api::EncoderImprovementsCustom::epf_dynamic_sharpness_min_effort: api::EffortGate

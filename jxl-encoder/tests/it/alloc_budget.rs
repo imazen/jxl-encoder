@@ -541,6 +541,7 @@ fn w44_audit_2_e9_d4_large_screenshot_no_spurious_oom() {
     for strategy in [EncoderStrategy::Zenjxl, EncoderStrategy::Libjxl] {
         let cfg = LossyConfig::new(4.0)
             .with_effort(9)
+            .with_gaborish(true)
             .with_strategy(strategy.clone());
         let bytes = cfg
             .encode_request(w, h, PixelLayout::Rgb8)
@@ -620,7 +621,7 @@ fn issue_54_imac_g3_e9_d4_no_spurious_oom() {
         }
     }
 
-    let cfg = LossyConfig::new(4.0).with_effort(9);
+    let cfg = LossyConfig::new(4.0).with_effort(9).with_gaborish(true);
     // Pin the historical 2 GiB cap explicitly: the default is now 4 GiB
     // (12 MP HDR memory fix, 2026-06-13), so relying on the default would
     // give this 5.6 MP cell too much slack to catch a re-introduced leak.

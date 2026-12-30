@@ -916,7 +916,7 @@ fn test_animation_matches_still_at_same_config() {
     let pixels = gradient_rgb_128();
     let distance = 1.0_f32; // gab gated at d > 0.5; 1.0 ensures gab on
 
-    // Animation path (1 frame, no crop, gaborish on at d=1.0)
+    // Animation path (1 frame, no crop, gaborish explicitly enabled at d=1.0)
     let frames = [AnimationFrame {
         pixels: &pixels,
         duration: 1,
@@ -924,11 +924,13 @@ fn test_animation_matches_still_at_same_config() {
     }];
     let animation = AnimationParams::default();
     let anim_data = LossyConfig::new(distance)
+        .with_gaborish(true)
         .encode_animation(128, 128, PixelLayout::Rgb8, &animation, &frames)
         .expect("animation encode failed");
 
     // Still path with identical config
     let still_data = LossyConfig::new(distance)
+        .with_gaborish(true)
         .encode(&pixels, 128, 128, PixelLayout::Rgb8)
         .expect("still encode failed");
 

@@ -149,11 +149,13 @@ fn encode_with_rate_control(
         "--distance",
         &distance_str,
         "--quiet",
-        // Effort 7 is the CLI default and satisfies effort >= 3 (the other
-        // half of the gate) so the only varying inputs are `distance` and
-        // `--no-gaborish`.
+        // Effort 7 is the CLI default and satisfies effort >= 5 (with
+        // `--strategy libjxl`, where gaborish is enabled by default) so the
+        // only varying inputs are `distance` and `--no-gaborish`.
         "--effort",
         "7",
+        "--strategy",
+        "libjxl",
         // RC iteration count: 1 keeps the single encode pass deterministic
         // and well under the 5 s test budget. The gate is checked on the
         // FIRST encode so iteration count doesn't change the gate outcome.
