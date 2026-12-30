@@ -2971,6 +2971,25 @@ impl EffortProfile {
         }
     }
 
+    /// Apply the strategy-level gaborish default-off gate when the caller has
+    /// not explicitly pinned gaborish via [`crate::LossyConfig::with_gaborish`].
+    ///
+    /// Explicit `Some(v)` always wins. When `None` and
+    /// [`crate::api::ResolvedImprovements::disable_gaborish_default`] is `true`
+    /// (`Zenjxl`, `LeanFaster`, `Aggressive`), disables gaborish; otherwise
+    /// (`EncoderStrategy::Libjxl`) preserves the effort schedule (`effort >= 5`).
+    pub(crate) fn apply_gaborish_default(
+        &mut self,
+        resolved: &crate::api::ResolvedImprovements,
+        explicit_gaborish: Option<bool>,
+    ) {
+        if let Some(v) = explicit_gaborish {
+            self.gaborish = v;
+        } else if resolved.disable_gaborish_default {
+            self.gaborish = false;
+        }
+    }
+
     /// Apply the AC-search channel-loss-multiplier libjxl-parity flip
     /// (W45-RECON part 6).
     ///

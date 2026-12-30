@@ -48,6 +48,7 @@ fn lossy_with_ans_survives_with_effort_both_orders() {
 
 #[test]
 fn lossy_with_gaborish_survives_with_effort_both_orders() {
+    use jxl_encoder::api::EncoderStrategy;
     assert!(
         !LossyConfig::new(1.0)
             .with_gaborish(false)
@@ -63,8 +64,108 @@ fn lossy_with_gaborish_survives_with_effort_both_orders() {
         "with_gaborish(false) after with_effort must be preserved"
     );
     assert!(
-        LossyConfig::new(1.0).with_effort(7).gaborish(),
-        "untouched config must keep the effort-derived gaborish default"
+        LossyConfig::new(1.0)
+            .with_gaborish(true)
+            .with_effort(7)
+            .gaborish(),
+        "with_gaborish(true) before with_effort must be preserved (#80)"
+    );
+    assert!(
+        LossyConfig::new(1.0)
+            .with_effort(7)
+            .with_gaborish(true)
+            .gaborish(),
+        "with_gaborish(true) after with_effort must be preserved"
+    );
+    assert!(
+        !LossyConfig::new(1.0).with_effort(7).gaborish(),
+        "untouched Zenjxl config defaults to gaborish=false"
+    );
+    assert!(
+        LossyConfig::new(1.0)
+            .with_strategy(EncoderStrategy::Libjxl)
+            .with_effort(7)
+            .gaborish(),
+        "untouched Libjxl config keeps effort >= 5 gaborish default"
+    );
+    assert!(
+        !LossyConfig::new(1.0)
+            .with_strategy(EncoderStrategy::Libjxl)
+            .with_effort(4)
+            .gaborish(),
+        "untouched Libjxl config at effort < 5 has gaborish=false"
+    );
+}
+
+#[test]
+fn gaborish_strategy_default_and_explicit_override_contract() {
+    use jxl_encoder::api::EncoderStrategy;
+    let (w, h) = (32u32, 32u32);
+    let mut px = Vec::with_capacity((w * h * 3) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            px.push(((x * 255) / (w - 1)) as u8);
+            px.push(((y * 255) / (h - 1)) as u8);
+            px.push(((x ^ y) * 7 % 255) as u8);
+        }
+    }
+    for strategy in [
+        EncoderStrategy::Zenjxl,
+        EncoderStrategy::LeanFaster,
+        EncoderStrategy::Aggressive,
+    ] {
+        let base = LossyConfig::new(1.0)
+            .with_effort(7)
+            .with_strategy(strategy.clone());
+        assert!(
+            !base.gaborish(),
+            "{strategy:?} must default to gaborish=false"
+        );
+        let default_bytes = base
+            .encode(&px, w, h, jxl_encoder::PixelLayout::Rgb8)
+            .unwrap();
+        let off_bytes = base
+            .clone()
+            .with_gaborish(false)
+            .encode(&px, w, h, jxl_encoder::PixelLayout::Rgb8)
+            .unwrap();
+        let on_bytes = base
+            .with_gaborish(true)
+            .encode(&px, w, h, jxl_encoder::PixelLayout::Rgb8)
+            .unwrap();
+        assert_eq!(
+            default_bytes, off_bytes,
+            "{strategy:?} default must be byte-identical to explicit with_gaborish(false)"
+        );
+        assert_ne!(
+            default_bytes, on_bytes,
+            "{strategy:?} explicit with_gaborish(true) must override default and change bytes"
+        );
+    }
+    // Libjxl keeps effort >= 5 default ON, and explicit with_gaborish(false) overrides it.
+    let libjxl = LossyConfig::new(1.0)
+        .with_effort(7)
+        .with_strategy(EncoderStrategy::Libjxl);
+    assert!(libjxl.gaborish());
+    let libjxl_default = libjxl
+        .encode(&px, w, h, jxl_encoder::PixelLayout::Rgb8)
+        .unwrap();
+    let libjxl_on = libjxl
+        .clone()
+        .with_gaborish(true)
+        .encode(&px, w, h, jxl_encoder::PixelLayout::Rgb8)
+        .unwrap();
+    let libjxl_off = libjxl
+        .with_gaborish(false)
+        .encode(&px, w, h, jxl_encoder::PixelLayout::Rgb8)
+        .unwrap();
+    assert_eq!(
+        libjxl_default, libjxl_on,
+        "Libjxl e7 default must be byte-identical to explicit with_gaborish(true)"
+    );
+    assert_ne!(
+        libjxl_default, libjxl_off,
+        "Libjxl explicit with_gaborish(false) must override default"
     );
 }
 

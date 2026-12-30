@@ -423,8 +423,11 @@ fn lf_frame_above_2048_px_tracks_cjxl() {
         .unwrap();
     for distance in [1.0f32, 3.0] {
         let label = format!("lf-mg-d{distance}");
+        // Match cjxl's gaborish=on at effort 5 for an apples-to-apples
+        // fixed-distance size/error comparison of the multi-group LF frame.
         let ours = LossyConfig::new(distance)
             .with_effort(5)
+            .with_gaborish(true)
             .with_lf_frame(true)
             .encode(&rgb, w, h, PixelLayout::Rgb8)
             .expect("encode");

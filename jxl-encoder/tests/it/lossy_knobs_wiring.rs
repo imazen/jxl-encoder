@@ -768,8 +768,11 @@ fn pixel_loss_dispatch_always_off_changes_bytes_on_textured() {
     use jxl_encoder::api::{EncoderImprovementsCustom, EncoderStrategy};
     let mut cust = EncoderImprovementsCustom::default();
     cust.pixel_loss_dispatch = PixelLossDispatch::AlwaysOn;
+    // Explicit gaborish(true): the 16x16-aligned solid checkerboard has zero
+    // interior AC energy without gaborish bleed across block boundaries.
     let bytes_on = LossyConfig::new(1.0)
         .with_effort(5)
+        .with_gaborish(true)
         .with_strategy(EncoderStrategy::Custom(Box::new(cust)))
         .encode(&buf, w, h, PixelLayout::Rgb8)
         .expect("encode AlwaysOn");
@@ -777,6 +780,7 @@ fn pixel_loss_dispatch_always_off_changes_bytes_on_textured() {
     cust.pixel_loss_dispatch = PixelLossDispatch::AlwaysOff;
     let bytes_off = LossyConfig::new(1.0)
         .with_effort(5)
+        .with_gaborish(true)
         .with_strategy(EncoderStrategy::Custom(Box::new(cust)))
         .encode(&buf, w, h, PixelLayout::Rgb8)
         .expect("encode AlwaysOff");

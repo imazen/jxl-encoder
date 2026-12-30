@@ -3096,9 +3096,8 @@ impl LossyConfig {
         if let Some(v) = self.use_ans {
             p.use_ans = v;
         }
-        if let Some(v) = self.gaborish {
-            p.gaborish = v;
-        }
+        let resolved = self.resolve_improvements();
+        p.apply_gaborish_default(&resolved, self.gaborish);
         if let Some(v) = self.error_diffusion {
             p.error_diffusion = v;
         }
@@ -3524,7 +3523,7 @@ impl LossyConfig {
         self
     }
 
-    /// Enable/disable gaborish inverse pre-filter (default: true).
+    /// Enable/disable gaborish inverse pre-filter (default: off on Zen strategies, `effort >= 5` on `EncoderStrategy::Libjxl`).
     #[doc(hidden)]
     pub fn with_gaborish(mut self, enable: bool) -> Self {
         self.gaborish = Some(enable);
@@ -5557,9 +5556,19 @@ impl LossyConfig {
     }
 
     /// Whether gaborish inverse pre-filter is enabled.
+    ///
+    /// Explicit [`Self::with_gaborish`] always wins. Otherwise, strategies
+    /// with `disable_gaborish_default` (`Zenjxl`, `LeanFaster`, `Aggressive`)
+    /// default to `false`, while `EncoderStrategy::Libjxl` keeps the effort
+    /// schedule (`effort >= 5`).
     pub fn gaborish(&self) -> bool {
-        self.gaborish
-            .unwrap_or_else(|| self.effort_schedule().gaborish)
+        self.gaborish.unwrap_or_else(|| {
+            if self.resolve_improvements().disable_gaborish_default {
+                false
+            } else {
+                self.effort_schedule().gaborish
+            }
+        })
     }
 
     /// Configured edge-preserving filter override.

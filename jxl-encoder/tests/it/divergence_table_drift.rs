@@ -113,7 +113,8 @@ use std::path::PathBuf;
 /// W45-RECON part 21 added `extras_global_stream_libjxl` Section D gate → 55.
 // Lossless strategy: self-repair and large-image bucket reduction → 57.
 // Production lossless LZ77 keep-best strategy control → 58.
-const EXPECTED_DIVERGENCE_GATE_COUNT: usize = 59;
+// Zen strategy gaborish default-off gate (`disable_gaborish_default`) → 60.
+const EXPECTED_DIVERGENCE_GATE_COUNT: usize = 60;
 
 fn divergence_table_path() -> PathBuf {
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR not set");
@@ -229,6 +230,7 @@ fn extract_anchors(row_ref: &str) -> Vec<String> {
             "lossless_lz77_keep_best",
             "lossless_large_tree_bucket_reduction",
             "buttloop_good_block_pow",
+            "disable_gaborish_default",
         ] {
             if row_ref.contains(gate) {
                 out.push(gate.to_string());

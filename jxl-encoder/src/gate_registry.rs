@@ -319,6 +319,8 @@ jxl_encoder_macros::strategy_def! {
             // Strict parity: mirror borders + row-grouped accumulation
             // + f32 weight chain — libjxl `Symmetric5` bit-exact.
             gaborish_libjxl_parity = true,
+            // Strict parity: preserve libjxl's `effort >= 5` gaborish default.
+            disable_gaborish_default = false,
             // Strict parity: always dynamic (two-pass) entropy codes,
             // and the DC/AC-meta modular stream picks ANS vs prefix per
             // libjxl's `ForModular` rule instead of gating on the
@@ -471,6 +473,7 @@ jxl_encoder_macros::strategy_def! {
             lossless_lz77_keep_best = false, // LeanFaster avoids candidate encode work.
             lossless_large_tree_bucket_reduction = true,
             gaborish_libjxl_parity = false,
+            disable_gaborish_default = true,
             entropy_codes_libjxl_parity = false,
             coeff_orders_libjxl_parity = false,
             srgb_eotf_libjxl_parity = false,
@@ -619,6 +622,7 @@ jxl_encoder_macros::strategy_def! {
             lossless_lz77_keep_best = true,
             lossless_large_tree_bucket_reduction = true,
             gaborish_libjxl_parity = false,
+            disable_gaborish_default = true,
             entropy_codes_libjxl_parity = false,
             coeff_orders_libjxl_parity = false,
             srgb_eotf_libjxl_parity = false,
@@ -725,6 +729,7 @@ jxl_encoder_macros::strategy_def! {
             lossless_lz77_keep_best = true,
             lossless_large_tree_bucket_reduction = true,
             gaborish_libjxl_parity = false,
+            disable_gaborish_default = true,
             entropy_codes_libjxl_parity = false,
             coeff_orders_libjxl_parity = false,
             srgb_eotf_libjxl_parity = false,
@@ -1722,6 +1727,20 @@ jxl_encoder_macros::strategy_def! {
             divergence_section = "D",
             divergence_row_ref = "gaborish 5x5 kernel (libjxl Symmetric5 mirror borders + row-grouped accumulation vs distance-class FMA; W45-SPEC-2)",
         },
+        /// Default the gaborish inverse pre-filter OFF for Zen strategies
+        /// (`Zenjxl`, `LeanFaster`, `Aggressive`) while preserving libjxl's
+        /// `effort >= 5` default on [`crate::api::EncoderStrategy::Libjxl`].
+        ///
+        /// Explicit [`crate::LossyConfig::with_gaborish`] always wins over
+        /// this gate. When `true` and the caller has not pinned gaborish,
+        /// [`crate::LossyConfig::gaborish`] and the resolved
+        /// [`crate::effort::EffortProfile::gaborish`] default to `false`
+        /// (skipping both encoder-side 5x5 inverse sharpening and
+        /// decoder-side 3x3 blur). Section D.
+        disable_gaborish_default: bool {
+            divergence_section = "D",
+            divergence_row_ref = "disable_gaborish_default (gaborish default off on Zenjxl/LeanFaster/Aggressive; Libjxl keeps effort >= 5)",
+        },
         /// Always-dynamic entropy codes + per-stream ANS rule. Under
         /// `EncoderStrategy::Libjxl` forces `optimize_codes = true`
         /// (libjxl has no static-Huffman path — it builds fast dynamic
@@ -2265,6 +2284,13 @@ pub(crate) const ALL_DIVERGENCE_ENTRIES: &[DivergenceEntry] = &[
         row_ref: "gaborish 5x5 kernel (libjxl Symmetric5 mirror borders + row-grouped accumulation vs distance-class FMA; W45-SPEC-2)",
         raw: __CUSTOM_DIVERGENCE_GABORISH_LIBJXL_PARITY,
     },
+    // Section D — gaborish default off on Zen strategies
+    DivergenceEntry {
+        gate_name: "disable_gaborish_default",
+        section: "D",
+        row_ref: "disable_gaborish_default (gaborish default off on Zenjxl/LeanFaster/Aggressive; Libjxl keeps effort >= 5)",
+        raw: __CUSTOM_DIVERGENCE_DISABLE_GABORISH_DEFAULT,
+    },
     // Section D — entropy code construction parity (2026-09-17)
     DivergenceEntry {
         gate_name: "entropy_codes_libjxl_parity",
@@ -2356,6 +2382,7 @@ mod tests {
         assert_eq!(d.cfl_pass1_min_effort, EffortGate::Ours);
         // Section D
         assert!(!d.block_ctx_map_15_cluster);
+        assert!(d.disable_gaborish_default);
         // Smart-Zenjxl
         assert!(d.content_class_auto_classify);
         assert!(d.photo_epf_seed_admit);
@@ -2429,6 +2456,8 @@ mod tests {
         assert_eq!(l.cfl_zero_for_search, z.cfl_zero_for_search);
         assert!(!l.cfl_zero_for_search);
         assert!(!z.cfl_zero_for_search);
+        assert!(!l.disable_gaborish_default);
+        assert!(z.disable_gaborish_default);
     }
 
     /// Aggressive == Zenjxl (forward-compat slot per W44-124).
