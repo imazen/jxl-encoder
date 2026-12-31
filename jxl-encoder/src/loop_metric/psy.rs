@@ -95,7 +95,9 @@ pub enum PsySteeringPolicy {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ResolvedSteering {
     Butteraugli,
-    Lagrangian,
+    Lagrangian {
+        block_p_norm: f32,
+    },
     ZensimA,
     RelativeToScore {
         tile_scale: f32,
@@ -116,6 +118,7 @@ pub struct PsyLoopMetric<M: PrepareReference> {
     score_key: Option<Cow<'static, str>>,
     map_key: Option<Cow<'static, str>>,
     policy: PsySteeringPolicy,
+    lagrangian_block_p_norm: f32,
     color: ColorSpace,
     is_sdr_srgb: bool,
     intensity_target: f32,
@@ -132,6 +135,7 @@ impl<M: PrepareReference> PsyLoopMetric<M> {
             score_key: None,
             map_key: None,
             policy: PsySteeringPolicy::Auto,
+            lagrangian_block_p_norm: 2.0,
             color: ColorSpace::LINEAR_SRGB,
             is_sdr_srgb: true,
             intensity_target: 80.0,
@@ -157,6 +161,20 @@ impl<M: PrepareReference> PsyLoopMetric<M> {
     /// quantizer updates.
     pub fn with_policy(mut self, policy: PsySteeringPolicy) -> Self {
         self.policy = policy;
+        self
+    }
+
+    /// Override the per-block Minkowski spatial pooling order `p` used by
+    /// generic Lagrangian (`PsySteeringPolicy::Auto`) steering (`2.0` = RMS,
+    /// `4.0` = L4, `8.0` = L8, `16.0` = L16; clamped to `1.0..=16.0`).
+    ///
+    /// Preserves degree-1 amplitude homogeneity (`(mean(amp^p))^(1/p)`) while
+    /// controlling intra-block sensitivity to localized peak ringing/blocking
+    /// artifacts without altering the metric's own spatial map.
+    pub fn with_block_p_norm(mut self, p: f32) -> Self {
+        if p.is_finite() {
+            self.lagrangian_block_p_norm = p.clamp(1.0, 16.0);
+        }
         self
     }
 
@@ -252,7 +270,9 @@ impl<M: PrepareReference> PsyLoopMetric<M> {
                 {
                     return ResolvedSteering::Butteraugli;
                 }
-                ResolvedSteering::Lagrangian
+                ResolvedSteering::Lagrangian {
+                    block_p_norm: self.lagrangian_block_p_norm,
+                }
             }
         }
     }
@@ -535,7 +555,10 @@ where
     }
 
     fn prefers_lagrangian_steering(&self) -> bool {
-        matches!(self.resolved_steering(), ResolvedSteering::Lagrangian)
+        matches!(
+            self.resolved_steering(),
+            ResolvedSteering::Lagrangian { .. }
+        )
     }
 
     fn is_deterministic(&self) -> bool {
@@ -606,7 +629,10 @@ where
             return Ok(Some(t));
         }
         if matches!(self.policy, PsySteeringPolicy::Auto) {
-            if matches!(self.resolved_steering(), ResolvedSteering::Lagrangian) {
+            if matches!(
+                self.resolved_steering(),
+                ResolvedSteering::Lagrangian { .. }
+            ) {
                 return Ok(None);
             }
             let id = self.metric.id();
@@ -1159,8 +1185,11 @@ fn reduce_map_view_to_tiles(
                 }
                 return Ok(());
             }
-            ResolvedSteering::Lagrangian => {
+            ResolvedSteering::Lagrangian { block_p_norm } => {
                 let linear_energy = map.spec.scale() == psy::ScoreScale::LinearEnergy;
+                let p = f64::from(block_p_norm.clamp(1.0, 16.0));
+                let is_l2 = (p - 2.0).abs() < 1e-6;
+                let inv_p = 1.0 / p;
                 for by in 0..ysize_blocks {
                     for bx in 0..xsize_blocks {
                         if !ac_strategy.is_first(bx, by) {
@@ -1183,13 +1212,22 @@ fn reduce_map_view_to_tiles(
                                 .ok_or("map row unavailable on f32 fast path")?;
                             for &raw in &row[px_start_x..px_end_x] {
                                 let l = map.spec.loss(raw as f64).ok_or("non-finite map sample")?;
-                                acc += if linear_energy { l } else { l * l };
+                                if is_l2 {
+                                    acc += if linear_energy { l } else { l * l };
+                                } else {
+                                    let exp = if linear_energy { 0.5 } else { 1.0 };
+                                    acc += power_law_term(l, exp, p);
+                                }
                                 pixels += 1.0;
                             }
                         }
                         let mean_val = if pixels > 0.0 { acc / pixels } else { 0.0 };
                         let td = if mean_val > 0.0 {
-                            mean_val.sqrt() as f32
+                            if is_l2 {
+                                mean_val.sqrt() as f32
+                            } else {
+                                mean_val.powf(inv_p) as f32
+                            }
                         } else {
                             0.0
                         };
@@ -1207,7 +1245,7 @@ fn reduce_map_view_to_tiles(
                     ResolvedSteering::ZensimA => (true, ZENSIM_A_K_TILE_NORM),
                     ResolvedSteering::RelativeToScore { tile_scale } => (false, tile_scale),
                     ResolvedSteering::Butteraugli
-                    | ResolvedSteering::Lagrangian
+                    | ResolvedSteering::Lagrangian { .. }
                     | ResolvedSteering::PowerLaw { .. } => {
                         unreachable!()
                     }
@@ -1362,13 +1400,13 @@ fn reduce_map_view_to_tiles(
                     let v8 = v4 * v4;
                     v8 * v8
                 }
-                ResolvedSteering::Lagrangian => {
-                    let amp = if map.spec.scale() == psy::ScoreScale::LinearEnergy {
-                        loss.sqrt()
+                ResolvedSteering::Lagrangian { block_p_norm } => {
+                    let exp = if map.spec.scale() == psy::ScoreScale::LinearEnergy {
+                        0.5
                     } else {
-                        loss
+                        1.0
                     };
-                    amp * amp
+                    power_law_term(loss, exp, f64::from(block_p_norm.clamp(1.0, 16.0)))
                 }
                 ResolvedSteering::ZensimA => {
                     let amp = loss.sqrt();
@@ -1426,7 +1464,19 @@ fn reduce_map_view_to_tiles(
                     ResolvedSteering::Butteraugli => {
                         BUTTER_K_TILE_NORM * (s / w).sqrt().sqrt().sqrt().sqrt() as f32
                     }
-                    ResolvedSteering::Lagrangian => (s / w).sqrt() as f32,
+                    ResolvedSteering::Lagrangian { block_p_norm } => {
+                        let p = f64::from(block_p_norm.clamp(1.0, 16.0));
+                        let m = s / w;
+                        if m > 0.0 {
+                            if (p - 2.0).abs() < 1e-6 {
+                                m.sqrt() as f32
+                            } else {
+                                m.powf(1.0 / p) as f32
+                            }
+                        } else {
+                            0.0
+                        }
+                    }
                     ResolvedSteering::ZensimA => ZENSIM_A_K_TILE_NORM * (s / w).sqrt() as f32,
                     ResolvedSteering::RelativeToScore { tile_scale } => {
                         tile_scale * (s / w).sqrt() as f32
@@ -1720,7 +1770,7 @@ mod tests {
                 Some("steering"),
                 Some((95.0, 0.70, 4.0)),
             ),
-            ResolvedSteering::Lagrangian
+            ResolvedSteering::Lagrangian { block_p_norm: 2.0 }
         );
         // Invalid metadata (block_p_norm < 1.0) also uses calibrated steering.
         assert_eq!(
@@ -1730,12 +1780,12 @@ mod tests {
                 Some("steering"),
                 Some((95.0, 0.70, 0.5)),
             ),
-            ResolvedSteering::Lagrangian
+            ResolvedSteering::Lagrangian { block_p_norm: 2.0 }
         );
         // Unknown family without metadata defaults to metric-agnostic calibrated steering.
         assert_eq!(
             resolve("custom-wavelet", Some("subband-v1"), Some("steering"), None),
-            ResolvedSteering::Lagrangian
+            ResolvedSteering::Lagrangian { block_p_norm: 2.0 }
         );
         // Explicit PsySteeringPolicy::PowerLaw DI always overrides Auto.
         let explicit = PsyLoopMetric::new(DummyMetric {
@@ -1781,7 +1831,7 @@ mod tests {
         );
         assert_eq!(
             ssim2_linear.resolved_steering(),
-            ResolvedSteering::Lagrangian
+            ResolvedSteering::Lagrangian { block_p_norm: 2.0 }
         );
         assert_eq!(ssim2_linear.configure_target(2.0, None).unwrap(), None);
         // Caller-supplied target_score override still passes through cleanly.
@@ -1798,7 +1848,7 @@ mod tests {
         assert_eq!(ssim2_deficit.effective_score_key(), None);
         assert_eq!(
             ssim2_deficit.resolved_steering(),
-            ResolvedSteering::Lagrangian
+            ResolvedSteering::Lagrangian { block_p_norm: 2.0 }
         );
         assert_eq!(ssim2_deficit.configure_target(1.0, None).unwrap(), None);
 
@@ -1808,7 +1858,10 @@ mod tests {
             display: Some("standard_4k"),
             ..dummy("cvvdp")
         });
-        assert_eq!(cv_sdr.resolved_steering(), ResolvedSteering::Lagrangian);
+        assert_eq!(
+            cv_sdr.resolved_steering(),
+            ResolvedSteering::Lagrangian { block_p_norm: 2.0 }
+        );
         assert_eq!(cv_sdr.configure_target(2.0, None).unwrap(), None);
         assert_eq!(
             cv_sdr.configure_target(2.0, Some(0.15)).unwrap(),
@@ -1907,7 +1960,10 @@ mod tests {
                 target_cfg,
                 ..dummy(family)
             });
-            assert_eq!(zensim.resolved_steering(), ResolvedSteering::Lagrangian);
+            assert_eq!(
+                zensim.resolved_steering(),
+                ResolvedSteering::Lagrangian { block_p_norm: 2.0 }
+            );
             assert_eq!(zensim.configure_target(2.0, None).unwrap(), None);
         }
     }
@@ -2245,5 +2301,147 @@ mod tests {
             seen_cand: Arc::new(AtomicUsize::new(0)),
         }));
         assert!(!ext_bfly.uses_lagrangian_steering());
+    }
+
+    #[test]
+    fn lagrangian_block_p_norm_matches_exact_minkowski_across_fast_and_general_grids() {
+        let base = PsyLoopMetric::new(dummy("custom-rdo"));
+        assert_eq!(
+            base.resolved_steering(),
+            ResolvedSteering::Lagrangian { block_p_norm: 2.0 }
+        );
+        let clamped_low = PsyLoopMetric::new(dummy("custom-rdo"))
+            .with_block_p_norm(0.25)
+            .with_block_p_norm(f32::NAN);
+        assert_eq!(
+            clamped_low.resolved_steering(),
+            ResolvedSteering::Lagrangian { block_p_norm: 1.0 }
+        );
+        let clamped_high = PsyLoopMetric::new(dummy("custom-rdo"))
+            .with_block_p_norm(32.0)
+            .with_block_p_norm(f32::INFINITY);
+        assert_eq!(
+            clamped_high.resolved_steering(),
+            ResolvedSteering::Lagrangian { block_p_norm: 16.0 }
+        );
+
+        let ac = AcStrategyMap::new_dct8(1, 1);
+
+        // Non-uniform 8x8 block: one localized 4.0 spike against 0.5 background.
+        let mut amp_px = alloc::vec![0.5f32; 64];
+        amp_px[0] = 4.0;
+        let energy_px: alloc::vec::Vec<f32> = amp_px.iter().map(|&a| a * a).collect();
+
+        // Equivalent 4x4 patch grid covering 8x8 (2x2 pixel cells -> general MapGrid path).
+        let mut amp_patch = alloc::vec![0.5f32; 16];
+        amp_patch[0] = 4.0;
+        let energy_patch: alloc::vec::Vec<f32> = amp_patch.iter().map(|&a| a * a).collect();
+
+        let spec_dist = psy::ScoreSpec::new("test.dist", Direction::Lower)
+            .with_perfect(0.0)
+            .with_scale(psy::ScoreScale::PerceptualDistance);
+        let spec_energy = psy::ScoreSpec::new("test.energy", Direction::Lower)
+            .with_perfect(0.0)
+            .with_scale(psy::ScoreScale::LinearEnergy);
+
+        let grid_px = psy::MapGrid::new(8, 8).unwrap();
+        let grid_patch = psy::MapGrid::new(8, 8)
+            .unwrap()
+            .with_cells(0, 0, 2, 2)
+            .unwrap();
+        let fmt = PlaneFormat::new(PlaneRole::Y, SampleType::F32);
+
+        let mut prev_px = 0.0f32;
+        for p in [2.0f32, 4.0, 8.0, 16.0] {
+            let steering = ResolvedSteering::Lagrangian { block_p_norm: p };
+            let pf = f64::from(p);
+            let expected_px =
+                ((4.0f64.powf(pf) + 63.0 * 0.5f64.powf(pf)) / 64.0).powf(1.0 / pf) as f32;
+            let expected_patch =
+                ((4.0f64.powf(pf) + 15.0 * 0.5f64.powf(pf)) / 16.0).powf(1.0 / pf) as f32;
+
+            // Fast path: pixel-aligned 8x8 PerceptualDistance & LinearEnergy must agree.
+            let mut td_px_d = [0.0f32; 1];
+            let map_px_d = MapView::new(
+                &spec_dist,
+                PlaneView::from_samples(&amp_px, 8, 8, fmt).unwrap(),
+                grid_px,
+            );
+            reduce_map_view_to_tiles(&map_px_d, 8, 8, &ac, &mut td_px_d, steering, 0.0, None)
+                .unwrap();
+
+            let mut td_px_e = [0.0f32; 1];
+            let map_px_e = MapView::new(
+                &spec_energy,
+                PlaneView::from_samples(&energy_px, 8, 8, fmt).unwrap(),
+                grid_px,
+            );
+            reduce_map_view_to_tiles(&map_px_e, 8, 8, &ac, &mut td_px_e, steering, 0.0, None)
+                .unwrap();
+
+            assert!(
+                (td_px_d[0] - expected_px).abs() < 1e-5,
+                "p={p} fast dist: got {}, expected {expected_px}",
+                td_px_d[0]
+            );
+            assert!(
+                (td_px_e[0] - expected_px).abs() < 1e-5,
+                "p={p} fast energy: got {}, expected {expected_px}",
+                td_px_e[0]
+            );
+            assert!(
+                td_px_d[0] > prev_px,
+                "p={p} must strictly increase sensitivity to localized spike"
+            );
+            prev_px = td_px_d[0];
+
+            // General MapGrid path: 4x4 patch grid over 8x8.
+            let mut td_patch_d = [0.0f32; 1];
+            let map_patch_d = MapView::new(
+                &spec_dist,
+                PlaneView::from_samples(&amp_patch, 4, 4, fmt).unwrap(),
+                grid_patch,
+            );
+            reduce_map_view_to_tiles(
+                &map_patch_d,
+                8,
+                8,
+                &ac,
+                &mut td_patch_d,
+                steering,
+                0.0,
+                None,
+            )
+            .unwrap();
+
+            let mut td_patch_e = [0.0f32; 1];
+            let map_patch_e = MapView::new(
+                &spec_energy,
+                PlaneView::from_samples(&energy_patch, 4, 4, fmt).unwrap(),
+                grid_patch,
+            );
+            reduce_map_view_to_tiles(
+                &map_patch_e,
+                8,
+                8,
+                &ac,
+                &mut td_patch_e,
+                steering,
+                0.0,
+                None,
+            )
+            .unwrap();
+
+            assert!(
+                (td_patch_d[0] - expected_patch).abs() < 1e-5,
+                "p={p} general dist: got {}, expected {expected_patch}",
+                td_patch_d[0]
+            );
+            assert!(
+                (td_patch_e[0] - expected_patch).abs() < 1e-5,
+                "p={p} general energy: got {}, expected {expected_patch}",
+                td_patch_e[0]
+            );
+        }
     }
 }
