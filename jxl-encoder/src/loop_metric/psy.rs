@@ -206,27 +206,6 @@ impl<M: PrepareReference> PsyLoopMetric<M> {
         None
     }
 
-    fn cvvdp_display_config_for_metric(&self) -> crate::api::DisplayConfig {
-        let id = self.metric.id();
-        if let Some(slug) = id.config_value("display") {
-            let lower = slug.to_ascii_lowercase();
-            if lower.contains("hdr") || lower.contains("pq") || lower.contains("eizo") {
-                return crate::api::DisplayConfig::Tv;
-            }
-            if lower.contains("phone") || lower.contains("iphone") || lower.contains("ipad") {
-                return crate::api::DisplayConfig::Phone;
-            }
-            return crate::api::DisplayConfig::WebSdr80;
-        }
-        if self.intensity_target >= 1500.0 {
-            crate::api::DisplayConfig::Tv
-        } else if self.intensity_target >= 500.0 {
-            crate::api::DisplayConfig::Phone
-        } else {
-            crate::api::DisplayConfig::WebSdr80
-        }
-    }
-
     fn resolved_steering(&self) -> ResolvedSteering {
         match self.policy {
             PsySteeringPolicy::Butteraugli => ResolvedSteering::Butteraugli,
@@ -255,21 +234,6 @@ impl<M: PrepareReference> PsyLoopMetric<M> {
                 ResolvedSteering::Lagrangian
             }
         }
-    }
-
-    fn is_zensim_family(family: &str) -> bool {
-        family.eq_ignore_ascii_case("zensim")
-            || family.eq_ignore_ascii_case("zensim-a")
-            || family.eq_ignore_ascii_case("zensim-b")
-    }
-
-    fn is_zensim_profile_b(id: &psy::MetricId) -> bool {
-        id.family().eq_ignore_ascii_case("zensim-b")
-            || id.variant().is_some_and(|v| {
-                v.eq_ignore_ascii_case("b")
-                    || v.eq_ignore_ascii_case("zensim-b")
-                    || v.eq_ignore_ascii_case("profile-b")
-            })
     }
 
     fn target_from_metric_id(id: &psy::MetricId, target_distance: f32) -> Option<f32> {
@@ -613,42 +577,6 @@ where
             if let Some(target) = Self::target_from_metric_id(&id, target_distance) {
                 return Ok(Some(target));
             }
-            let family = id.family();
-            if Self::is_zensim_family(family)
-                && (self.score_key.is_none() || self.score_key.as_deref() == Some("zensim"))
-            {
-                let d = target_distance.max(0.05);
-                let target = if Self::is_zensim_profile_b(&id) {
-                    11.820 * d.powf(0.6569)
-                } else {
-                    12.611 * d.powf(0.6222)
-                };
-                return Ok(Some(target));
-            }
-            if family.eq_ignore_ascii_case("ssimulacra2") && self.is_default_diffmap_request() {
-                if self.effective_score_key() == Some("ssimulacra2.weighted_sum") {
-                    return Ok(Some(ssim2_weighted_sum_target_for_distance(
-                        target_distance,
-                    )));
-                }
-                if self.score_key.is_none() || self.score_key.as_deref() == Some("ssimulacra2") {
-                    let deficit =
-                        (100.0 - ssim2_target_score_for_distance(target_distance)).max(0.5) as f32;
-                    return Ok(Some(deficit));
-                }
-            }
-            if family.eq_ignore_ascii_case("cvvdp")
-                && self.is_default_diffmap_request()
-                && (self.score_key.is_none() || self.score_key.as_deref() == Some("cvvdp"))
-            {
-                let display = self.cvvdp_display_config_for_metric();
-                return Ok(Some(
-                    crate::vardct::cvvdp_targets::cvvdp_target_score_for_distance_and_display(
-                        target_distance,
-                        display,
-                    ),
-                ));
-            }
         }
         Ok(None)
     }
@@ -787,27 +715,6 @@ fn extract_frame_loss(
     })
 }
 
-/// CID22 piecewise-linear target SSIMULACRA2 score for a nominal Butteraugli distance
-/// (matches `vardct::ssim2_loop::distance_to_target_ssim2`).
-fn ssim2_target_score_for_distance(distance: f32) -> f64 {
-    let d = f64::from(distance);
-    if d <= 0.25 {
-        94.0
-    } else if d <= 0.5 {
-        94.0 - (d - 0.25) * 12.0
-    } else if d <= 1.0 {
-        91.0 - (d - 0.5) * 8.0
-    } else if d <= 2.0 {
-        87.0 - (d - 1.0) * 8.0
-    } else if d <= 3.0 {
-        79.0 - (d - 2.0) * 7.0
-    } else if d <= 5.0 {
-        72.0 - (d - 3.0) * 5.5
-    } else {
-        (61.0 - (d - 5.0) * 4.0).max(20.0)
-    }
-}
-
 /// Canonical SSIMULACRA2 mapping from pre-compression linear `weighted_sum` to `(-∞, 100]`.
 fn ssim2_score_from_weighted_sum(s: f64) -> f64 {
     let u = s * 0.956_238_261_683_484_4;
@@ -850,11 +757,18 @@ fn ssim2_weighted_sum_from_deficit(deficit: f64) -> f64 {
     ssim2_weighted_sum_for_target_score(100.0 - deficit)
 }
 
-/// Invert `ssim2_score_from_weighted_sum` to map a JXL distance onto a linear
-/// `ssimulacra2.weighted_sum` target (degree-1 homogeneous in `d` across `[0.5, 5.0]`).
-fn ssim2_weighted_sum_target_for_distance(distance: f32) -> f32 {
-    let target_ssim2 = ssim2_target_score_for_distance(distance);
-    ssim2_weighted_sum_for_target_score(target_ssim2).max(1e-4) as f32
+/// Resolve whether a spatial error map is already quadratic energy (`LinearEnergy`) or degree-1
+/// amplitude (`PerceptualDistance` / `Unspecified`), failing closed on concave `Psychophysical`
+/// or unrecognized scales.
+fn lagrangian_map_is_linear_energy(scale: psy::ScoreScale) -> Result<bool, &'static str> {
+    match scale {
+        psy::ScoreScale::LinearEnergy => Ok(true),
+        psy::ScoreScale::PerceptualDistance | psy::ScoreScale::Unspecified => Ok(false),
+        psy::ScoreScale::Psychophysical => Err(
+            "PsyLoopMetric Lagrangian steering requires a LinearEnergy or PerceptualDistance map, not Psychophysical",
+        ),
+        _ => Err("PsyLoopMetric encountered unsupported spatial map ScoreScale"),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1160,7 +1074,7 @@ fn reduce_map_view_to_tiles(
                 return Ok(());
             }
             ResolvedSteering::Lagrangian => {
-                let linear_energy = map.spec.scale() == psy::ScoreScale::LinearEnergy;
+                let linear_energy = lagrangian_map_is_linear_energy(map.spec.scale())?;
                 for by in 0..ysize_blocks {
                     for bx in 0..xsize_blocks {
                         if !ac_strategy.is_first(bx, by) {
@@ -1327,6 +1241,11 @@ fn reduce_map_view_to_tiles(
     }
 
     // General path: arbitrary MapGrid (subsampled/offset) and/or non-f32 sample type.
+    let lagrangian_linear_energy = if matches!(steering, ResolvedSteering::Lagrangian) {
+        lagrangian_map_is_linear_energy(map.spec.scale())?
+    } else {
+        false
+    };
     let pixel_gain = if matches!(steering, ResolvedSteering::PowerLaw { .. }) {
         resolve_extensive_pixel_gain(map, width, height, expected_ssim2_ws)?
     } else {
@@ -1363,12 +1282,11 @@ fn reduce_map_view_to_tiles(
                     v8 * v8
                 }
                 ResolvedSteering::Lagrangian => {
-                    let amp = if map.spec.scale() == psy::ScoreScale::LinearEnergy {
-                        loss.sqrt()
-                    } else {
+                    if lagrangian_linear_energy {
                         loss
-                    };
-                    amp * amp
+                    } else {
+                        loss * loss
+                    }
                 }
                 ResolvedSteering::ZensimA => {
                     let amp = loss.sqrt();
@@ -2245,5 +2163,51 @@ mod tests {
             seen_cand: Arc::new(AtomicUsize::new(0)),
         }));
         assert!(!ext_bfly.uses_lagrangian_steering());
+    }
+
+    #[test]
+    fn lagrangian_steering_rejects_psychophysical_map_on_fast_and_general_paths() {
+        let psy_spec = psy::ScoreSpec::new("test.psy", Direction::Higher)
+            .with_perfect(100.0)
+            .with_scale(psy::ScoreScale::Psychophysical);
+        let vals_1x1 = alloc::vec![90.0f32; 64];
+        let vals_patch = alloc::vec![90.0f32; 16];
+        let map_fast = psy::MapView::from_f32(&psy_spec, &vals_1x1, 8, 8).unwrap();
+        let grid_patch = psy::MapGrid::new(8, 8)
+            .unwrap()
+            .with_cells(0, 0, 2, 2)
+            .unwrap();
+        let map_general = psy::MapView::from_f32(&psy_spec, &vals_patch, 4, 4)
+            .unwrap()
+            .with_grid(grid_patch);
+
+        let ac_strategy = AcStrategyMap::new_dct8(1, 1);
+        let mut tile_dist = alloc::vec![0.0f32; 1];
+
+        let err_fast = reduce_map_view_to_tiles(
+            &map_fast,
+            8,
+            8,
+            &ac_strategy,
+            &mut tile_dist,
+            ResolvedSteering::Lagrangian,
+            10.0,
+            None,
+        )
+        .expect_err("1:1 fast path must reject Psychophysical map");
+        assert!(err_fast.contains("Psychophysical"), "got: {err_fast}");
+
+        let err_general = reduce_map_view_to_tiles(
+            &map_general,
+            8,
+            8,
+            &ac_strategy,
+            &mut tile_dist,
+            ResolvedSteering::Lagrangian,
+            10.0,
+            None,
+        )
+        .expect_err("general MapGrid path must reject Psychophysical map");
+        assert!(err_general.contains("Psychophysical"), "got: {err_general}");
     }
 }
