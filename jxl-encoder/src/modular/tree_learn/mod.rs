@@ -7613,14 +7613,15 @@ fn eval_split_prop_borrowed(
                 if par {
                     #[cfg(feature = "parallel")]
                     {
-                        use rayon::prelude::*;
-                        count_increase[..local_num_buckets * HISTO_PADDED]
-                            .par_chunks_mut(HISTO_PADDED)
-                            .zip(extra_bits_increase[..local_num_buckets].par_iter_mut())
-                            .enumerate()
-                            .for_each(|(local_bucket, (ci_slice, eb_out))| {
-                                accum_one(local_bucket, ci_slice, eb_out)
-                            });
+                        crate::parallel::parallel_zip_chunks_mut_mut(
+                            &mut count_increase[..local_num_buckets * HISTO_PADDED],
+                            HISTO_PADDED,
+                            &mut extra_bits_increase[..local_num_buckets],
+                            1,
+                            |local_bucket, ci_slice, eb_slice| {
+                                accum_one(local_bucket, ci_slice, &mut eb_slice[0])
+                            },
+                        );
                     }
                 } else {
                     count_increase
@@ -8325,7 +8326,6 @@ fn stable_gather_partition_borrowed(
     // for_each_init — bit-identical to the sequential order.
     #[cfg(feature = "parallel")]
     if n >= GATHER_PARTITION_PAR_MIN_ROWS {
-        use rayon::prelude::*;
         let flags: alloc::vec::Vec<u8> = samples.bucket_indices[prop_idx][begin..end]
             .iter()
             .map(|&b| u8::from(b <= bucket_split))
@@ -8342,8 +8342,9 @@ fn stable_gather_partition_borrowed(
                 cols.push(&mut row[begin..end]);
             }
         }
-        cols.par_iter_mut()
-            .for_each_init(alloc::vec::Vec::<u8>::new, |scratch, col| {
+        crate::parallel::parallel_slice_mut_chunks(&mut cols, |sub_cols| {
+            let mut scratch = alloc::vec::Vec::<u8>::new();
+            for col in sub_cols {
                 scratch.resize(n, 0);
                 let mut l = 0usize;
                 let mut r = left_len;
@@ -8353,7 +8354,8 @@ fn stable_gather_partition_borrowed(
                     *dst += 1;
                 }
                 col.copy_from_slice(&scratch[..n]);
-            });
+            }
+        });
         // Single u32 column (sample_counts): sequential — one column's
         // gather is not worth a fork.
         {
@@ -9586,16 +9588,18 @@ impl NodeTensor {
         // critical chain); small ones keep the plain loops.
         #[cfg(feature = "parallel")]
         if self.token_counts.len() >= (1 << 20) && crate::parallel::effective_threads() > 1 {
-            use rayon::prelude::*;
             const CH: usize = 1 << 18;
-            self.token_counts
-                .par_chunks_mut(CH)
-                .zip(smaller.token_counts.par_chunks(CH))
-                .for_each(|(aa, bb)| {
+            crate::parallel::parallel_zip_chunks_mut(
+                &mut self.token_counts,
+                CH,
+                &smaller.token_counts,
+                CH,
+                |_, aa, bb| {
                     for (a, b) in aa.iter_mut().zip(bb.iter()) {
                         *a -= b;
                     }
-                });
+                },
+            );
             for (a, b) in self.ebit_sums.iter_mut().zip(smaller.ebit_sums.iter()) {
                 *a -= b;
             }
@@ -10109,8 +10113,11 @@ fn build_node_tensor_borrowed_parallel(
             .push(ws);
     };
     for wave in parts.chunks_mut(FBS_PROP_WAVE) {
-        use rayon::prelude::*;
-        wave.par_iter_mut().for_each(work);
+        crate::parallel::parallel_slice_mut_chunks(wave, |sub_wave| {
+            for item in sub_wave {
+                work(item);
+            }
+        });
     }
 }
 

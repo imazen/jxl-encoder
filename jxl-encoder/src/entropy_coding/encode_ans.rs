@@ -252,29 +252,31 @@ fn accumulate_groups_parallel(
     track_value_freqs: bool,
     stop: Option<&dyn enough::Stop>,
 ) -> Result<AccumulatedAnsData> {
-    use rayon::prelude::*;
-    if groups.len() <= 1 {
+    if groups.len() <= 1 || crate::parallel::effective_threads() <= 1 {
         let mut acc = AccumulatedAnsData::with_value_freq_tracking(num_contexts, track_value_freqs);
         for group in groups {
             accumulate_group_chunked(&mut acc, group, lz77, stop)?;
         }
         return Ok(acc);
     }
-    groups
-        .par_iter()
-        .map(|group| {
-            let mut acc =
-                AccumulatedAnsData::with_value_freq_tracking(num_contexts, track_value_freqs);
+    let parts = crate::parallel::parallel_map_result_chunks(groups.len(), |start, end, failed| {
+        let mut acc = AccumulatedAnsData::with_value_freq_tracking(num_contexts, track_value_freqs);
+        for group in &groups[start..end] {
+            if failed.load(core::sync::atomic::Ordering::Relaxed) {
+                return Ok(acc);
+            }
             accumulate_group_chunked(&mut acc, group, lz77, stop)?;
-            Ok(acc)
-        })
-        .try_reduce(
-            || AccumulatedAnsData::with_value_freq_tracking(num_contexts, track_value_freqs),
-            |mut a, b| {
-                a.merge(&b);
-                Ok(a)
-            },
-        )
+        }
+        Ok(acc)
+    })?;
+    let mut iter = parts.into_iter();
+    let mut merged = iter.next().unwrap_or_else(|| {
+        AccumulatedAnsData::with_value_freq_tracking(num_contexts, track_value_freqs)
+    });
+    for part in iter {
+        merged.merge(&part);
+    }
+    Ok(merged)
 }
 
 /// Sequential fallback for [`accumulate_groups_parallel`].

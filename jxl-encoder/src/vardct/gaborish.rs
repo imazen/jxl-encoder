@@ -393,22 +393,18 @@ pub fn gaborish_inverse_maybe_adaptive(
             budget,
             (n as u64).saturating_mul(4 * (3 + extra)),
         )?;
-        let (((), ()), ()) = rayon::join(
+        crate::parallel::parallel_join3(
             || {
-                rayon::join(
-                    || {
-                        let mut scratch = jxl_simd::vec_f32_dirty(n);
-                        apply_channel(xyb_x, &mut scratch, width, height, 1.0, libjxl_kernel);
-                    },
-                    || {
-                        let mut scratch = jxl_simd::vec_f32_dirty(n);
-                        if adaptive {
-                            apply_channel_adaptive(xyb_y, &mut scratch, width, height);
-                        } else {
-                            apply_channel(xyb_y, &mut scratch, width, height, 1.0, libjxl_kernel);
-                        }
-                    },
-                )
+                let mut scratch = jxl_simd::vec_f32_dirty(n);
+                apply_channel(xyb_x, &mut scratch, width, height, 1.0, libjxl_kernel);
+            },
+            || {
+                let mut scratch = jxl_simd::vec_f32_dirty(n);
+                if adaptive {
+                    apply_channel_adaptive(xyb_y, &mut scratch, width, height);
+                } else {
+                    apply_channel(xyb_y, &mut scratch, width, height, 1.0, libjxl_kernel);
+                }
             },
             || {
                 let mut scratch = jxl_simd::vec_f32_dirty(n);

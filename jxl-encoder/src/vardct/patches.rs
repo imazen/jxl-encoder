@@ -1348,20 +1348,9 @@ fn patches_cc_min_starts(
             }
         }
     };
-    #[cfg(feature = "parallel")]
-    {
-        use rayon::prelude::*;
-        parent
-            .par_chunks_mut(STRIP * stride)
-            .enumerate()
-            .for_each(|(si, chunk)| phase1(si, chunk));
-    }
-    #[cfg(not(feature = "parallel"))]
-    {
-        for (si, chunk) in parent.chunks_mut(STRIP * stride).enumerate() {
-            phase1(si, chunk);
-        }
-    }
+    crate::parallel::parallel_chunks_mut(&mut parent, STRIP * stride, |si, chunk| {
+        phase1(si, chunk)
+    });
 
     // Phase 2: sequential cross-strip unions along strip boundary rows
     // (path-halving finds over the now-global parent).

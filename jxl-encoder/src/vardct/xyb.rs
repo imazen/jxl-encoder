@@ -405,13 +405,9 @@ fn pad_bottom_three_channels(
 
     #[cfg(feature = "parallel")]
     {
-        let (((), ()), ()) = rayon::join(
-            || {
-                rayon::join(
-                    || pad_one(xyb_x, last_row_start, padded_width, height, padded_height),
-                    || pad_one(xyb_y, last_row_start, padded_width, height, padded_height),
-                )
-            },
+        crate::parallel::parallel_join3(
+            || pad_one(xyb_x, last_row_start, padded_width, height, padded_height),
+            || pad_one(xyb_y, last_row_start, padded_width, height, padded_height),
             || pad_one(xyb_b, last_row_start, padded_width, height, padded_height),
         );
     }
@@ -456,13 +452,13 @@ fn convert_rows_to_xyb(
 
     #[cfg(feature = "parallel")]
     {
-        use rayon::prelude::*;
-        xyb_x[..height * padded_width]
-            .par_chunks_mut(strip_len)
-            .zip(xyb_y[..height * padded_width].par_chunks_mut(strip_len))
-            .zip(xyb_b[..height * padded_width].par_chunks_mut(strip_len))
-            .enumerate()
-            .for_each(|(strip_idx, ((strip_x, strip_y), strip_b))| {
+        let full_len = height * padded_width;
+        crate::parallel::parallel_chunks3_mut(
+            &mut xyb_x[..full_len],
+            &mut xyb_y[..full_len],
+            &mut xyb_b[..full_len],
+            strip_len,
+            |strip_idx, strip_x, strip_y, strip_b| {
                 let y_start = strip_idx * XYB_STRIP_ROWS;
                 let strip_rows = strip_x.len() / padded_width;
                 convert_strip(
@@ -478,7 +474,8 @@ fn convert_rows_to_xyb(
                     strip_y,
                     strip_b,
                 );
-            });
+            },
+        );
     }
 
     #[cfg(not(feature = "parallel"))]

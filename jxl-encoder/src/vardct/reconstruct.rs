@@ -525,35 +525,11 @@ pub(super) fn reconstruct_xyb_into(
         )
     };
 
-    #[cfg(feature = "parallel")]
-    {
-        use rayon::prelude::*;
-        let [p0, p1, p2] = planes;
-        let c0: Vec<&mut [f32]> = p0.par_chunks_mut(band_px_len).collect();
-        let c1: Vec<&mut [f32]> = p1.par_chunks_mut(band_px_len).collect();
-        let c2: Vec<&mut [f32]> = p2.par_chunks_mut(band_px_len).collect();
-        c0.into_par_iter()
-            .zip(c1.into_par_iter())
-            .zip(c2.into_par_iter())
-            .enumerate()
-            .for_each(|(band_idx, ((b0, b1), b2))| {
-                let mut band: [&mut [f32]; 3] = [b0, b1, b2];
-                run_band(band_idx, &mut band);
-            });
-    }
-    #[cfg(not(feature = "parallel"))]
-    {
-        let [p0, p1, p2] = planes;
-        for (band_idx, ((b0, b1), b2)) in p0
-            .chunks_mut(band_px_len)
-            .zip(p1.chunks_mut(band_px_len))
-            .zip(p2.chunks_mut(band_px_len))
-            .enumerate()
-        {
-            let mut band: [&mut [f32]; 3] = [b0, b1, b2];
-            run_band(band_idx, &mut band);
-        }
-    }
+    let [p0, p1, p2] = planes;
+    crate::parallel::parallel_chunks3_mut(p0, p1, p2, band_px_len, |band_idx, b0, b1, b2| {
+        let mut band: [&mut [f32]; 3] = [b0, b1, b2];
+        run_band(band_idx, &mut band);
+    });
 }
 
 #[cfg(target_arch = "x86_64")]
