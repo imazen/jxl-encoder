@@ -1066,6 +1066,50 @@ pub(super) fn estimate_entropy(
     )
 }
 
+/// Call-invariant context for [`estimate_entropy_with_mask`] / [`estimate_entropy_full`].
+///
+/// Bundling the 12 per-search invariant fields behind a single pointer shrinks
+/// the call ABI from 17 arguments (spilled on stack at every strategy call site)
+/// to 6 register arguments.
+pub(super) struct EntropyEvalCtx<'a> {
+    pub xyb: [&'a [f32]; 3],
+    pub stride: usize,
+    pub distance: f32,
+    pub quant_field: &'a [f32],
+    pub xsize_blocks: usize,
+    pub masking: &'a [f32],
+    pub ytox: i8,
+    pub ytob: i8,
+    pub mask1x1: Option<&'a [f32]>,
+    pub mask1x1_stride: usize,
+    pub scaled_constants: (f32, f32, f32),
+    pub channel_loss_mul: [f64; 3],
+    pub entropy_mul_table: Option<&'a EntropyMulTable>,
+}
+
+impl<'a> EntropyEvalCtx<'a> {
+    /// Evaluate strategy `raw_strategy` at `(bx, by)` with additive `entropy_mul_adjust`.
+    #[inline(always)]
+    pub(super) fn eval(
+        &self,
+        raw_strategy: u8,
+        bx: usize,
+        by: usize,
+        entropy_mul_adjust: f32,
+        scratch: &mut EntropyEstScratch,
+    ) -> f32 {
+        let entropy_mul = if self.mask1x1.is_some() {
+            let table = self
+                .entropy_mul_table
+                .expect("entropy_mul_table required for EntropyEvalCtx::eval");
+            (entropy_mul_for_strategy(raw_strategy, table) + entropy_mul_adjust).max(0.01)
+        } else {
+            (1.0 + entropy_mul_adjust).max(0.01)
+        };
+        estimate_entropy_full_ctx(self, raw_strategy, bx, by, entropy_mul, scratch)
+    }
+}
+
 /// Estimate entropy with optional pixel-domain loss.
 ///
 /// When `mask1x1` is Some, uses full libjxl pixel-domain loss model with:
@@ -1081,8 +1125,8 @@ pub(super) fn estimate_entropy(
 /// `scaled_constants`: pre-computed `(info_loss_mul, cost_delta, zeros_mul)` from
 /// `compute_scaled_constants(distance, bases)` for pixel-domain mode, or
 /// `COEFF_DOMAIN_CONSTANTS` for coefficient-domain mode.
-#[inline(always)]
-#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+#[allow(clippy::too_many_arguments, dead_code)]
 pub(super) fn estimate_entropy_with_mask(
     raw_strategy: u8,
     xyb: [&[f32]; 3],
@@ -1102,23 +1146,9 @@ pub(super) fn estimate_entropy_with_mask(
     entropy_mul_table: &EntropyMulTable,
     scratch: &mut EntropyEstScratch,
 ) -> f32 {
-    // In pixel-domain mode, use fixed entropy_mul values per transform
-    // In coefficient-domain mode, entropy_mul is applied outside by the caller (mul8x8 etc.)
-    let entropy_mul = if mask1x1.is_some() {
-        (entropy_mul_for_strategy(raw_strategy, entropy_mul_table) + entropy_mul_adjust).max(0.01)
-    } else {
-        // Coefficient-domain: entropy_mul is 1.0, caller handles multiplier.
-        // Still apply adjustment for kFavor2X2/kAvoidEntropy since the
-        // returned estimate gets multiplied by the caller's multiplier.
-        (1.0 + entropy_mul_adjust).max(0.01)
-    };
-
-    estimate_entropy_full(
-        raw_strategy,
+    let ctx = EntropyEvalCtx {
         xyb,
         stride,
-        bx,
-        by,
         distance,
         quant_field,
         xsize_blocks,
@@ -1127,11 +1157,11 @@ pub(super) fn estimate_entropy_with_mask(
         ytob,
         mask1x1,
         mask1x1_stride,
-        entropy_mul,
         scaled_constants,
-        entropy_mul_table.channel_loss_mul,
-        scratch,
-    )
+        channel_loss_mul: entropy_mul_table.channel_loss_mul,
+        entropy_mul_table: Some(entropy_mul_table),
+    };
+    ctx.eval(raw_strategy, bx, by, entropy_mul_adjust, scratch)
 }
 
 /// Estimate entropy with optional pixel-domain loss calculation.
@@ -1146,13 +1176,8 @@ pub(super) fn estimate_entropy_with_mask(
 /// `scaled_constants`: pre-computed `(info_loss_mul, cost_delta, zeros_mul)`.
 /// Use `compute_scaled_constants()` for pixel-domain, `COEFF_DOMAIN_CONSTANTS`
 /// for coefficient-domain.
-///
-/// This function does NOT dispatch to SIMD — it relies on the CALLER being in
-/// a `#[target_feature]` context (e.g., via `#[arcane]` on the search functions).
-/// SIMD dispatch is hoisted to the search function level to avoid 50K+ redundant
-/// `summon()` calls per image (one per estimate_entropy invocation → ~2K per
-/// search function invocation).
-#[inline(always)]
+#[cfg(test)]
+#[inline]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn estimate_entropy_full(
     raw_strategy: u8,
@@ -1173,12 +1198,9 @@ pub(super) fn estimate_entropy_full(
     channel_loss_mul: [f64; 3],
     scratch: &mut EntropyEstScratch,
 ) -> f32 {
-    estimate_entropy_full_impl(
-        raw_strategy,
+    let ctx = EntropyEvalCtx {
         xyb,
         stride,
-        bx,
-        by,
         distance,
         quant_field,
         xsize_blocks,
@@ -1187,40 +1209,812 @@ pub(super) fn estimate_entropy_full(
         ytob,
         mask1x1,
         mask1x1_stride,
-        entropy_mul,
         scaled_constants,
         channel_loss_mul,
-        scratch,
-    )
+        entropy_mul_table: None,
+    };
+    estimate_entropy_full_ctx(&ctx, raw_strategy, bx, by, entropy_mul, scratch)
 }
 
-// NOTE: estimate_entropy_full_avx2 and estimate_entropy_full_neon were removed.
-// SIMD dispatch is now hoisted to the strategy search function level (ac_strategy_search.rs).
-// The search functions are #[arcane], and estimate_entropy_with_mask + estimate_entropy_full
-// are #[inline(always)] — when called from an arcane context, the entire chain is inlined
-// and LLVM can optimize the jxl_simd dispatch + intrinsics under target_feature.
-
-#[inline(always)]
-#[allow(clippy::too_many_arguments)]
-fn estimate_entropy_full_impl(
+#[inline]
+fn estimate_entropy_full_ctx(
+    ctx: &EntropyEvalCtx<'_>,
     raw_strategy: u8,
-    xyb: [&[f32]; 3],
+    bx: usize,
+    by: usize,
+    entropy_mul: f32,
+    scratch: &mut EntropyEstScratch,
+) -> f32 {
+    if ctx.mask1x1.is_some() {
+        if raw_strategy == RAW_STRATEGY_DCT8 {
+            archmage::attuned!(
+                estimate_entropy_dct8_attuned(ctx, bx, by, entropy_mul, scratch),
+                [_v3, _neon, _wasm128, _scalar]
+            )
+        } else if COVERED_X[raw_strategy as usize] == 1 && COVERED_Y[raw_strategy as usize] == 1 {
+            archmage::attuned!(
+                estimate_entropy_single8x8_attuned(ctx, raw_strategy, bx, by, entropy_mul, scratch),
+                [_v3, _neon, _wasm128, _scalar]
+            )
+        } else {
+            archmage::attuned!(
+                estimate_entropy_general_attuned(ctx, raw_strategy, bx, by, entropy_mul, scratch),
+                [_v3, _neon, _wasm128, _scalar]
+            )
+        }
+    } else {
+        archmage::attuned!(
+            estimate_entropy_general_attuned(ctx, raw_strategy, bx, by, entropy_mul, scratch),
+            [_v3, _neon, _wasm128, _scalar]
+        )
+    }
+}
+
+/// Outlined per-SIMD-tier fused DCT8 + pixel-domain loss evaluator.
+///
+/// Split from [`estimate_entropy_general_attuned`] so the hot 8x8 DCT8 path has
+/// a tiny (~320 B) stack frame with zero stack-probe loop and no strategy match.
+#[archmage::attune(_v3_t, _neon_t, _wasm128_t, _scalar, _scalar_t, inline(never))]
+#[allow(clippy::needless_range_loop)]
+fn estimate_entropy_dct8_attuned(
+    ctx: &EntropyEvalCtx<'_>,
+    bx: usize,
+    by: usize,
+    entropy_mul: f32,
+    scratch: &mut EntropyEstScratch,
+) -> f32 {
+    #[cfg(feature = "__env_var_diagnostics")]
+    {
+        use core::sync::atomic::Ordering;
+        ESTIMATE_EVALS_BY_BLOCKS[1].fetch_add(1, Ordering::Relaxed);
+        ESTIMATE_COEFF_LANES.fetch_add((DCT_BLOCK_SIZE * 3) as u64, Ordering::Relaxed);
+    }
+    let (k_info_loss_mul, k_cost_delta, k_zeros_mul) = ctx.scaled_constants;
+    let quant_for_coeffs = ctx.quant_field[by * ctx.xsize_blocks + bx];
+    let cmap_factors = [ytox_ratio(ctx.ytox), 0.0f32, ytob_ratio(ctx.ytob)];
+
+    static DUMMY_Y: [f32; 64] = [0.0; 64];
+    let mut y_dct = [0.0f32; 64];
+    let mut entropy = 0.0f32;
+    let mut total_pixel_loss = 0.0f64;
+
+    let error_coeffs: &mut [f32; 64] = as_array_mut(&mut scratch.error_coeffs, 0);
+    let pixel_error_buf = &mut scratch.pixel_error[..64];
+    let mask = ctx.mask1x1.unwrap();
+    let pixel_x = bx * BLOCK_DIM;
+    let pixel_y = by * BLOCK_DIM;
+    let mask_row_base = pixel_y * ctx.mask1x1_stride + pixel_x;
+    let custom_dq = scratch.custom_dequant.as_deref();
+    let norm_pow = scratch.ac_loss_norm_pow;
+    let ac_mask_pow = scratch.ac_mask_pow;
+
+    // Y channel first (stores DCT for CfL reference), then X and B.
+    for c in [1usize, 0, 2] {
+        let weights: &[f32; 64] =
+            super::quant::quant_weights_for(custom_dq, RAW_STRATEGY_DCT8 as usize, c)
+                .try_into()
+                .unwrap();
+        let inv_wts: &[f32; 64] =
+            super::quant::dequant_weights_for(custom_dq, RAW_STRATEGY_DCT8 as usize, c)
+                .try_into()
+                .unwrap();
+
+        let (y_dct_ref, dct_out) = if c == 1 {
+            (&DUMMY_Y, Some(&mut y_dct))
+        } else {
+            (&y_dct, None)
+        };
+
+        // W44-9 Sub-chunk B: optionally route through the explicit
+        // non-fused fallback (separate DCT + entropy) instead of the
+        // fused AVX2 kernel. Default is the fused path.
+        let coeff_result = if force_unfused_dct8_entropy() {
+            jxl_simd::fused_dct8_entropy_fallback(
+                ctx.xyb[c],
+                ctx.stride,
+                bx,
+                by,
+                y_dct_ref,
+                weights,
+                inv_wts,
+                cmap_factors[c],
+                quant_for_coeffs,
+                k_cost_delta,
+                error_coeffs,
+                dct_out,
+            )
+        } else {
+            jxl_simd::fused_dct8_entropy(
+                ctx.xyb[c],
+                ctx.stride,
+                bx,
+                by,
+                y_dct_ref,
+                weights,
+                inv_wts,
+                cmap_factors[c],
+                quant_for_coeffs,
+                k_cost_delta,
+                error_coeffs,
+                dct_out,
+            )
+        };
+
+        entropy += coeff_result.entropy_sum;
+        let num_nzeros = coeff_result.nzeros_sum as usize;
+        let nbits = ceil_log2_nonzero(num_nzeros + 1) as usize + 1;
+        entropy += k_zeros_mul * (ceil_log2_nonzero(nbits + 17) + nbits as u32) as f32;
+
+        // W45-RECON diagnostic: stage-level loss bisection vs libjxl's
+        // JXL_AC_LOSS_DUMP. error_coeffs ↔ libjxl `mem` (matrix*diff),
+        // pixel_error_buf ↔ post-TransformToPixels `block`.
+        #[cfg(all(feature = "std", feature = "__env_var_diagnostics"))]
+        {
+            use std::io::Write;
+            static DIR: std::sync::OnceLock<Option<std::path::PathBuf>> =
+                std::sync::OnceLock::new();
+            let dir = DIR.get_or_init(|| std::env::var_os("JXL_AC_LOSS_DUMP").map(Into::into));
+            if let Some(d) = dir {
+                let nb = 1u64.to_le_bytes();
+                let mut v = Vec::with_capacity(8 + 256);
+                v.extend_from_slice(&nb);
+                for &x in error_coeffs.iter() {
+                    v.extend_from_slice(&x.to_le_bytes());
+                }
+                let _ = std::fs::File::create(d.join(alloc::format!(
+                    "st00_x{}_y{}_c{c}.bin",
+                    bx * BLOCK_DIM,
+                    by * BLOCK_DIM
+                )))
+                .map(|mut f| f.write_all(&v));
+            }
+        }
+        idct_8x8(error_coeffs, as_array_mut(pixel_error_buf, 0));
+        #[cfg(all(feature = "std", feature = "__env_var_diagnostics"))]
+        {
+            use std::io::Write;
+            static DIR2: std::sync::OnceLock<Option<std::path::PathBuf>> =
+                std::sync::OnceLock::new();
+            let dir = DIR2.get_or_init(|| std::env::var_os("JXL_AC_LOSS_DUMP").map(Into::into));
+            if let Some(d) = dir {
+                let mut v = Vec::with_capacity(256);
+                for &x in pixel_error_buf.iter() {
+                    v.extend_from_slice(&x.to_le_bytes());
+                }
+                let _ = std::fs::File::create(d.join(alloc::format!(
+                    "st00_x{}_y{}_c{c}_pix.bin",
+                    bx * BLOCK_DIM,
+                    by * BLOCK_DIM
+                )))
+                .map(|mut f| f.write_all(&v));
+            }
+        }
+        let mask_offset = MASK_CHANNEL_OFFSET[c];
+        let channel_loss = if norm_pow == 8 {
+            jxl_simd::pixel_domain_loss(
+                pixel_error_buf,
+                mask,
+                mask_row_base,
+                ctx.mask1x1_stride,
+                mask_offset,
+                BLOCK_DIM,
+                BLOCK_DIM,
+            ) * ctx.channel_loss_mul[c]
+        } else {
+            let lp = pixel_domain_loss_lp(
+                pixel_error_buf,
+                mask,
+                mask_row_base,
+                ctx.mask1x1_stride,
+                mask_offset,
+                BLOCK_DIM,
+                BLOCK_DIM,
+                norm_pow,
+                ac_mask_pow,
+            );
+            let w = if norm_pow == 2 {
+                ctx.channel_loss_mul[c].sqrt().sqrt()
+            } else {
+                ctx.channel_loss_mul[c].sqrt()
+            };
+            lp * w
+        };
+        total_pixel_loss += channel_loss;
+    }
+
+    // Final cost: entropy * entropy_mul + loss
+    let n = DCT_BLOCK_SIZE as f64;
+    let loss_scalar = match norm_pow {
+        2 => (total_pixel_loss / n).sqrt() * n / quant_for_coeffs as f64,
+        4 => (total_pixel_loss / n).sqrt().sqrt() * n / quant_for_coeffs as f64,
+        _ => (total_pixel_loss / n).sqrt().sqrt().sqrt() * n / quant_for_coeffs as f64,
+    };
+    let entropy_pre_loss_dct8 = entropy * entropy_mul;
+    entropy *= entropy_mul;
+    entropy += (k_info_loss_mul * scratch.ac_loss_scale) * loss_scalar as f32;
+    // W44-58 / W44-59 fix: dump using libjxl wire strategy code (DCT8=0).
+    dump_cost_inputs(
+        STRATEGY_CODE_LUT[RAW_STRATEGY_DCT8 as usize],
+        bx,
+        by,
+        entropy_mul,
+        1,
+        1,
+        quant_for_coeffs,
+        ctx.ytox,
+        ctx.ytob,
+        ctx.mask1x1,
+        ctx.mask1x1_stride,
+        entropy_pre_loss_dct8,
+        loss_scalar as f32,
+        k_info_loss_mul,
+        k_cost_delta,
+        k_zeros_mul,
+        entropy,
+    );
+    entropy
+}
+
+/// Outlined per-SIMD-tier single-block (8x8) non-DCT8 pixel-domain evaluator.
+///
+/// Covers `DCT4x8`, `DCT8x4`, `DCT4x4`, `IDENTITY`, `DCT2x2`, and `AFV0..3`
+/// with compile-time constant `size = 64`, `8x8` pixel-domain loss dimensions,
+/// and `use_pixel_domain = true` so `entropy_estimate_coeffs` and
+/// `pixel_domain_loss` inline and unroll cleanly on ARM64 and Wasm without the
+/// multi-block frame bloat of `estimate_entropy_general_attuned`.
+#[archmage::attune(_v3_t, _neon_t, _wasm128_t, _scalar, _scalar_t, inline(never))]
+#[allow(clippy::needless_range_loop)]
+fn estimate_entropy_single8x8_attuned(
+    ctx: &EntropyEvalCtx<'_>,
+    raw_strategy: u8,
+    bx: usize,
+    by: usize,
+    entropy_mul: f32,
+    scratch: &mut EntropyEstScratch,
+) -> f32 {
+    #[cfg(feature = "__env_var_diagnostics")]
+    {
+        use core::sync::atomic::Ordering;
+        ESTIMATE_EVALS_BY_BLOCKS[1].fetch_add(1, Ordering::Relaxed);
+        ESTIMATE_COEFF_LANES.fetch_add((DCT_BLOCK_SIZE * 3) as u64, Ordering::Relaxed);
+    }
+    let (k_info_loss_mul, k_cost_delta, k_zeros_mul) = ctx.scaled_constants;
+    const K_COST2: f32 = 4.462_815;
+
+    if scratch.block.len() < 3 * DCT_BLOCK_SIZE
+        || scratch.error_coeffs.len() < DCT_BLOCK_SIZE
+        || scratch.pixel_error.len() < DCT_BLOCK_SIZE
+    {
+        grow_entropy_scratch(scratch, DCT_BLOCK_SIZE);
+    }
+
+    if scratch.pixels_8x8_pos != (bx, by) {
+        for (c, xyb_c) in ctx.xyb.iter().enumerate() {
+            extract_block_8x8(xyb_c, ctx.stride, bx, by, &mut scratch.pixels_8x8[c]);
+        }
+        scratch.pixels_8x8_pos = (bx, by);
+    }
+
+    let block = &mut scratch.block[..3 * DCT_BLOCK_SIZE];
+    let lj = scratch.strict_dct_order;
+    for c in 0..3 {
+        let dst: &mut [f32; 64] = as_array_mut(block, c * DCT_BLOCK_SIZE);
+        let src = &scratch.pixels_8x8[c];
+        match raw_strategy {
+            RAW_STRATEGY_DCT4X8 => {
+                if lj {
+                    dct_4x8_full_lj(src, dst);
+                } else {
+                    dct_4x8_full(src, dst);
+                }
+            }
+            RAW_STRATEGY_DCT8X4 => {
+                if lj {
+                    dct_8x4_full_lj(src, dst);
+                } else {
+                    dct_8x4_full(src, dst);
+                }
+            }
+            RAW_STRATEGY_DCT4X4 => {
+                if lj {
+                    dct_4x4_full_lj(src, dst);
+                } else {
+                    dct_4x4_full(src, dst);
+                }
+            }
+            RAW_STRATEGY_IDENTITY => identity_transform(src, dst),
+            RAW_STRATEGY_DCT2X2 => dct2x2_transform(src, dst),
+            RAW_STRATEGY_AFV0 | RAW_STRATEGY_AFV1 | RAW_STRATEGY_AFV2 | RAW_STRATEGY_AFV3 => {
+                let afv_kind = (raw_strategy - RAW_STRATEGY_AFV0) as usize;
+                afv_transform_from_pixels(src, afv_kind, dst);
+            }
+            _ => unreachable!(),
+        }
+        dst[0] = 0.0;
+    }
+
+    let quant_for_coeffs = ctx.quant_field[by * ctx.xsize_blocks + bx];
+    let cmap_factors = [ytox_ratio(ctx.ytox), 0.0f32, ytob_ratio(ctx.ytob)];
+    let mask = ctx.mask1x1.unwrap();
+    let pixel_x = bx * BLOCK_DIM;
+    let pixel_y = by * BLOCK_DIM;
+    let mask_row_base = pixel_y * ctx.mask1x1_stride + pixel_x;
+
+    let strat_idx = raw_strategy as usize;
+    let full_quant_weights = match scratch.custom_dequant.as_deref() {
+        Some(t) => t.quant_weights_full(strat_idx),
+        None => quant_weights_full(strat_idx),
+    };
+    let full_dequant_weights = match scratch.custom_dequant.as_deref() {
+        Some(t) => t.dequant_weights_full(strat_idx),
+        None => dequant_weights_full(strat_idx),
+    };
+
+    let (block_ch0, block_rest) = block.split_at(DCT_BLOCK_SIZE);
+    let (block_ch1, block_ch2) = block_rest.split_at(DCT_BLOCK_SIZE);
+    let block_channels = [block_ch0, block_ch1, block_ch2];
+
+    let weight_channels = [
+        &full_quant_weights[..DCT_BLOCK_SIZE],
+        &full_quant_weights[DCT_BLOCK_SIZE..2 * DCT_BLOCK_SIZE],
+        &full_quant_weights[2 * DCT_BLOCK_SIZE..3 * DCT_BLOCK_SIZE],
+    ];
+    let inv_weight_channels = [
+        &full_dequant_weights[..DCT_BLOCK_SIZE],
+        &full_dequant_weights[DCT_BLOCK_SIZE..2 * DCT_BLOCK_SIZE],
+        &full_dequant_weights[2 * DCT_BLOCK_SIZE..3 * DCT_BLOCK_SIZE],
+    ];
+
+    let afv_coeff_target = afv_coeff_dump_target(raw_strategy, pixel_x, pixel_y);
+    if afv_coeff_target {
+        for c in 0..3 {
+            dump_afv_coeff_block(
+                "pixels",
+                raw_strategy,
+                pixel_x,
+                pixel_y,
+                c,
+                &scratch.pixels_8x8[c],
+            );
+            dump_afv_coeff_block(
+                "coeffs",
+                raw_strategy,
+                pixel_x,
+                pixel_y,
+                c,
+                block_channels[c],
+            );
+            dump_afv_coeff_block(
+                "inv_weights",
+                raw_strategy,
+                pixel_x,
+                pixel_y,
+                c,
+                inv_weight_channels[c],
+            );
+            dump_afv_coeff_block(
+                "weights",
+                raw_strategy,
+                pixel_x,
+                pixel_y,
+                c,
+                weight_channels[c],
+            );
+        }
+    }
+
+    let error_coeffs = &mut scratch.error_coeffs[..DCT_BLOCK_SIZE];
+    let pixel_error_buf = &mut scratch.pixel_error[..DCT_BLOCK_SIZE];
+    let norm_pow = scratch.ac_loss_norm_pow;
+    let ac_mask_pow = scratch.ac_mask_pow;
+
+    let mut entropy = 0.0f32;
+    let mut total_pixel_loss = 0.0f64;
+
+    for (c, &cmap_factor) in cmap_factors.iter().enumerate() {
+        let coeff_result = jxl_simd::entropy_estimate_coeffs(
+            block_channels[c],
+            block_channels[1],
+            weight_channels[c],
+            inv_weight_channels[c],
+            DCT_BLOCK_SIZE,
+            cmap_factor,
+            quant_for_coeffs,
+            k_cost_delta,
+            K_COST2,
+            true,
+            error_coeffs,
+        );
+        let entropy_sum = coeff_result.entropy_sum;
+        let nzeros_sum = coeff_result.nzeros_sum;
+        entropy += entropy_sum;
+
+        if afv_coeff_target {
+            for i in 0..DCT_BLOCK_SIZE {
+                let in_val = block_channels[c][i];
+                let in_y = block_channels[1][i] * cmap_factor;
+                let im = inv_weight_channels[c][i];
+                let val = (in_val - in_y) * (im * quant_for_coeffs);
+                let rval = val.round_ties_even();
+                let diff = val - rval;
+                let m = weight_channels[c][i];
+                let weighted_diff = m * diff;
+                dump_afv_per_coeff(
+                    raw_strategy,
+                    pixel_x,
+                    pixel_y,
+                    c,
+                    i,
+                    val,
+                    rval,
+                    diff,
+                    weighted_diff,
+                );
+            }
+            dump_afv_aggregate(
+                raw_strategy,
+                pixel_x,
+                pixel_y,
+                c,
+                "entropy_sum",
+                entropy_sum,
+            );
+            dump_afv_aggregate(raw_strategy, pixel_x, pixel_y, c, "nzeros_sum", nzeros_sum);
+        }
+
+        let num_nzeros = nzeros_sum as usize;
+        let nbits = ceil_log2_nonzero(num_nzeros + 1) as usize + 1;
+        entropy += k_zeros_mul * (ceil_log2_nonzero(nbits + 17) + nbits as u32) as f32;
+
+        let err_arr: &[f32; 64] = as_array_ref(error_coeffs, 0);
+        let pix_arr: &mut [f32; 64] = as_array_mut(pixel_error_buf, 0);
+        match raw_strategy {
+            RAW_STRATEGY_DCT4X8 => {
+                if lj {
+                    idct_4x8_full_lj(err_arr, pix_arr);
+                } else {
+                    idct_4x8_full(err_arr, pix_arr);
+                }
+            }
+            RAW_STRATEGY_DCT8X4 => {
+                if lj {
+                    idct_8x4_full_lj(err_arr, pix_arr);
+                } else {
+                    idct_8x4_full(err_arr, pix_arr);
+                }
+            }
+            RAW_STRATEGY_DCT4X4 => {
+                if lj {
+                    idct_4x4_full_lj(err_arr, pix_arr);
+                } else {
+                    idct_4x4_full(err_arr, pix_arr);
+                }
+            }
+            RAW_STRATEGY_AFV0 | RAW_STRATEGY_AFV1 | RAW_STRATEGY_AFV2 | RAW_STRATEGY_AFV3 => {
+                let afv_kind = (raw_strategy - RAW_STRATEGY_AFV0) as usize;
+                super::afv::inverse_afv_transform(err_arr, afv_kind, pix_arr);
+            }
+            RAW_STRATEGY_IDENTITY => inverse_identity_transform(err_arr, pix_arr),
+            RAW_STRATEGY_DCT2X2 => inverse_dct2x2_transform(err_arr, pix_arr),
+            _ => unreachable!(),
+        }
+
+        let mask_offset = MASK_CHANNEL_OFFSET[c];
+        let channel_loss = if norm_pow == 8 {
+            jxl_simd::pixel_domain_loss(
+                pixel_error_buf,
+                mask,
+                mask_row_base,
+                ctx.mask1x1_stride,
+                mask_offset,
+                BLOCK_DIM,
+                BLOCK_DIM,
+            ) * ctx.channel_loss_mul[c]
+        } else {
+            let lp = pixel_domain_loss_lp(
+                pixel_error_buf,
+                mask,
+                mask_row_base,
+                ctx.mask1x1_stride,
+                mask_offset,
+                BLOCK_DIM,
+                BLOCK_DIM,
+                norm_pow,
+                ac_mask_pow,
+            );
+            let w = if norm_pow == 2 {
+                ctx.channel_loss_mul[c].sqrt().sqrt()
+            } else {
+                ctx.channel_loss_mul[c].sqrt()
+            };
+            lp * w
+        };
+
+        if afv_coeff_target {
+            dump_afv_coeff_block(
+                "pixel_error",
+                raw_strategy,
+                pixel_x,
+                pixel_y,
+                c,
+                pixel_error_buf,
+            );
+            dump_afv_aggregate(
+                raw_strategy,
+                pixel_x,
+                pixel_y,
+                c,
+                "channel_loss",
+                channel_loss as f32,
+            );
+        }
+
+        total_pixel_loss += channel_loss;
+    }
+
+    let n = DCT_BLOCK_SIZE as f64;
+    let loss_scalar = match norm_pow {
+        2 => (total_pixel_loss / n).sqrt() * n / quant_for_coeffs as f64,
+        4 => (total_pixel_loss / n).sqrt().sqrt() * n / quant_for_coeffs as f64,
+        _ => (total_pixel_loss / n).sqrt().sqrt().sqrt() * n / quant_for_coeffs as f64,
+    };
+    let entropy_pre_loss = entropy * entropy_mul;
+    entropy *= entropy_mul;
+    entropy += (k_info_loss_mul * scratch.ac_loss_scale) * loss_scalar as f32;
+
+    dump_cost_inputs(
+        STRATEGY_CODE_LUT[raw_strategy as usize],
+        bx,
+        by,
+        entropy_mul,
+        1,
+        1,
+        quant_for_coeffs,
+        ctx.ytox,
+        ctx.ytob,
+        ctx.mask1x1,
+        ctx.mask1x1_stride,
+        entropy_pre_loss,
+        loss_scalar as f32,
+        k_info_loss_mul,
+        k_cost_delta,
+        k_zeros_mul,
+        entropy,
+    );
+
+    if afv_coeff_target {
+        dump_afv_aggregate(
+            raw_strategy,
+            pixel_x,
+            pixel_y,
+            255,
+            "total_pixel_loss",
+            total_pixel_loss as f32,
+        );
+        dump_afv_aggregate(
+            raw_strategy,
+            pixel_x,
+            pixel_y,
+            255,
+            "quant_norm16",
+            quant_for_coeffs,
+        );
+        dump_afv_aggregate(
+            raw_strategy,
+            pixel_x,
+            pixel_y,
+            255,
+            "entropy_pre_loss",
+            entropy_pre_loss,
+        );
+        dump_afv_aggregate(
+            raw_strategy,
+            pixel_x,
+            pixel_y,
+            255,
+            "loss_scalar",
+            loss_scalar as f32,
+        );
+        dump_afv_aggregate(
+            raw_strategy,
+            pixel_x,
+            pixel_y,
+            255,
+            "final_entropy",
+            entropy,
+        );
+    }
+
+    entropy
+}
+
+/// Outlined multi-block forward DCT (strategies covering >= 2 blocks).
+///
+/// Kept `#[inline(never)]` so large `*_lj` transpose buffers (16 KiB for
+/// `dct_64x64_lj`) never inflate `estimate_entropy_general_attuned`'s stack
+/// frame or trigger a 48 KiB stack-probe loop on single-block 8x8 calls.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn apply_multiblock_dct(
+    raw_strategy: u8,
+    xyb_c: &[f32],
     stride: usize,
     bx: usize,
     by: usize,
-    distance: f32,
-    quant_field: &[f32],
-    xsize_blocks: usize,
-    masking: &[f32],
-    ytox: i8,
-    ytob: i8,
-    mask1x1: Option<&[f32]>,
-    mask1x1_stride: usize,
+    lj: bool,
+    input_buf: &mut [f32],
+    dst: &mut [f32],
+) {
+    match raw_strategy {
+        RAW_STRATEGY_DCT16X8 => {
+            let input = as_array_mut::<128>(input_buf, 0);
+            extract_block_8x16(xyb_c, stride, bx, by, input);
+            if lj {
+                dct_16x8_lj(input, as_array_mut(dst, 0));
+            } else {
+                dct_16x8(input, as_array_mut(dst, 0));
+            }
+        }
+        RAW_STRATEGY_DCT8X16 => {
+            let input = as_array_mut::<128>(input_buf, 0);
+            extract_block_16x8(xyb_c, stride, bx, by, input);
+            if lj {
+                dct_8x16_lj(input, as_array_mut(dst, 0));
+            } else {
+                dct_8x16(input, as_array_mut(dst, 0));
+            }
+        }
+        RAW_STRATEGY_DCT16X16 => {
+            let input = as_array_mut::<256>(input_buf, 0);
+            extract_block_16x16(xyb_c, stride, bx, by, input);
+            if lj {
+                dct_16x16_lj(input, as_array_mut(dst, 0));
+            } else {
+                dct_16x16(input, as_array_mut(dst, 0));
+            }
+        }
+        RAW_STRATEGY_DCT32X32 => {
+            let input = as_array_mut::<1024>(input_buf, 0);
+            extract_block_32x32(xyb_c, stride, bx, by, input);
+            if lj {
+                dct_32x32_lj(input, as_array_mut(dst, 0));
+            } else {
+                dct_32x32(input, as_array_mut(dst, 0));
+            }
+        }
+        RAW_STRATEGY_DCT32X16 => {
+            let input = as_array_mut::<512>(input_buf, 0);
+            extract_block_32x16(xyb_c, stride, bx, by, input);
+            if lj {
+                dct_32x16_lj(input, as_array_mut(dst, 0));
+            } else {
+                dct_32x16(input, as_array_mut(dst, 0));
+            }
+        }
+        RAW_STRATEGY_DCT16X32 => {
+            let input = as_array_mut::<512>(input_buf, 0);
+            extract_block_16x32(xyb_c, stride, bx, by, input);
+            if lj {
+                dct_16x32_lj(input, as_array_mut(dst, 0));
+            } else {
+                dct_16x32(input, as_array_mut(dst, 0));
+            }
+        }
+        RAW_STRATEGY_DCT32X8 => {
+            let input = as_array_mut::<256>(input_buf, 0);
+            extract_block_32x8(xyb_c, stride, bx, by, input);
+            if lj {
+                dct_32x8_lj(input, as_array_mut(dst, 0));
+            } else {
+                dct_32x8(input, as_array_mut(dst, 0));
+            }
+        }
+        RAW_STRATEGY_DCT8X32 => {
+            let input = as_array_mut::<256>(input_buf, 0);
+            extract_block_8x32(xyb_c, stride, bx, by, input);
+            if lj {
+                dct_8x32_lj(input, as_array_mut(dst, 0));
+            } else {
+                dct_8x32(input, as_array_mut(dst, 0));
+            }
+        }
+        RAW_STRATEGY_DCT64X64 => {
+            let input = as_array_mut::<4096>(input_buf, 0);
+            extract_block_64x64(xyb_c, stride, bx, by, input);
+            if lj {
+                dct_64x64_lj(input, &mut dst[..4096]);
+            } else {
+                dct_64x64(input, &mut dst[..4096]);
+            }
+        }
+        RAW_STRATEGY_DCT64X32 => {
+            let input = as_array_mut::<2048>(input_buf, 0);
+            extract_block_64x32(xyb_c, stride, bx, by, input);
+            if lj {
+                dct_64x32_lj(input, &mut dst[..2048]);
+            } else {
+                dct_64x32(input, &mut dst[..2048]);
+            }
+        }
+        RAW_STRATEGY_DCT32X64 => {
+            let input = as_array_mut::<2048>(input_buf, 0);
+            extract_block_32x64(xyb_c, stride, bx, by, input);
+            if lj {
+                dct_32x64_lj(input, &mut dst[..2048]);
+            } else {
+                dct_32x64(input, &mut dst[..2048]);
+            }
+        }
+        RAW_STRATEGY_DCT128X128 => {
+            extract_block_128x128(xyb_c, stride, bx, by, &mut input_buf[..16384]);
+            if lj {
+                dct_128x128_lj(&input_buf[..16384], &mut dst[..16384]);
+            } else {
+                dct_128x128(&input_buf[..16384], &mut dst[..16384]);
+            }
+        }
+        RAW_STRATEGY_DCT128X64 => {
+            extract_block_128x64(xyb_c, stride, bx, by, &mut input_buf[..8192]);
+            if lj {
+                dct_128x64_lj(&input_buf[..8192], &mut dst[..8192]);
+            } else {
+                dct_128x64(&input_buf[..8192], &mut dst[..8192]);
+            }
+        }
+        RAW_STRATEGY_DCT64X128 => {
+            extract_block_64x128(xyb_c, stride, bx, by, &mut input_buf[..8192]);
+            if lj {
+                dct_64x128_lj(&input_buf[..8192], &mut dst[..8192]);
+            } else {
+                dct_64x128(&input_buf[..8192], &mut dst[..8192]);
+            }
+        }
+        _ => unreachable!(),
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn grow_entropy_scratch(scratch: &mut EntropyEstScratch, size: usize) {
+    if scratch.block.len() < 3 * size {
+        scratch.block.resize(3 * size, 0.0);
+    }
+    if scratch.error_coeffs.len() < size {
+        scratch.error_coeffs.resize(size, 0.0);
+    }
+    if scratch.pixel_error.len() < size {
+        scratch.pixel_error.resize(size, 0.0);
+    }
+}
+
+/// Outlined per-SIMD-tier general entropy + pixel-domain loss evaluator.
+///
+/// Keeping one `#[inline(never)]` copy per SIMD tier (`v3`/`neon`/`wasm128`/`scalar`)
+/// runs all single-block transforms and `jxl_simd` calls inside the tier's
+/// `#[target_feature]` scope while delegating large multi-block DCT/IDCTs to
+/// outlined helpers so the stack frame stays small (no stack-probe loop).
+#[archmage::attune(_v3_t, _neon_t, _wasm128_t, _scalar, _scalar_t, inline(never))]
+#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
+fn estimate_entropy_general_attuned(
+    ctx: &EntropyEvalCtx<'_>,
+    raw_strategy: u8,
+    bx: usize,
+    by: usize,
     entropy_mul: f32,
-    scaled_constants: (f32, f32, f32),
-    channel_loss_mul: [f64; 3],
     scratch: &mut EntropyEstScratch,
 ) -> f32 {
+    let xyb = ctx.xyb;
+    let stride = ctx.stride;
+    let distance = ctx.distance;
+    let quant_field = ctx.quant_field;
+    let xsize_blocks = ctx.xsize_blocks;
+    let masking = ctx.masking;
+    let ytox = ctx.ytox;
+    let ytob = ctx.ytob;
+    let mask1x1 = ctx.mask1x1;
+    let mask1x1_stride = ctx.mask1x1_stride;
+    let channel_loss_mul = ctx.channel_loss_mul;
+
     let cx = COVERED_X[raw_strategy as usize];
     let cy = COVERED_Y[raw_strategy as usize];
     let num_blocks = cx * cy;
@@ -1237,220 +2031,22 @@ fn estimate_entropy_full_impl(
 
     // Pre-computed constants: pixel-domain uses compute_scaled_constants(),
     // coefficient-domain uses COEFF_DOMAIN_CONSTANTS.
-    let (k_info_loss_mul, k_cost_delta, k_zeros_mul) = scaled_constants;
+    let (k_info_loss_mul, k_cost_delta, k_zeros_mul) = ctx.scaled_constants;
     const K_INFO_LOSS_MULTIPLIER2: f32 = 50.468_4;
     const K_COST2: f32 = 4.462_815;
 
-    // Fused DCT8 + entropy path: eliminates intermediate scratch.block writes.
-    // DCT output stays in SIMD registers (AVX2) or a local array (scalar), with
-    // only error_coeffs written out (needed for IDCT pixel-domain loss).
-    if raw_strategy == RAW_STRATEGY_DCT8 && use_pixel_domain {
-        let quant_for_coeffs = quant_field[by * xsize_blocks + bx];
-        let cmap_factors = [ytox_ratio(ytox), 0.0f32, ytob_ratio(ytob)];
-
-        let mut y_dct = [0.0f32; 64];
-        let mut entropy = 0.0f32;
-        let mut total_pixel_loss = 0.0f64;
-
-        let error_coeffs: &mut [f32; 64] = as_array_mut(&mut scratch.error_coeffs, 0);
-        let pixel_error_buf = &mut scratch.pixel_error[..64];
-        let mask = mask1x1.unwrap();
-        let pixel_x = bx * BLOCK_DIM;
-        let pixel_y = by * BLOCK_DIM;
-        let mask_row_base = pixel_y * mask1x1_stride + pixel_x;
-
-        // Process per-channel entropy + pixel-domain loss via inline closure
-        let custom_dq = scratch.custom_dequant.as_deref();
-        let mut process_channel =
-            |c: usize, y_dct_ref: &[f32; 64], dct_out: Option<&mut [f32; 64]>| {
-                let weights: &[f32; 64] =
-                    super::quant::quant_weights_for(custom_dq, RAW_STRATEGY_DCT8 as usize, c)
-                        .try_into()
-                        .unwrap();
-                let inv_wts: &[f32; 64] =
-                    super::quant::dequant_weights_for(custom_dq, RAW_STRATEGY_DCT8 as usize, c)
-                        .try_into()
-                        .unwrap();
-
-                // W44-9 Sub-chunk B: optionally route through the explicit
-                // non-fused fallback (separate DCT + entropy) instead of the
-                // fused AVX2 kernel. Default is the fused path.
-                let coeff_result = if force_unfused_dct8_entropy() {
-                    jxl_simd::fused_dct8_entropy_fallback(
-                        xyb[c],
-                        stride,
-                        bx,
-                        by,
-                        y_dct_ref,
-                        weights,
-                        inv_wts,
-                        cmap_factors[c],
-                        quant_for_coeffs,
-                        k_cost_delta,
-                        error_coeffs,
-                        dct_out,
-                    )
-                } else {
-                    jxl_simd::fused_dct8_entropy(
-                        xyb[c],
-                        stride,
-                        bx,
-                        by,
-                        y_dct_ref,
-                        weights,
-                        inv_wts,
-                        cmap_factors[c],
-                        quant_for_coeffs,
-                        k_cost_delta,
-                        error_coeffs,
-                        dct_out,
-                    )
-                };
-
-                entropy += coeff_result.entropy_sum;
-                let num_nzeros = coeff_result.nzeros_sum as usize;
-                let nbits = ceil_log2_nonzero(num_nzeros + 1) as usize + 1;
-                entropy += k_zeros_mul * (ceil_log2_nonzero(nbits + 17) + nbits as u32) as f32;
-
-                // W45-RECON diagnostic: stage-level loss bisection vs libjxl's
-                // JXL_AC_LOSS_DUMP. error_coeffs ↔ libjxl `mem` (matrix*diff),
-                // pixel_error_buf ↔ post-TransformToPixels `block`.
-                #[cfg(all(feature = "std", feature = "__env_var_diagnostics"))]
-                {
-                    use std::io::Write;
-                    static DIR: std::sync::OnceLock<Option<std::path::PathBuf>> =
-                        std::sync::OnceLock::new();
-                    let dir =
-                        DIR.get_or_init(|| std::env::var_os("JXL_AC_LOSS_DUMP").map(Into::into));
-                    if let Some(d) = dir {
-                        let nb = 1u64.to_le_bytes();
-                        let mut v = Vec::with_capacity(8 + 256);
-                        v.extend_from_slice(&nb);
-                        for &x in error_coeffs.iter() {
-                            v.extend_from_slice(&x.to_le_bytes());
-                        }
-                        let _ = std::fs::File::create(d.join(alloc::format!(
-                            "st00_x{}_y{}_c{c}.bin",
-                            bx * BLOCK_DIM,
-                            by * BLOCK_DIM
-                        )))
-                        .map(|mut f| f.write_all(&v));
-                    }
-                }
-                apply_idct_for_strategy(
-                    RAW_STRATEGY_DCT8,
-                    error_coeffs,
-                    pixel_error_buf,
-                    scratch.strict_dct_order,
-                );
-                #[cfg(all(feature = "std", feature = "__env_var_diagnostics"))]
-                {
-                    use std::io::Write;
-                    static DIR2: std::sync::OnceLock<Option<std::path::PathBuf>> =
-                        std::sync::OnceLock::new();
-                    let dir =
-                        DIR2.get_or_init(|| std::env::var_os("JXL_AC_LOSS_DUMP").map(Into::into));
-                    if let Some(d) = dir {
-                        let mut v = Vec::with_capacity(256);
-                        for &x in pixel_error_buf.iter() {
-                            v.extend_from_slice(&x.to_le_bytes());
-                        }
-                        let _ = std::fs::File::create(d.join(alloc::format!(
-                            "st00_x{}_y{}_c{c}_pix.bin",
-                            bx * BLOCK_DIM,
-                            by * BLOCK_DIM
-                        )))
-                        .map(|mut f| f.write_all(&v));
-                    }
-                }
-                let mask_offset = MASK_CHANNEL_OFFSET[c];
-                let norm_pow = scratch.ac_loss_norm_pow;
-                let channel_loss = if norm_pow == 8 {
-                    jxl_simd::pixel_domain_loss(
-                        pixel_error_buf,
-                        mask,
-                        mask_row_base,
-                        mask1x1_stride,
-                        mask_offset,
-                        BLOCK_DIM,
-                        BLOCK_DIM,
-                    ) * channel_loss_mul[c]
-                } else {
-                    let lp = pixel_domain_loss_lp(
-                        pixel_error_buf,
-                        mask,
-                        mask_row_base,
-                        mask1x1_stride,
-                        mask_offset,
-                        BLOCK_DIM,
-                        BLOCK_DIM,
-                        norm_pow,
-                        scratch.ac_mask_pow,
-                    );
-                    let w = if norm_pow == 2 {
-                        channel_loss_mul[c].sqrt().sqrt()
-                    } else {
-                        channel_loss_mul[c].sqrt()
-                    };
-                    lp * w
-                };
-                total_pixel_loss += channel_loss;
-            };
-
-        // Y channel first (stores DCT for CfL reference).
-        // y_dct is all zeros here, and cmap_factor=0.0, so the CfL term is a no-op.
-        let dummy_y = [0.0f32; 64];
-        process_channel(1, &dummy_y, Some(&mut y_dct));
-
-        // X and B channels use the stored Y DCT for CfL decorrelation.
-        process_channel(0, &y_dct, None);
-        process_channel(2, &y_dct, None);
-
-        // Final cost: entropy * entropy_mul + loss
-        let n = DCT_BLOCK_SIZE as f64;
-        let loss_scalar = match scratch.ac_loss_norm_pow {
-            2 => (total_pixel_loss / n).sqrt() * n / quant_for_coeffs as f64,
-            4 => (total_pixel_loss / n).sqrt().sqrt() * n / quant_for_coeffs as f64,
-            _ => (total_pixel_loss / n).sqrt().sqrt().sqrt() * n / quant_for_coeffs as f64,
-        };
-        let entropy_pre_loss_dct8 = entropy * entropy_mul;
-        entropy *= entropy_mul;
-        entropy += (k_info_loss_mul * scratch.ac_loss_scale) * loss_scalar as f32;
-        // W44-58 / W44-59 fix: dump using libjxl wire strategy code (DCT8=0).
-        dump_cost_inputs(
-            STRATEGY_CODE_LUT[raw_strategy as usize],
-            bx,
-            by,
-            entropy_mul,
-            1,
-            1,
-            quant_for_coeffs,
-            ytox,
-            ytob,
-            mask1x1,
-            mask1x1_stride,
-            entropy_pre_loss_dct8,
-            loss_scalar as f32,
-            k_info_loss_mul,
-            k_cost_delta,
-            k_zeros_mul,
-            entropy,
-        );
-        return entropy;
-    }
-
     // Use pre-allocated scratch buffers (no fill needed — transforms overwrite all positions).
     // Resize lazily if evaluating DCT128* (> 4096 coeffs) so 64x64 callers pay zero extra RAM.
-    if scratch.block.len() < 3 * size {
-        scratch.block.resize(3 * size, 0.0);
-    }
-    if scratch.error_coeffs.len() < size {
-        scratch.error_coeffs.resize(size, 0.0);
-    }
-    if scratch.pixel_error.len() < size {
-        scratch.pixel_error.resize(size, 0.0);
+    if scratch.block.len() < 3 * size
+        || scratch.error_coeffs.len() < size
+        || scratch.pixel_error.len() < size
+    {
+        grow_entropy_scratch(scratch, size);
     }
     let block = &mut scratch.block[..3 * size];
+    // `scratch.pixel_error` is unused until the IDCT loop below; reuse it as the
+    // extracted-pixel staging buffer for multi-block forward DCTs (zero large stack arrays).
+    let dct_input_buf = &mut scratch.pixel_error[..size];
 
     // For single-block strategies, cache extracted 8×8 pixels across strategy calls.
     // The same block position is evaluated with 10+ strategies in find_best_16x16_transform;
@@ -1509,134 +2105,18 @@ fn estimate_entropy_full_impl(
                     as_array_mut(block, offset),
                 );
             }
-            // Multi-block strategies: extract fresh pixels (different block sizes)
-            RAW_STRATEGY_DCT16X8 => {
-                let mut input = uninit_buf::<128>();
-                extract_block_8x16(xyb_c, stride, bx, by, &mut input);
-                if lj {
-                    dct_16x8_lj(&input, as_array_mut(block, offset));
-                } else {
-                    dct_16x8(&input, as_array_mut(block, offset));
-                }
+            _ => {
+                apply_multiblock_dct(
+                    raw_strategy,
+                    xyb_c,
+                    stride,
+                    bx,
+                    by,
+                    lj,
+                    dct_input_buf,
+                    &mut block[offset..offset + size],
+                );
             }
-            RAW_STRATEGY_DCT8X16 => {
-                let mut input = uninit_buf::<128>();
-                extract_block_16x8(xyb_c, stride, bx, by, &mut input);
-                if lj {
-                    dct_8x16_lj(&input, as_array_mut(block, offset));
-                } else {
-                    dct_8x16(&input, as_array_mut(block, offset));
-                }
-            }
-            RAW_STRATEGY_DCT16X16 => {
-                let mut input = uninit_buf::<256>();
-                extract_block_16x16(xyb_c, stride, bx, by, &mut input);
-                if lj {
-                    dct_16x16_lj(&input, as_array_mut(block, offset));
-                } else {
-                    dct_16x16(&input, as_array_mut(block, offset));
-                }
-            }
-            RAW_STRATEGY_DCT32X32 => {
-                let mut input = uninit_buf::<1024>();
-                extract_block_32x32(xyb_c, stride, bx, by, &mut input);
-                if lj {
-                    dct_32x32_lj(&input, as_array_mut(block, offset));
-                } else {
-                    dct_32x32(&input, as_array_mut(block, offset));
-                }
-            }
-            RAW_STRATEGY_DCT32X16 => {
-                let mut input = uninit_buf::<512>();
-                extract_block_32x16(xyb_c, stride, bx, by, &mut input);
-                if lj {
-                    dct_32x16_lj(&input, as_array_mut(block, offset));
-                } else {
-                    dct_32x16(&input, as_array_mut(block, offset));
-                }
-            }
-            RAW_STRATEGY_DCT16X32 => {
-                let mut input = uninit_buf::<512>();
-                extract_block_16x32(xyb_c, stride, bx, by, &mut input);
-                if lj {
-                    dct_16x32_lj(&input, as_array_mut(block, offset));
-                } else {
-                    dct_16x32(&input, as_array_mut(block, offset));
-                }
-            }
-            RAW_STRATEGY_DCT32X8 => {
-                let mut input = uninit_buf::<256>();
-                extract_block_32x8(xyb_c, stride, bx, by, &mut input);
-                if lj {
-                    dct_32x8_lj(&input, as_array_mut(block, offset));
-                } else {
-                    dct_32x8(&input, as_array_mut(block, offset));
-                }
-            }
-            RAW_STRATEGY_DCT8X32 => {
-                let mut input = uninit_buf::<256>();
-                extract_block_8x32(xyb_c, stride, bx, by, &mut input);
-                if lj {
-                    dct_8x32_lj(&input, as_array_mut(block, offset));
-                } else {
-                    dct_8x32(&input, as_array_mut(block, offset));
-                }
-            }
-            RAW_STRATEGY_DCT64X64 => {
-                let mut input = uninit_buf::<4096>();
-                extract_block_64x64(xyb_c, stride, bx, by, &mut input);
-                if lj {
-                    dct_64x64_lj(&input, &mut block[offset..offset + 4096]);
-                } else {
-                    dct_64x64(&input, &mut block[offset..offset + 4096]);
-                }
-            }
-            RAW_STRATEGY_DCT64X32 => {
-                let mut input = uninit_buf::<2048>();
-                extract_block_64x32(xyb_c, stride, bx, by, &mut input);
-                if lj {
-                    dct_64x32_lj(&input, &mut block[offset..offset + 2048]);
-                } else {
-                    dct_64x32(&input, &mut block[offset..offset + 2048]);
-                }
-            }
-            RAW_STRATEGY_DCT32X64 => {
-                let mut input = uninit_buf::<2048>();
-                extract_block_32x64(xyb_c, stride, bx, by, &mut input);
-                if lj {
-                    dct_32x64_lj(&input, &mut block[offset..offset + 2048]);
-                } else {
-                    dct_32x64(&input, &mut block[offset..offset + 2048]);
-                }
-            }
-            RAW_STRATEGY_DCT128X128 => {
-                let mut input = vec![0.0f32; 16384];
-                extract_block_128x128(xyb_c, stride, bx, by, &mut input);
-                if lj {
-                    dct_128x128_lj(&input, &mut block[offset..offset + 16384]);
-                } else {
-                    dct_128x128(&input, &mut block[offset..offset + 16384]);
-                }
-            }
-            RAW_STRATEGY_DCT128X64 => {
-                let mut input = vec![0.0f32; 8192];
-                extract_block_128x64(xyb_c, stride, bx, by, &mut input);
-                if lj {
-                    dct_128x64_lj(&input, &mut block[offset..offset + 8192]);
-                } else {
-                    dct_128x64(&input, &mut block[offset..offset + 8192]);
-                }
-            }
-            RAW_STRATEGY_DCT64X128 => {
-                let mut input = vec![0.0f32; 8192];
-                extract_block_64x128(xyb_c, stride, bx, by, &mut input);
-                if lj {
-                    dct_64x128_lj(&input, &mut block[offset..offset + 8192]);
-                } else {
-                    dct_64x128(&input, &mut block[offset..offset + 8192]);
-                }
-            }
-            _ => unreachable!(),
         }
     }
 
@@ -1653,7 +2133,11 @@ fn estimate_entropy_full_impl(
     // the layout where the longer dimension is the stride (e.g., both DCT16X8 and
     // DCT8X16 output in 8×16 layout with stride 16). The LLF positions are in the
     // top-left corner of this layout.
-    {
+    if is_single_block {
+        block[0] = 0.0;
+        block[DCT_BLOCK_SIZE] = 0.0;
+        block[2 * DCT_BLOCK_SIZE] = 0.0;
+    } else {
         let (cx_t, cy_t) = if cy > cx { (cy, cx) } else { (cx, cy) };
         let llf_stride = cx_t * BLOCK_DIM;
         for c in 0..3 {
@@ -1666,14 +2150,16 @@ fn estimate_entropy_full_impl(
         }
     }
 
-    // Load QF and masking: take max over covered blocks
+    // Load QF and masking only in coefficient-domain mode (unused in pixel-domain mode).
     let mut quant = 0.0f32;
     let mut mask_val = 0.0f32;
-    for iy in 0..cy {
-        for ix in 0..cx {
-            let idx = (by + iy) * xsize_blocks + bx + ix;
-            quant = quant.max(quant_field[idx]);
-            mask_val = mask_val.max(masking[idx]);
+    if !use_pixel_domain {
+        for iy in 0..cy {
+            for ix in 0..cx {
+                let idx = (by + iy) * xsize_blocks + bx + ix;
+                quant = quant.max(quant_field[idx]);
+                mask_val = mask_val.max(masking[idx]);
+            }
         }
     }
 
@@ -2390,46 +2876,18 @@ fn dump_afv_aggregate(raw_strategy: u8, x: usize, y: usize, c: usize, name: &str
 /// vertical-frequency inverse first. `idct_16x8`/`idct_8x16` already run
 /// the horizontal-frequency inverse first (with the DCT16X8 pre-transpose),
 /// so they are used directly in both modes.
-#[inline(always)]
-pub(super) fn apply_idct_for_strategy(
+/// Outlined multi-block inverse DCT (strategies covering >= 2 blocks).
+///
+/// Kept `#[inline(never)]` so large `*_lj` transpose buffers (16 KiB for
+/// `idct_64x64_lj`) never inflate `estimate_entropy_general_attuned`'s stack frame.
+#[inline(never)]
+fn apply_multiblock_idct(
     raw_strategy: u8,
     error_coeffs: &[f32],
     output: &mut [f32],
     strict_dct_order: bool,
 ) {
     match raw_strategy {
-        RAW_STRATEGY_DCT8 => {
-            idct_8x8(as_array_ref(error_coeffs, 0), as_array_mut(output, 0));
-        }
-        RAW_STRATEGY_DCT4X8 => {
-            if strict_dct_order {
-                idct_4x8_full_lj(as_array_ref(error_coeffs, 0), as_array_mut(output, 0));
-            } else {
-                idct_4x8_full(as_array_ref(error_coeffs, 0), as_array_mut(output, 0));
-            }
-        }
-        RAW_STRATEGY_DCT8X4 => {
-            if strict_dct_order {
-                idct_8x4_full_lj(as_array_ref(error_coeffs, 0), as_array_mut(output, 0));
-            } else {
-                idct_8x4_full(as_array_ref(error_coeffs, 0), as_array_mut(output, 0));
-            }
-        }
-        RAW_STRATEGY_DCT4X4 => {
-            if strict_dct_order {
-                idct_4x4_full_lj(as_array_ref(error_coeffs, 0), as_array_mut(output, 0));
-            } else {
-                idct_4x4_full(as_array_ref(error_coeffs, 0), as_array_mut(output, 0));
-            }
-        }
-        RAW_STRATEGY_AFV0 | RAW_STRATEGY_AFV1 | RAW_STRATEGY_AFV2 | RAW_STRATEGY_AFV3 => {
-            let afv_kind = (raw_strategy - RAW_STRATEGY_AFV0) as usize;
-            super::afv::inverse_afv_transform(
-                as_array_ref(error_coeffs, 0),
-                afv_kind,
-                as_array_mut(output, 0),
-            );
-        }
         RAW_STRATEGY_DCT16X8 => {
             // Coefficients are in post-swap 8×16 layout (stride 16), but idct_16x8
             // expects natural 16×8 layout (stride 8). Transpose first.
@@ -2529,16 +2987,62 @@ pub(super) fn apply_idct_for_strategy(
                 idct_64x128(&error_coeffs[..8192], &mut output[..8192]);
             }
         }
+        _ => unreachable!(
+            "unknown strategy {} in apply_idct_for_strategy",
+            raw_strategy
+        ),
+    }
+}
+
+#[inline(always)]
+pub(super) fn apply_idct_for_strategy(
+    raw_strategy: u8,
+    error_coeffs: &[f32],
+    output: &mut [f32],
+    strict_dct_order: bool,
+) {
+    match raw_strategy {
+        RAW_STRATEGY_DCT8 => {
+            idct_8x8(as_array_ref(error_coeffs, 0), as_array_mut(output, 0));
+        }
+        RAW_STRATEGY_DCT4X8 => {
+            if strict_dct_order {
+                idct_4x8_full_lj(as_array_ref(error_coeffs, 0), as_array_mut(output, 0));
+            } else {
+                idct_4x8_full(as_array_ref(error_coeffs, 0), as_array_mut(output, 0));
+            }
+        }
+        RAW_STRATEGY_DCT8X4 => {
+            if strict_dct_order {
+                idct_8x4_full_lj(as_array_ref(error_coeffs, 0), as_array_mut(output, 0));
+            } else {
+                idct_8x4_full(as_array_ref(error_coeffs, 0), as_array_mut(output, 0));
+            }
+        }
+        RAW_STRATEGY_DCT4X4 => {
+            if strict_dct_order {
+                idct_4x4_full_lj(as_array_ref(error_coeffs, 0), as_array_mut(output, 0));
+            } else {
+                idct_4x4_full(as_array_ref(error_coeffs, 0), as_array_mut(output, 0));
+            }
+        }
+        RAW_STRATEGY_AFV0 | RAW_STRATEGY_AFV1 | RAW_STRATEGY_AFV2 | RAW_STRATEGY_AFV3 => {
+            let afv_kind = (raw_strategy - RAW_STRATEGY_AFV0) as usize;
+            super::afv::inverse_afv_transform(
+                as_array_ref(error_coeffs, 0),
+                afv_kind,
+                as_array_mut(output, 0),
+            );
+        }
         RAW_STRATEGY_IDENTITY => {
             inverse_identity_transform(as_array_ref(error_coeffs, 0), as_array_mut(output, 0));
         }
         RAW_STRATEGY_DCT2X2 => {
             inverse_dct2x2_transform(as_array_ref(error_coeffs, 0), as_array_mut(output, 0));
         }
-        _ => unreachable!(
-            "unknown strategy {} in apply_idct_for_strategy",
-            raw_strategy
-        ),
+        _ => {
+            apply_multiblock_idct(raw_strategy, error_coeffs, output, strict_dct_order);
+        }
     }
 }
 
