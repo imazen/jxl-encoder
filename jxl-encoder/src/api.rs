@@ -12443,7 +12443,7 @@ where
         Ok(pool) => {
             #[cfg(all(feature = "std", feature = "__internal_recon_hook"))]
             let objective = crate::vardct::rdo_oracle::current_rdo_objective();
-            Ok(pool.install(move || {
+            Ok(crate::parallel::install_in_pool(&pool, move || {
                 // The preflight can select a private pool for an ambient
                 // request. The configured objective belongs to this encode.
                 #[cfg(all(feature = "std", feature = "__internal_recon_hook"))]

@@ -146,37 +146,33 @@ fn compute_pre_erosion_in_strips(
     pre_erosion_h: usize,
     rows_per_strip: usize,
 ) -> (Vec<f32>, usize, usize) {
-    use rayon::prelude::*;
-
     let mut out = vec![0.0_f32; pre_erosion_w * pre_erosion_h];
-    out.par_chunks_mut(pre_erosion_w * rows_per_strip)
-        .enumerate()
-        .for_each(|(strip, dst)| {
-            let begin = strip * rows_per_strip;
-            let rows = dst.len() / pre_erosion_w;
-            let end = begin + rows;
-            // See the doc comment: these two numbers are chosen so the kernel
-            // derives y_start = 4 * begin and y_end = 4 * end.
-            let (part, part_w, part_h) = jxl_simd::compute_pre_erosion(
-                xyb_y,
-                width,
-                height,
-                0,
-                4 * begin + 4,
-                width,
-                4 * end - 4,
-            );
-            // Real asserts, not `debug_assert`: the row-range addressing above
-            // is indirect, and a mis-mapping that produces EXTRA rows is
-            // silently absorbed by the `copy_from_slice` truncation below —
-            // correct output, wasted work, and no test failure. (Verified: the
-            // mutation `4 * end - 4` -> `4 * end` passes the parity test with
-            // debug asserts, because release builds compile them out.) One
-            // comparison per strip is free next to the walk it guards.
-            assert_eq!(part_w, pre_erosion_w, "strip {strip}: width");
-            assert_eq!(part_h, rows, "strip {strip}: row count");
-            dst.copy_from_slice(&part);
-        });
+    crate::parallel::parallel_chunks_mut(&mut out, pre_erosion_w * rows_per_strip, |strip, dst| {
+        let begin = strip * rows_per_strip;
+        let rows = dst.len() / pre_erosion_w;
+        let end = begin + rows;
+        // See the doc comment: these two numbers are chosen so the kernel
+        // derives y_start = 4 * begin and y_end = 4 * end.
+        let (part, part_w, part_h) = jxl_simd::compute_pre_erosion(
+            xyb_y,
+            width,
+            height,
+            0,
+            4 * begin + 4,
+            width,
+            4 * end - 4,
+        );
+        // Real asserts, not `debug_assert`: the row-range addressing above
+        // is indirect, and a mis-mapping that produces EXTRA rows is
+        // silently absorbed by the `copy_from_slice` truncation below —
+        // correct output, wasted work, and no test failure. (Verified: the
+        // mutation `4 * end - 4` -> `4 * end` passes the parity test with
+        // debug asserts, because release builds compile them out.) One
+        // comparison per strip is free next to the walk it guards.
+        assert_eq!(part_w, pre_erosion_w, "strip {strip}: width");
+        assert_eq!(part_h, rows, "strip {strip}: row count");
+        dst.copy_from_slice(&part);
+    });
 
     (out, pre_erosion_w, pre_erosion_h)
 }
@@ -304,30 +300,26 @@ fn fuzzy_erosion(
     // (`benchmarks/per_block_modulations_parallel_ab_2026-09-10.meta`).
     #[cfg(feature = "parallel")]
     {
-        use rayon::prelude::*;
         if region_h.is_multiple_of(2) && out_h > 1 && crate::parallel::effective_threads() > 1 {
-            out.par_chunks_mut(out_w)
-                .enumerate()
-                .for_each(|(oy, out_row)| {
-                    for fy in (oy * 2)..(oy * 2 + 2) {
-                        let y = fy + from_y0;
-                        let ym1 = if y >= 1 { y - 1 } else { y };
-                        let yp1 = if y + 1 < from_h { y + 1 } else { y };
-                        for fx in 0..region_w {
-                            let x = fx + from_x0;
-                            let xm1 = if x >= 1 { x - 1 } else { x };
-                            let xp1 = if x + 1 < from_w { x + 1 } else { x };
-                            let v =
-                                fuzzy_erosion_cell(from, from_w, x, xm1, xp1, y, ym1, yp1, &k_mul);
-                            let ox = fx / 2;
-                            if fx % 2 == 0 && fy % 2 == 0 {
-                                out_row[ox] = v;
-                            } else {
-                                out_row[ox] += v;
-                            }
+            crate::parallel::parallel_chunks_mut(&mut out, out_w, |oy, out_row| {
+                for fy in (oy * 2)..(oy * 2 + 2) {
+                    let y = fy + from_y0;
+                    let ym1 = if y >= 1 { y - 1 } else { y };
+                    let yp1 = if y + 1 < from_h { y + 1 } else { y };
+                    for fx in 0..region_w {
+                        let x = fx + from_x0;
+                        let xm1 = if x >= 1 { x - 1 } else { x };
+                        let xp1 = if x + 1 < from_w { x + 1 } else { x };
+                        let v = fuzzy_erosion_cell(from, from_w, x, xm1, xp1, y, ym1, yp1, &k_mul);
+                        let ox = fx / 2;
+                        if fx % 2 == 0 && fy % 2 == 0 {
+                            out_row[ox] = v;
+                        } else {
+                            out_row[ox] += v;
                         }
                     }
-                });
+                }
+            });
             return (out, out_w, out_h);
         }
     }
@@ -696,7 +688,6 @@ fn per_block_modulations(
     // of an 8-thread encode (`benchmarks/ladder_vs_cjxl_2026-09-10.meta`).
     #[cfg(feature = "parallel")]
     {
-        use rayon::prelude::*;
         /// Block rows per task. 8 block rows = 64 pixel rows, enough to amortise
         /// the task hand-off against ~64 x rect_w_blocks 8x8-window evaluations.
         const STRIP_BLOCK_ROWS: usize = 8;
@@ -705,10 +696,10 @@ fn per_block_modulations(
             && crate::parallel::effective_threads() > 1
             && aq_map.len() >= rows_touched
         {
-            aq_map[..rows_touched]
-                .par_chunks_mut(STRIP_BLOCK_ROWS * aq_map_w)
-                .enumerate()
-                .for_each(|(si, strip)| {
+            crate::parallel::parallel_chunks_mut(
+                &mut aq_map[..rows_touched],
+                STRIP_BLOCK_ROWS * aq_map_w,
+                |si, strip| {
                     jxl_simd::per_block_modulations(
                         xyb_x,
                         xyb_y,
@@ -723,7 +714,8 @@ fn per_block_modulations(
                         strip,
                         aq_map_w,
                     );
-                });
+                },
+            );
             return;
         }
     }

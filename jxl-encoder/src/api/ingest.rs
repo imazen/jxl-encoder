@@ -70,12 +70,14 @@ pub(crate) fn srgb_u8_to_linear_f32(
     // the single biggest piece of the lossy e3 CLI-vs-core wall gap.
     #[cfg(feature = "parallel")]
     {
-        use rayon::prelude::*;
         const STRIP_PX: usize = 1 << 14;
-        if num_pixels >= STRIP_PX * 4 {
-            out.par_chunks_mut(3 * STRIP_PX)
-                .zip(data.par_chunks(channels * STRIP_PX))
-                .for_each(|(o, d)| {
+        if num_pixels >= STRIP_PX * 4 && crate::parallel::effective_threads() > 1 {
+            crate::parallel::parallel_zip_chunks_mut(
+                &mut out,
+                3 * STRIP_PX,
+                data,
+                channels * STRIP_PX,
+                |_, o, d| {
                     // Per-strip check: a fired stop leaves this strip's
                     // pixels zeroed; encode_lossy propagates the error
                     // before the buffer is consumed.
@@ -87,7 +89,8 @@ pub(crate) fn srgb_u8_to_linear_f32(
                         rgb[1] = lut[px[1] as usize];
                         rgb[2] = lut[px[2] as usize];
                     }
-                });
+                },
+            );
             return out;
         }
     }

@@ -619,32 +619,28 @@ pub fn denoise_xyb(
     #[cfg(feature = "parallel")]
     {
         let orig_y_ref = &orig_y; // shared immutable borrow across all three
-        let (((), ()), ()) = rayon::join(
+        crate::parallel::parallel_join3(
             || {
-                rayon::join(
-                    || {
-                        denoise_channel(
-                            xyb_x,
-                            &orig_x,
-                            orig_y_ref,
-                            width,
-                            height,
-                            params,
-                            denoise_scale,
-                        );
-                    },
-                    || {
-                        denoise_channel(
-                            xyb_y,
-                            orig_y_ref,
-                            orig_y_ref,
-                            width,
-                            height,
-                            params,
-                            denoise_scale,
-                        );
-                    },
-                )
+                denoise_channel(
+                    xyb_x,
+                    &orig_x,
+                    orig_y_ref,
+                    width,
+                    height,
+                    params,
+                    denoise_scale,
+                );
+            },
+            || {
+                denoise_channel(
+                    xyb_y,
+                    orig_y_ref,
+                    orig_y_ref,
+                    width,
+                    height,
+                    params,
+                    denoise_scale,
+                );
             },
             || {
                 denoise_channel(

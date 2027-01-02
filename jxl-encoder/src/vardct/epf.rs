@@ -749,39 +749,27 @@ fn epf_step0_with_sigma(
 
     #[cfg(feature = "parallel")]
     {
-        use rayon::prelude::*;
         let strip_h = EPF_STRIP_H;
         let stride_out = strip_h * width;
         let [ref mut ox, ref mut oy, ref mut ob] = output;
-        // Split the three output planes into matching row chunks, then zip them
-        // so each parallel task receives one strip of each channel.
-        let chunks_x: Vec<&mut [f32]> = ox.par_chunks_mut(stride_out).collect();
-        let chunks_y: Vec<&mut [f32]> = oy.par_chunks_mut(stride_out).collect();
-        let chunks_b: Vec<&mut [f32]> = ob.par_chunks_mut(stride_out).collect();
-
-        chunks_x
-            .into_par_iter()
-            .zip(chunks_y.into_par_iter())
-            .zip(chunks_b.into_par_iter())
-            .enumerate()
-            .for_each(|(strip_idx, ((cx, cy), cb))| {
-                let py_start = strip_idx * strip_h;
-                let rows = (strip_h).min(height - py_start);
-                epf_step0_strip_with_sigma(
-                    pad_slices,
-                    inv_sigma,
-                    xsize_blocks,
-                    width,
-                    py_start,
-                    rows,
-                    in_stride,
-                    pad,
-                    cx,
-                    cy,
-                    cb,
-                    sigma_params,
-                );
-            });
+        crate::parallel::parallel_chunks3_mut(ox, oy, ob, stride_out, |strip_idx, cx, cy, cb| {
+            let py_start = strip_idx * strip_h;
+            let rows = (strip_h).min(height - py_start);
+            epf_step0_strip_with_sigma(
+                pad_slices,
+                inv_sigma,
+                xsize_blocks,
+                width,
+                py_start,
+                rows,
+                in_stride,
+                pad,
+                cx,
+                cy,
+                cb,
+                sigma_params,
+            );
+        });
     }
 
     #[cfg(not(feature = "parallel"))]
@@ -823,19 +811,14 @@ fn epf_step0_into_with_sigma(
 ) {
     #[cfg(feature = "parallel")]
     {
-        use rayon::prelude::*;
         let strip_h = EPF_STRIP_H;
         let stride_out = strip_h * width;
-        let chunks_x: Vec<&mut [f32]> = out_x.par_chunks_mut(stride_out).collect();
-        let chunks_y: Vec<&mut [f32]> = out_y.par_chunks_mut(stride_out).collect();
-        let chunks_b: Vec<&mut [f32]> = out_b.par_chunks_mut(stride_out).collect();
-
-        chunks_x
-            .into_par_iter()
-            .zip(chunks_y.into_par_iter())
-            .zip(chunks_b.into_par_iter())
-            .enumerate()
-            .for_each(|(strip_idx, ((cx, cy), cb))| {
+        crate::parallel::parallel_chunks3_mut(
+            out_x,
+            out_y,
+            out_b,
+            stride_out,
+            |strip_idx, cx, cy, cb| {
                 let py_start = strip_idx * strip_h;
                 let strip_rows = strip_h.min(rows - py_start);
                 epf_step0_strip_with_sigma(
@@ -852,7 +835,8 @@ fn epf_step0_into_with_sigma(
                     cb,
                     sigma_params,
                 );
-            });
+            },
+        );
     }
 
     #[cfg(not(feature = "parallel"))]
@@ -927,18 +911,13 @@ fn epf_simd_strip_parallel<F>(
 
     #[cfg(feature = "parallel")]
     {
-        use rayon::prelude::*;
         let strip_h = EPF_STRIP_H;
-        let out_chunks_x: Vec<&mut [f32]> = out_x.par_chunks_mut(strip_h * width).collect();
-        let out_chunks_y: Vec<&mut [f32]> = out_y.par_chunks_mut(strip_h * width).collect();
-        let out_chunks_b: Vec<&mut [f32]> = out_b.par_chunks_mut(strip_h * width).collect();
-
-        out_chunks_x
-            .into_par_iter()
-            .zip(out_chunks_y.into_par_iter())
-            .zip(out_chunks_b.into_par_iter())
-            .enumerate()
-            .for_each(|(strip_idx, ((ox, oy), ob))| {
+        crate::parallel::parallel_chunks3_mut(
+            out_x,
+            out_y,
+            out_b,
+            strip_h * width,
+            |strip_idx, ox, oy, ob| {
                 let py_start = strip_idx * strip_h;
                 let rows = strip_h.min(height - py_start);
                 // Padded input for this strip: rows [py_start, py_start + rows + 2*pad).
@@ -985,7 +964,8 @@ fn epf_simd_strip_parallel<F>(
                     sigma_scale,
                     border_sigma_mul,
                 );
-            });
+            },
+        );
     }
 
     #[cfg(not(feature = "parallel"))]
@@ -1584,15 +1564,14 @@ fn compute_block_l2_errors(
     // parallel split overhead would dominate).
     #[cfg(feature = "parallel")]
     {
-        use rayon::prelude::*;
         const STRIP_BLOCK_ROWS: usize = 16; // 128-px-tall strips
-        if ysize_blocks > STRIP_BLOCK_ROWS {
+        if ysize_blocks > STRIP_BLOCK_ROWS && crate::parallel::effective_threads() > 1 {
             let padded_width = xsize_blocks * 8;
             let mut errors = vec![0.0f32; xsize_blocks * ysize_blocks];
-            errors
-                .par_chunks_mut(STRIP_BLOCK_ROWS * xsize_blocks)
-                .enumerate()
-                .for_each(|(si, out)| {
+            crate::parallel::parallel_chunks_mut(
+                &mut errors,
+                STRIP_BLOCK_ROWS * xsize_blocks,
+                |si, out| {
                     let by0 = si * STRIP_BLOCK_ROWS;
                     let by_count = out.len() / xsize_blocks; // last strip may be short
                     let row0 = by0 * 8 * padded_width;
@@ -1615,7 +1594,8 @@ fn compute_block_l2_errors(
                         by_count,
                     );
                     out.copy_from_slice(&strip);
-                });
+                },
+            );
             return errors;
         }
     }
