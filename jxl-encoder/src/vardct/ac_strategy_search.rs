@@ -68,289 +68,9 @@ pub(super) fn avoid_entropy_of_transforms_mul(distance: f32) -> f32 {
     }
 }
 
-/// Dispatch wrapper: selects SIMD or scalar path for the entire search function.
-/// When SIMD is available, the #[arcane] wrapper runs under #[target_feature], enabling
-/// LLVM to inline estimate_entropy_with_mask → estimate_entropy_full_impl and optimize
-/// the entire search (10-30 estimate_entropy calls) under a single target_feature scope.
+/// Find the best transform for a 16×16 pixel region (2×2 group of 8×8 blocks).
 #[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
 pub(super) fn find_best_16x16_transform(
-    xyb: [&[f32]; 3],
-    stride: usize,
-    bx0: usize,
-    by0: usize,
-    cx: usize,
-    cy: usize,
-    distance: f32,
-    quant_field: &[f32],
-    xsize_blocks: usize,
-    masking: &[f32],
-    ytox: i8,
-    ytob: i8,
-    mask1x1: Option<&[f32]>,
-    mask1x1_stride: usize,
-    ac_strategy: &mut AcStrategyMap,
-    scratch: &mut EntropyEstScratch,
-    favor_single_mul: f32,
-    cache_offset: Option<(usize, usize)>,
-    profile: &EffortProfile,
-) {
-    #[cfg(target_arch = "x86_64")]
-    {
-        use archmage::SimdToken;
-        if let Some(token) = archmage::X64V3Token::summon() {
-            find_best_16x16_transform_avx2(
-                token,
-                xyb,
-                stride,
-                bx0,
-                by0,
-                cx,
-                cy,
-                distance,
-                quant_field,
-                xsize_blocks,
-                masking,
-                ytox,
-                ytob,
-                mask1x1,
-                mask1x1_stride,
-                ac_strategy,
-                scratch,
-                favor_single_mul,
-                cache_offset,
-                profile,
-            );
-            return;
-        }
-    }
-    #[cfg(target_arch = "aarch64")]
-    {
-        use archmage::SimdToken;
-        if let Some(token) = archmage::NeonToken::summon() {
-            find_best_16x16_transform_neon(
-                token,
-                xyb,
-                stride,
-                bx0,
-                by0,
-                cx,
-                cy,
-                distance,
-                quant_field,
-                xsize_blocks,
-                masking,
-                ytox,
-                ytob,
-                mask1x1,
-                mask1x1_stride,
-                ac_strategy,
-                scratch,
-                favor_single_mul,
-                cache_offset,
-                profile,
-            );
-            return;
-        }
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        use archmage::SimdToken;
-        if let Some(token) = archmage::Wasm128Token::summon() {
-            find_best_16x16_transform_wasm128(
-                token,
-                xyb,
-                stride,
-                bx0,
-                by0,
-                cx,
-                cy,
-                distance,
-                quant_field,
-                xsize_blocks,
-                masking,
-                ytox,
-                ytob,
-                mask1x1,
-                mask1x1_stride,
-                ac_strategy,
-                scratch,
-                favor_single_mul,
-                cache_offset,
-                profile,
-            );
-            return;
-        }
-    }
-    find_best_16x16_transform_impl(
-        xyb,
-        stride,
-        bx0,
-        by0,
-        cx,
-        cy,
-        distance,
-        quant_field,
-        xsize_blocks,
-        masking,
-        ytox,
-        ytob,
-        mask1x1,
-        mask1x1_stride,
-        ac_strategy,
-        scratch,
-        favor_single_mul,
-        cache_offset,
-        profile,
-    );
-}
-
-#[cfg(target_arch = "x86_64")]
-#[archmage::arcane]
-#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
-fn find_best_16x16_transform_avx2(
-    _token: archmage::X64V3Token,
-    xyb: [&[f32]; 3],
-    stride: usize,
-    bx0: usize,
-    by0: usize,
-    cx: usize,
-    cy: usize,
-    distance: f32,
-    quant_field: &[f32],
-    xsize_blocks: usize,
-    masking: &[f32],
-    ytox: i8,
-    ytob: i8,
-    mask1x1: Option<&[f32]>,
-    mask1x1_stride: usize,
-    ac_strategy: &mut AcStrategyMap,
-    scratch: &mut EntropyEstScratch,
-    favor_single_mul: f32,
-    cache_offset: Option<(usize, usize)>,
-    profile: &EffortProfile,
-) {
-    find_best_16x16_transform_impl(
-        xyb,
-        stride,
-        bx0,
-        by0,
-        cx,
-        cy,
-        distance,
-        quant_field,
-        xsize_blocks,
-        masking,
-        ytox,
-        ytob,
-        mask1x1,
-        mask1x1_stride,
-        ac_strategy,
-        scratch,
-        favor_single_mul,
-        cache_offset,
-        profile,
-    );
-}
-
-#[cfg(target_arch = "aarch64")]
-#[archmage::arcane]
-#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
-fn find_best_16x16_transform_neon(
-    _token: archmage::NeonToken,
-    xyb: [&[f32]; 3],
-    stride: usize,
-    bx0: usize,
-    by0: usize,
-    cx: usize,
-    cy: usize,
-    distance: f32,
-    quant_field: &[f32],
-    xsize_blocks: usize,
-    masking: &[f32],
-    ytox: i8,
-    ytob: i8,
-    mask1x1: Option<&[f32]>,
-    mask1x1_stride: usize,
-    ac_strategy: &mut AcStrategyMap,
-    scratch: &mut EntropyEstScratch,
-    favor_single_mul: f32,
-    cache_offset: Option<(usize, usize)>,
-    profile: &EffortProfile,
-) {
-    find_best_16x16_transform_impl(
-        xyb,
-        stride,
-        bx0,
-        by0,
-        cx,
-        cy,
-        distance,
-        quant_field,
-        xsize_blocks,
-        masking,
-        ytox,
-        ytob,
-        mask1x1,
-        mask1x1_stride,
-        ac_strategy,
-        scratch,
-        favor_single_mul,
-        cache_offset,
-        profile,
-    );
-}
-
-#[cfg(target_arch = "wasm32")]
-#[archmage::arcane]
-#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
-fn find_best_16x16_transform_wasm128(
-    _token: archmage::Wasm128Token,
-    xyb: [&[f32]; 3],
-    stride: usize,
-    bx0: usize,
-    by0: usize,
-    cx: usize,
-    cy: usize,
-    distance: f32,
-    quant_field: &[f32],
-    xsize_blocks: usize,
-    masking: &[f32],
-    ytox: i8,
-    ytob: i8,
-    mask1x1: Option<&[f32]>,
-    mask1x1_stride: usize,
-    ac_strategy: &mut AcStrategyMap,
-    scratch: &mut EntropyEstScratch,
-    favor_single_mul: f32,
-    cache_offset: Option<(usize, usize)>,
-    profile: &EffortProfile,
-) {
-    find_best_16x16_transform_impl(
-        xyb,
-        stride,
-        bx0,
-        by0,
-        cx,
-        cy,
-        distance,
-        quant_field,
-        xsize_blocks,
-        masking,
-        ytox,
-        ytob,
-        mask1x1,
-        mask1x1_stride,
-        ac_strategy,
-        scratch,
-        favor_single_mul,
-        cache_offset,
-        profile,
-    );
-}
-
-#[inline(always)]
-#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
-fn find_best_16x16_transform_impl(
     xyb: [&[f32]; 3],
     stride: usize,
     bx0: usize,
@@ -435,6 +155,21 @@ fn find_best_16x16_transform_impl(
     } else {
         COEFF_DOMAIN_CONSTANTS
     };
+    let eval_ctx = EntropyEvalCtx {
+        xyb,
+        stride,
+        distance,
+        quant_field,
+        xsize_blocks,
+        masking,
+        ytox,
+        ytob,
+        mask1x1,
+        mask1x1_stride,
+        scaled_constants,
+        channel_loss_mul: profile.entropy_mul_table.channel_loss_mul,
+        entropy_mul_table: Some(&profile.entropy_mul_table),
+    };
 
     // Evaluate four 8×8 blocks with DCT8, DCT4X8, DCT8X4, DCT4X4, IDENTITY, DCT2X2
     // Track entropy and best strategy for each block
@@ -454,25 +189,7 @@ fn find_best_16x16_transform_impl(
             // Helper macro: evaluate a single-block strategy with entropy_mul adjustment
             macro_rules! eval {
                 ($strategy:expr, $adjust:expr) => {
-                    estimate_entropy_with_mask(
-                        $strategy,
-                        xyb,
-                        stride,
-                        block_x,
-                        block_y,
-                        distance,
-                        quant_field,
-                        xsize_blocks,
-                        masking,
-                        ytox,
-                        ytob,
-                        mask1x1,
-                        mask1x1_stride,
-                        $adjust,
-                        scaled_constants,
-                        &profile.entropy_mul_table,
-                        scratch,
-                    )
+                    eval_ctx.eval($strategy, block_x, block_y, $adjust, scratch)
                 };
             }
 
@@ -570,110 +287,20 @@ fn find_best_16x16_transform_impl(
     }
 
     // Evaluate two DCT16X8 options (left column, right column)
-    let entropy_16x8_left = mul16x8
-        * estimate_entropy_with_mask(
-            RAW_STRATEGY_DCT16X8,
-            xyb,
-            stride,
-            abs_bx,
-            abs_by,
-            distance,
-            quant_field,
-            xsize_blocks,
-            masking,
-            ytox,
-            ytob,
-            mask1x1,
-            mask1x1_stride,
-            0.0,
-            scaled_constants,
-            &profile.entropy_mul_table,
-            scratch,
-        );
-    let entropy_16x8_right = mul16x8
-        * estimate_entropy_with_mask(
-            RAW_STRATEGY_DCT16X8,
-            xyb,
-            stride,
-            abs_bx + 1,
-            abs_by,
-            distance,
-            quant_field,
-            xsize_blocks,
-            masking,
-            ytox,
-            ytob,
-            mask1x1,
-            mask1x1_stride,
-            0.0,
-            scaled_constants,
-            &profile.entropy_mul_table,
-            scratch,
-        );
+    let entropy_16x8_left =
+        mul16x8 * eval_ctx.eval(RAW_STRATEGY_DCT16X8, abs_bx, abs_by, 0.0, scratch);
+    let entropy_16x8_right =
+        mul16x8 * eval_ctx.eval(RAW_STRATEGY_DCT16X8, abs_bx + 1, abs_by, 0.0, scratch);
 
     // Evaluate two DCT8X16 options (top row, bottom row)
-    let entropy_8x16_top = mul16x8
-        * estimate_entropy_with_mask(
-            RAW_STRATEGY_DCT8X16,
-            xyb,
-            stride,
-            abs_bx,
-            abs_by,
-            distance,
-            quant_field,
-            xsize_blocks,
-            masking,
-            ytox,
-            ytob,
-            mask1x1,
-            mask1x1_stride,
-            0.0,
-            scaled_constants,
-            &profile.entropy_mul_table,
-            scratch,
-        );
-    let entropy_8x16_bottom = mul16x8
-        * estimate_entropy_with_mask(
-            RAW_STRATEGY_DCT8X16,
-            xyb,
-            stride,
-            abs_bx,
-            abs_by + 1,
-            distance,
-            quant_field,
-            xsize_blocks,
-            masking,
-            ytox,
-            ytob,
-            mask1x1,
-            mask1x1_stride,
-            0.0,
-            scaled_constants,
-            &profile.entropy_mul_table,
-            scratch,
-        );
+    let entropy_8x16_top =
+        mul16x8 * eval_ctx.eval(RAW_STRATEGY_DCT8X16, abs_bx, abs_by, 0.0, scratch);
+    let entropy_8x16_bottom =
+        mul16x8 * eval_ctx.eval(RAW_STRATEGY_DCT8X16, abs_bx, abs_by + 1, 0.0, scratch);
 
     // Evaluate DCT16x16 (one transform covering the entire 2x2 region)
-    let entropy_16x16 = mul16x16
-        * estimate_entropy_with_mask(
-            RAW_STRATEGY_DCT16X16,
-            xyb,
-            stride,
-            abs_bx,
-            abs_by,
-            distance,
-            quant_field,
-            xsize_blocks,
-            masking,
-            ytox,
-            ytob,
-            mask1x1,
-            mask1x1_stride,
-            0.0,
-            scaled_constants,
-            &profile.entropy_mul_table,
-            scratch,
-        );
+    let entropy_16x16 =
+        mul16x16 * eval_ctx.eval(RAW_STRATEGY_DCT16X16, abs_bx, abs_by, 0.0, scratch);
 
     // Apply favor_single_mul to single-block costs (matches libjxl's mul8x8).
     // This makes multi-block transforms harder to select at low distances,
@@ -920,258 +547,6 @@ pub(super) fn try_merge_16x16(
     scratch: &mut EntropyEstScratch,
     profile: &EffortProfile,
 ) -> bool {
-    #[cfg(target_arch = "x86_64")]
-    {
-        use archmage::SimdToken;
-        if let Some(token) = archmage::X64V3Token::summon() {
-            return try_merge_16x16_avx2(
-                token,
-                xyb,
-                stride,
-                bx0,
-                by0,
-                cx,
-                cy,
-                distance,
-                quant_field,
-                xsize_blocks,
-                masking,
-                ytox,
-                ytob,
-                mask1x1,
-                mask1x1_stride,
-                ac_strategy,
-                scratch,
-                profile,
-            );
-        }
-    }
-    #[cfg(target_arch = "aarch64")]
-    {
-        use archmage::SimdToken;
-        if let Some(token) = archmage::NeonToken::summon() {
-            return try_merge_16x16_neon(
-                token,
-                xyb,
-                stride,
-                bx0,
-                by0,
-                cx,
-                cy,
-                distance,
-                quant_field,
-                xsize_blocks,
-                masking,
-                ytox,
-                ytob,
-                mask1x1,
-                mask1x1_stride,
-                ac_strategy,
-                scratch,
-                profile,
-            );
-        }
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        use archmage::SimdToken;
-        if let Some(token) = archmage::Wasm128Token::summon() {
-            return try_merge_16x16_wasm128(
-                token,
-                xyb,
-                stride,
-                bx0,
-                by0,
-                cx,
-                cy,
-                distance,
-                quant_field,
-                xsize_blocks,
-                masking,
-                ytox,
-                ytob,
-                mask1x1,
-                mask1x1_stride,
-                ac_strategy,
-                scratch,
-                profile,
-            );
-        }
-    }
-    try_merge_16x16_impl(
-        xyb,
-        stride,
-        bx0,
-        by0,
-        cx,
-        cy,
-        distance,
-        quant_field,
-        xsize_blocks,
-        masking,
-        ytox,
-        ytob,
-        mask1x1,
-        mask1x1_stride,
-        ac_strategy,
-        scratch,
-        profile,
-    )
-}
-
-#[cfg(target_arch = "x86_64")]
-#[archmage::arcane]
-#[allow(clippy::too_many_arguments)]
-fn try_merge_16x16_avx2(
-    _token: archmage::X64V3Token,
-    xyb: [&[f32]; 3],
-    stride: usize,
-    bx0: usize,
-    by0: usize,
-    cx: usize,
-    cy: usize,
-    distance: f32,
-    quant_field: &[f32],
-    xsize_blocks: usize,
-    masking: &[f32],
-    ytox: i8,
-    ytob: i8,
-    mask1x1: Option<&[f32]>,
-    mask1x1_stride: usize,
-    ac_strategy: &mut AcStrategyMap,
-    scratch: &mut EntropyEstScratch,
-    profile: &EffortProfile,
-) -> bool {
-    try_merge_16x16_impl(
-        xyb,
-        stride,
-        bx0,
-        by0,
-        cx,
-        cy,
-        distance,
-        quant_field,
-        xsize_blocks,
-        masking,
-        ytox,
-        ytob,
-        mask1x1,
-        mask1x1_stride,
-        ac_strategy,
-        scratch,
-        profile,
-    )
-}
-
-#[cfg(target_arch = "aarch64")]
-#[archmage::arcane]
-#[allow(clippy::too_many_arguments)]
-fn try_merge_16x16_neon(
-    _token: archmage::NeonToken,
-    xyb: [&[f32]; 3],
-    stride: usize,
-    bx0: usize,
-    by0: usize,
-    cx: usize,
-    cy: usize,
-    distance: f32,
-    quant_field: &[f32],
-    xsize_blocks: usize,
-    masking: &[f32],
-    ytox: i8,
-    ytob: i8,
-    mask1x1: Option<&[f32]>,
-    mask1x1_stride: usize,
-    ac_strategy: &mut AcStrategyMap,
-    scratch: &mut EntropyEstScratch,
-    profile: &EffortProfile,
-) -> bool {
-    try_merge_16x16_impl(
-        xyb,
-        stride,
-        bx0,
-        by0,
-        cx,
-        cy,
-        distance,
-        quant_field,
-        xsize_blocks,
-        masking,
-        ytox,
-        ytob,
-        mask1x1,
-        mask1x1_stride,
-        ac_strategy,
-        scratch,
-        profile,
-    )
-}
-
-#[cfg(target_arch = "wasm32")]
-#[archmage::arcane]
-#[allow(clippy::too_many_arguments)]
-fn try_merge_16x16_wasm128(
-    _token: archmage::Wasm128Token,
-    xyb: [&[f32]; 3],
-    stride: usize,
-    bx0: usize,
-    by0: usize,
-    cx: usize,
-    cy: usize,
-    distance: f32,
-    quant_field: &[f32],
-    xsize_blocks: usize,
-    masking: &[f32],
-    ytox: i8,
-    ytob: i8,
-    mask1x1: Option<&[f32]>,
-    mask1x1_stride: usize,
-    ac_strategy: &mut AcStrategyMap,
-    scratch: &mut EntropyEstScratch,
-    profile: &EffortProfile,
-) -> bool {
-    try_merge_16x16_impl(
-        xyb,
-        stride,
-        bx0,
-        by0,
-        cx,
-        cy,
-        distance,
-        quant_field,
-        xsize_blocks,
-        masking,
-        ytox,
-        ytob,
-        mask1x1,
-        mask1x1_stride,
-        ac_strategy,
-        scratch,
-        profile,
-    )
-}
-
-#[inline(always)]
-#[allow(clippy::too_many_arguments)]
-fn try_merge_16x16_impl(
-    xyb: [&[f32]; 3],
-    stride: usize,
-    bx0: usize,
-    by0: usize,
-    cx: usize,
-    cy: usize,
-    distance: f32,
-    quant_field: &[f32],
-    xsize_blocks: usize,
-    masking: &[f32],
-    ytox: i8,
-    ytob: i8,
-    mask1x1: Option<&[f32]>,
-    mask1x1_stride: usize,
-    ac_strategy: &mut AcStrategyMap,
-    scratch: &mut EntropyEstScratch,
-    profile: &EffortProfile,
-) -> bool {
     let use_pixel_domain = mask1x1.is_some();
     // Pre-compute scaled constants once (was recomputed per estimate_entropy call)
     let scaled_constants = if use_pixel_domain {
@@ -1185,6 +560,21 @@ fn try_merge_16x16_impl(
         )
     } else {
         COEFF_DOMAIN_CONSTANTS
+    };
+    let eval_ctx = EntropyEvalCtx {
+        xyb,
+        stride,
+        distance,
+        quant_field,
+        xsize_blocks,
+        masking,
+        ytox,
+        ytob,
+        mask1x1,
+        mask1x1_stride,
+        scaled_constants,
+        channel_loss_mul: profile.entropy_mul_table.channel_loss_mul,
+        entropy_mul_table: Some(&profile.entropy_mul_table),
     };
 
     let (mul16x8, mul16x16) = if use_pixel_domain {
@@ -1230,121 +620,27 @@ fn try_merge_16x16_impl(
     // (DCT16X16) is always evaluated when we reach here because the
     // outer-only gate already refused if any transform crosses the OUTER
     // box (libjxl `:725-732` parity).
-    let entropy_16x16 = mul16x16
-        * estimate_entropy_with_mask(
-            RAW_STRATEGY_DCT16X16,
-            xyb,
-            stride,
-            abs_bx,
-            abs_by,
-            distance,
-            quant_field,
-            xsize_blocks,
-            masking,
-            ytox,
-            ytob,
-            mask1x1,
-            mask1x1_stride,
-            0.0,
-            scaled_constants,
-            &profile.entropy_mul_table,
-            scratch,
-        );
+    let entropy_16x16 =
+        mul16x16 * eval_ctx.eval(RAW_STRATEGY_DCT16X16, abs_bx, abs_by, 0.0, scratch);
 
     let entropy_16x8_left = if allow_jxk {
-        mul16x8
-            * estimate_entropy_with_mask(
-                RAW_STRATEGY_DCT16X8,
-                xyb,
-                stride,
-                abs_bx,
-                abs_by,
-                distance,
-                quant_field,
-                xsize_blocks,
-                masking,
-                ytox,
-                ytob,
-                mask1x1,
-                mask1x1_stride,
-                0.0,
-                scaled_constants,
-                &profile.entropy_mul_table,
-                scratch,
-            )
+        mul16x8 * eval_ctx.eval(RAW_STRATEGY_DCT16X8, abs_bx, abs_by, 0.0, scratch)
     } else {
         f32::INFINITY
     };
     let entropy_16x8_right = if allow_jxk {
-        mul16x8
-            * estimate_entropy_with_mask(
-                RAW_STRATEGY_DCT16X8,
-                xyb,
-                stride,
-                abs_bx + 1,
-                abs_by,
-                distance,
-                quant_field,
-                xsize_blocks,
-                masking,
-                ytox,
-                ytob,
-                mask1x1,
-                mask1x1_stride,
-                0.0,
-                scaled_constants,
-                &profile.entropy_mul_table,
-                scratch,
-            )
+        mul16x8 * eval_ctx.eval(RAW_STRATEGY_DCT16X8, abs_bx + 1, abs_by, 0.0, scratch)
     } else {
         f32::INFINITY
     };
 
     let entropy_8x16_top = if allow_kxj {
-        mul16x8
-            * estimate_entropy_with_mask(
-                RAW_STRATEGY_DCT8X16,
-                xyb,
-                stride,
-                abs_bx,
-                abs_by,
-                distance,
-                quant_field,
-                xsize_blocks,
-                masking,
-                ytox,
-                ytob,
-                mask1x1,
-                mask1x1_stride,
-                0.0,
-                scaled_constants,
-                &profile.entropy_mul_table,
-                scratch,
-            )
+        mul16x8 * eval_ctx.eval(RAW_STRATEGY_DCT8X16, abs_bx, abs_by, 0.0, scratch)
     } else {
         f32::INFINITY
     };
     let entropy_8x16_bottom = if allow_kxj {
-        mul16x8
-            * estimate_entropy_with_mask(
-                RAW_STRATEGY_DCT8X16,
-                xyb,
-                stride,
-                abs_bx,
-                abs_by + 1,
-                distance,
-                quant_field,
-                xsize_blocks,
-                masking,
-                ytox,
-                ytob,
-                mask1x1,
-                mask1x1_stride,
-                0.0,
-                scaled_constants,
-                &profile.entropy_mul_table,
-                scratch,
-            )
+        mul16x8 * eval_ctx.eval(RAW_STRATEGY_DCT8X16, abs_bx, abs_by + 1, 0.0, scratch)
     } else {
         f32::INFINITY
     };
@@ -1475,258 +771,6 @@ pub(super) fn try_merge_32x32(
     scratch: &mut EntropyEstScratch,
     profile: &EffortProfile,
 ) -> bool {
-    #[cfg(target_arch = "x86_64")]
-    {
-        use archmage::SimdToken;
-        if let Some(token) = archmage::X64V3Token::summon() {
-            return try_merge_32x32_avx2(
-                token,
-                xyb,
-                stride,
-                bx0,
-                by0,
-                cx,
-                cy,
-                distance,
-                quant_field,
-                xsize_blocks,
-                masking,
-                ytox,
-                ytob,
-                mask1x1,
-                mask1x1_stride,
-                ac_strategy,
-                scratch,
-                profile,
-            );
-        }
-    }
-    #[cfg(target_arch = "aarch64")]
-    {
-        use archmage::SimdToken;
-        if let Some(token) = archmage::NeonToken::summon() {
-            return try_merge_32x32_neon(
-                token,
-                xyb,
-                stride,
-                bx0,
-                by0,
-                cx,
-                cy,
-                distance,
-                quant_field,
-                xsize_blocks,
-                masking,
-                ytox,
-                ytob,
-                mask1x1,
-                mask1x1_stride,
-                ac_strategy,
-                scratch,
-                profile,
-            );
-        }
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        use archmage::SimdToken;
-        if let Some(token) = archmage::Wasm128Token::summon() {
-            return try_merge_32x32_wasm128(
-                token,
-                xyb,
-                stride,
-                bx0,
-                by0,
-                cx,
-                cy,
-                distance,
-                quant_field,
-                xsize_blocks,
-                masking,
-                ytox,
-                ytob,
-                mask1x1,
-                mask1x1_stride,
-                ac_strategy,
-                scratch,
-                profile,
-            );
-        }
-    }
-    try_merge_32x32_impl(
-        xyb,
-        stride,
-        bx0,
-        by0,
-        cx,
-        cy,
-        distance,
-        quant_field,
-        xsize_blocks,
-        masking,
-        ytox,
-        ytob,
-        mask1x1,
-        mask1x1_stride,
-        ac_strategy,
-        scratch,
-        profile,
-    )
-}
-
-#[cfg(target_arch = "x86_64")]
-#[archmage::arcane]
-#[allow(clippy::too_many_arguments)]
-fn try_merge_32x32_avx2(
-    _token: archmage::X64V3Token,
-    xyb: [&[f32]; 3],
-    stride: usize,
-    bx0: usize,
-    by0: usize,
-    cx: usize,
-    cy: usize,
-    distance: f32,
-    quant_field: &[f32],
-    xsize_blocks: usize,
-    masking: &[f32],
-    ytox: i8,
-    ytob: i8,
-    mask1x1: Option<&[f32]>,
-    mask1x1_stride: usize,
-    ac_strategy: &mut AcStrategyMap,
-    scratch: &mut EntropyEstScratch,
-    profile: &EffortProfile,
-) -> bool {
-    try_merge_32x32_impl(
-        xyb,
-        stride,
-        bx0,
-        by0,
-        cx,
-        cy,
-        distance,
-        quant_field,
-        xsize_blocks,
-        masking,
-        ytox,
-        ytob,
-        mask1x1,
-        mask1x1_stride,
-        ac_strategy,
-        scratch,
-        profile,
-    )
-}
-
-#[cfg(target_arch = "aarch64")]
-#[archmage::arcane]
-#[allow(clippy::too_many_arguments)]
-fn try_merge_32x32_neon(
-    _token: archmage::NeonToken,
-    xyb: [&[f32]; 3],
-    stride: usize,
-    bx0: usize,
-    by0: usize,
-    cx: usize,
-    cy: usize,
-    distance: f32,
-    quant_field: &[f32],
-    xsize_blocks: usize,
-    masking: &[f32],
-    ytox: i8,
-    ytob: i8,
-    mask1x1: Option<&[f32]>,
-    mask1x1_stride: usize,
-    ac_strategy: &mut AcStrategyMap,
-    scratch: &mut EntropyEstScratch,
-    profile: &EffortProfile,
-) -> bool {
-    try_merge_32x32_impl(
-        xyb,
-        stride,
-        bx0,
-        by0,
-        cx,
-        cy,
-        distance,
-        quant_field,
-        xsize_blocks,
-        masking,
-        ytox,
-        ytob,
-        mask1x1,
-        mask1x1_stride,
-        ac_strategy,
-        scratch,
-        profile,
-    )
-}
-
-#[cfg(target_arch = "wasm32")]
-#[archmage::arcane]
-#[allow(clippy::too_many_arguments)]
-fn try_merge_32x32_wasm128(
-    _token: archmage::Wasm128Token,
-    xyb: [&[f32]; 3],
-    stride: usize,
-    bx0: usize,
-    by0: usize,
-    cx: usize,
-    cy: usize,
-    distance: f32,
-    quant_field: &[f32],
-    xsize_blocks: usize,
-    masking: &[f32],
-    ytox: i8,
-    ytob: i8,
-    mask1x1: Option<&[f32]>,
-    mask1x1_stride: usize,
-    ac_strategy: &mut AcStrategyMap,
-    scratch: &mut EntropyEstScratch,
-    profile: &EffortProfile,
-) -> bool {
-    try_merge_32x32_impl(
-        xyb,
-        stride,
-        bx0,
-        by0,
-        cx,
-        cy,
-        distance,
-        quant_field,
-        xsize_blocks,
-        masking,
-        ytox,
-        ytob,
-        mask1x1,
-        mask1x1_stride,
-        ac_strategy,
-        scratch,
-        profile,
-    )
-}
-
-#[inline(always)]
-#[allow(clippy::too_many_arguments)]
-fn try_merge_32x32_impl(
-    xyb: [&[f32]; 3],
-    stride: usize,
-    bx0: usize,
-    by0: usize,
-    cx: usize,
-    cy: usize,
-    distance: f32,
-    quant_field: &[f32],
-    xsize_blocks: usize,
-    masking: &[f32],
-    ytox: i8,
-    ytob: i8,
-    mask1x1: Option<&[f32]>,
-    mask1x1_stride: usize,
-    ac_strategy: &mut AcStrategyMap,
-    scratch: &mut EntropyEstScratch,
-    profile: &EffortProfile,
-) -> bool {
     let use_pixel_domain = mask1x1.is_some();
     // Pre-compute scaled constants once (was recomputed per estimate_entropy call)
     let scaled_constants = if use_pixel_domain {
@@ -1740,6 +784,21 @@ fn try_merge_32x32_impl(
         )
     } else {
         COEFF_DOMAIN_CONSTANTS
+    };
+    let eval_ctx = EntropyEvalCtx {
+        xyb,
+        stride,
+        distance,
+        quant_field,
+        xsize_blocks,
+        masking,
+        ytox,
+        ytob,
+        mask1x1,
+        mask1x1_stride,
+        scaled_constants,
+        channel_loss_mul: profile.entropy_mul_table.channel_loss_mul,
+        entropy_mul_table: Some(&profile.entropy_mul_table),
     };
 
     let (mul32x32, mul32x16) = if use_pixel_domain {
@@ -1788,119 +847,25 @@ fn try_merge_32x32_impl(
     // Evaluate 5 large transform candidates. JXJ (DCT32X32) is always
     // evaluated when we reach here because the outer-only gate already
     // refused if any transform crosses the OUTER box.
-    let entropy_32x32 = mul32x32
-        * estimate_entropy_with_mask(
-            RAW_STRATEGY_DCT32X32,
-            xyb,
-            stride,
-            abs_bx,
-            abs_by,
-            distance,
-            quant_field,
-            xsize_blocks,
-            masking,
-            ytox,
-            ytob,
-            mask1x1,
-            mask1x1_stride,
-            0.0,
-            scaled_constants,
-            &profile.entropy_mul_table,
-            scratch,
-        );
+    let entropy_32x32 =
+        mul32x32 * eval_ctx.eval(RAW_STRATEGY_DCT32X32, abs_bx, abs_by, 0.0, scratch);
     let entropy_32x16_0 = if allow_jxn {
-        mul32x16
-            * estimate_entropy_with_mask(
-                RAW_STRATEGY_DCT32X16,
-                xyb,
-                stride,
-                abs_bx,
-                abs_by,
-                distance,
-                quant_field,
-                xsize_blocks,
-                masking,
-                ytox,
-                ytob,
-                mask1x1,
-                mask1x1_stride,
-                0.0,
-                scaled_constants,
-                &profile.entropy_mul_table,
-                scratch,
-            )
+        mul32x16 * eval_ctx.eval(RAW_STRATEGY_DCT32X16, abs_bx, abs_by, 0.0, scratch)
     } else {
         f32::INFINITY
     };
     let entropy_32x16_1 = if allow_jxn {
-        mul32x16
-            * estimate_entropy_with_mask(
-                RAW_STRATEGY_DCT32X16,
-                xyb,
-                stride,
-                abs_bx + 2,
-                abs_by,
-                distance,
-                quant_field,
-                xsize_blocks,
-                masking,
-                ytox,
-                ytob,
-                mask1x1,
-                mask1x1_stride,
-                0.0,
-                scaled_constants,
-                &profile.entropy_mul_table,
-                scratch,
-            )
+        mul32x16 * eval_ctx.eval(RAW_STRATEGY_DCT32X16, abs_bx + 2, abs_by, 0.0, scratch)
     } else {
         f32::INFINITY
     };
     let entropy_16x32_0 = if allow_nxj {
-        mul32x16
-            * estimate_entropy_with_mask(
-                RAW_STRATEGY_DCT16X32,
-                xyb,
-                stride,
-                abs_bx,
-                abs_by,
-                distance,
-                quant_field,
-                xsize_blocks,
-                masking,
-                ytox,
-                ytob,
-                mask1x1,
-                mask1x1_stride,
-                0.0,
-                scaled_constants,
-                &profile.entropy_mul_table,
-                scratch,
-            )
+        mul32x16 * eval_ctx.eval(RAW_STRATEGY_DCT16X32, abs_bx, abs_by, 0.0, scratch)
     } else {
         f32::INFINITY
     };
     let entropy_16x32_1 = if allow_nxj {
-        mul32x16
-            * estimate_entropy_with_mask(
-                RAW_STRATEGY_DCT16X32,
-                xyb,
-                stride,
-                abs_bx,
-                abs_by + 2,
-                distance,
-                quant_field,
-                xsize_blocks,
-                masking,
-                ytox,
-                ytob,
-                mask1x1,
-                mask1x1_stride,
-                0.0,
-                scaled_constants,
-                &profile.entropy_mul_table,
-                scratch,
-            )
+        mul32x16 * eval_ctx.eval(RAW_STRATEGY_DCT16X32, abs_bx, abs_by + 2, 0.0, scratch)
     } else {
         f32::INFINITY
     };
@@ -1931,50 +896,14 @@ fn try_merge_32x32_impl(
         let mut e_8x32 = [f32::INFINITY; 4];
         if allow_jxn {
             for i in 0..4 {
-                e_32x8[i] = mul32x8
-                    * estimate_entropy_with_mask(
-                        RAW_STRATEGY_DCT32X8,
-                        xyb,
-                        stride,
-                        abs_bx + i,
-                        abs_by,
-                        distance,
-                        quant_field,
-                        xsize_blocks,
-                        masking,
-                        ytox,
-                        ytob,
-                        mask1x1,
-                        mask1x1_stride,
-                        0.0,
-                        scaled_constants,
-                        &profile.entropy_mul_table,
-                        scratch,
-                    );
+                e_32x8[i] =
+                    mul32x8 * eval_ctx.eval(RAW_STRATEGY_DCT32X8, abs_bx + i, abs_by, 0.0, scratch);
             }
         }
         if allow_nxj {
             for i in 0..4 {
-                e_8x32[i] = mul32x8
-                    * estimate_entropy_with_mask(
-                        RAW_STRATEGY_DCT8X32,
-                        xyb,
-                        stride,
-                        abs_bx,
-                        abs_by + i,
-                        distance,
-                        quant_field,
-                        xsize_blocks,
-                        masking,
-                        ytox,
-                        ytob,
-                        mask1x1,
-                        mask1x1_stride,
-                        0.0,
-                        scaled_constants,
-                        &profile.entropy_mul_table,
-                        scratch,
-                    );
+                e_8x32[i] =
+                    mul32x8 * eval_ctx.eval(RAW_STRATEGY_DCT8X32, abs_bx, abs_by + i, 0.0, scratch);
             }
         }
         let pick_half = |sub: f32,
@@ -2268,285 +1197,6 @@ pub(super) fn find_best_32x32_transform(
     cache_offset: Option<(usize, usize)>,
     profile: &EffortProfile,
 ) -> bool {
-    #[cfg(target_arch = "x86_64")]
-    {
-        use archmage::SimdToken;
-        if let Some(token) = archmage::X64V3Token::summon() {
-            return find_best_32x32_transform_avx2(
-                token,
-                xyb,
-                stride,
-                bx0,
-                by0,
-                cx,
-                cy,
-                distance,
-                quant_field,
-                xsize_blocks,
-                masking,
-                ytox,
-                ytob,
-                mask1x1,
-                mask1x1_stride,
-                ac_strategy,
-                scratch,
-                cache_offset,
-                profile,
-            );
-        }
-    }
-    #[cfg(target_arch = "aarch64")]
-    {
-        use archmage::SimdToken;
-        if let Some(token) = archmage::NeonToken::summon() {
-            return find_best_32x32_transform_neon(
-                token,
-                xyb,
-                stride,
-                bx0,
-                by0,
-                cx,
-                cy,
-                distance,
-                quant_field,
-                xsize_blocks,
-                masking,
-                ytox,
-                ytob,
-                mask1x1,
-                mask1x1_stride,
-                ac_strategy,
-                scratch,
-                cache_offset,
-                profile,
-            );
-        }
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        use archmage::SimdToken;
-        if let Some(token) = archmage::Wasm128Token::summon() {
-            return find_best_32x32_transform_wasm128(
-                token,
-                xyb,
-                stride,
-                bx0,
-                by0,
-                cx,
-                cy,
-                distance,
-                quant_field,
-                xsize_blocks,
-                masking,
-                ytox,
-                ytob,
-                mask1x1,
-                mask1x1_stride,
-                ac_strategy,
-                scratch,
-                cache_offset,
-                profile,
-            );
-        }
-    }
-    find_best_32x32_transform_impl(
-        xyb,
-        stride,
-        bx0,
-        by0,
-        cx,
-        cy,
-        distance,
-        quant_field,
-        xsize_blocks,
-        masking,
-        ytox,
-        ytob,
-        mask1x1,
-        mask1x1_stride,
-        ac_strategy,
-        scratch,
-        cache_offset,
-        profile,
-    )
-}
-
-#[cfg(target_arch = "x86_64")]
-#[archmage::arcane]
-#[allow(
-    clippy::too_many_arguments,
-    clippy::needless_range_loop,
-    unreachable_code
-)]
-fn find_best_32x32_transform_avx2(
-    _token: archmage::X64V3Token,
-    xyb: [&[f32]; 3],
-    stride: usize,
-    bx0: usize,
-    by0: usize,
-    cx: usize,
-    cy: usize,
-    distance: f32,
-    quant_field: &[f32],
-    xsize_blocks: usize,
-    masking: &[f32],
-    ytox: i8,
-    ytob: i8,
-    mask1x1: Option<&[f32]>,
-    mask1x1_stride: usize,
-    ac_strategy: &mut AcStrategyMap,
-    scratch: &mut EntropyEstScratch,
-    cache_offset: Option<(usize, usize)>,
-    profile: &EffortProfile,
-) -> bool {
-    find_best_32x32_transform_impl(
-        xyb,
-        stride,
-        bx0,
-        by0,
-        cx,
-        cy,
-        distance,
-        quant_field,
-        xsize_blocks,
-        masking,
-        ytox,
-        ytob,
-        mask1x1,
-        mask1x1_stride,
-        ac_strategy,
-        scratch,
-        cache_offset,
-        profile,
-    )
-}
-
-#[cfg(target_arch = "aarch64")]
-#[archmage::arcane]
-#[allow(
-    clippy::too_many_arguments,
-    clippy::needless_range_loop,
-    unreachable_code
-)]
-fn find_best_32x32_transform_neon(
-    _token: archmage::NeonToken,
-    xyb: [&[f32]; 3],
-    stride: usize,
-    bx0: usize,
-    by0: usize,
-    cx: usize,
-    cy: usize,
-    distance: f32,
-    quant_field: &[f32],
-    xsize_blocks: usize,
-    masking: &[f32],
-    ytox: i8,
-    ytob: i8,
-    mask1x1: Option<&[f32]>,
-    mask1x1_stride: usize,
-    ac_strategy: &mut AcStrategyMap,
-    scratch: &mut EntropyEstScratch,
-    cache_offset: Option<(usize, usize)>,
-    profile: &EffortProfile,
-) -> bool {
-    find_best_32x32_transform_impl(
-        xyb,
-        stride,
-        bx0,
-        by0,
-        cx,
-        cy,
-        distance,
-        quant_field,
-        xsize_blocks,
-        masking,
-        ytox,
-        ytob,
-        mask1x1,
-        mask1x1_stride,
-        ac_strategy,
-        scratch,
-        cache_offset,
-        profile,
-    )
-}
-
-#[cfg(target_arch = "wasm32")]
-#[archmage::arcane]
-#[allow(
-    clippy::too_many_arguments,
-    clippy::needless_range_loop,
-    unreachable_code
-)]
-fn find_best_32x32_transform_wasm128(
-    _token: archmage::Wasm128Token,
-    xyb: [&[f32]; 3],
-    stride: usize,
-    bx0: usize,
-    by0: usize,
-    cx: usize,
-    cy: usize,
-    distance: f32,
-    quant_field: &[f32],
-    xsize_blocks: usize,
-    masking: &[f32],
-    ytox: i8,
-    ytob: i8,
-    mask1x1: Option<&[f32]>,
-    mask1x1_stride: usize,
-    ac_strategy: &mut AcStrategyMap,
-    scratch: &mut EntropyEstScratch,
-    cache_offset: Option<(usize, usize)>,
-    profile: &EffortProfile,
-) -> bool {
-    find_best_32x32_transform_impl(
-        xyb,
-        stride,
-        bx0,
-        by0,
-        cx,
-        cy,
-        distance,
-        quant_field,
-        xsize_blocks,
-        masking,
-        ytox,
-        ytob,
-        mask1x1,
-        mask1x1_stride,
-        ac_strategy,
-        scratch,
-        cache_offset,
-        profile,
-    )
-}
-
-#[inline(always)]
-#[allow(
-    clippy::too_many_arguments,
-    clippy::needless_range_loop,
-    unreachable_code
-)]
-fn find_best_32x32_transform_impl(
-    xyb: [&[f32]; 3],
-    stride: usize,
-    bx0: usize,
-    by0: usize,
-    cx: usize,
-    cy: usize,
-    distance: f32,
-    quant_field: &[f32],
-    xsize_blocks: usize,
-    masking: &[f32],
-    ytox: i8,
-    ytob: i8,
-    mask1x1: Option<&[f32]>,
-    mask1x1_stride: usize,
-    ac_strategy: &mut AcStrategyMap,
-    scratch: &mut EntropyEstScratch,
-    cache_offset: Option<(usize, usize)>,
-    profile: &EffortProfile,
-) -> bool {
     // libjxl evaluates all strategies at all distances — no distance gates.
     // The cost model (EstimateEntropy with pixel-domain loss) naturally avoids
     // large transforms when they're not beneficial.
@@ -2567,6 +1217,21 @@ fn find_best_32x32_transform_impl(
     } else {
         COEFF_DOMAIN_CONSTANTS
     };
+    let eval_ctx = EntropyEvalCtx {
+        xyb,
+        stride,
+        distance,
+        quant_field,
+        xsize_blocks,
+        masking,
+        ytox,
+        ytob,
+        mask1x1,
+        mask1x1_stride,
+        scaled_constants,
+        channel_loss_mul: profile.entropy_mul_table.channel_loss_mul,
+        entropy_mul_table: Some(&profile.entropy_mul_table),
+    };
     let (mul32x32, mul32x16) = if use_pixel_domain {
         (1.0_f32, 1.0_f32)
     } else {
@@ -2586,111 +1251,21 @@ fn find_best_32x32_transform_impl(
     let abs_by = by0 + cy;
 
     // Evaluate DCT32x32 cost
-    let entropy_32x32 = mul32x32
-        * estimate_entropy_with_mask(
-            RAW_STRATEGY_DCT32X32,
-            xyb,
-            stride,
-            abs_bx,
-            abs_by,
-            distance,
-            quant_field,
-            xsize_blocks,
-            masking,
-            ytox,
-            ytob,
-            mask1x1,
-            mask1x1_stride,
-            0.0,
-            scaled_constants,
-            &profile.entropy_mul_table,
-            scratch,
-        );
+    let entropy_32x32 =
+        mul32x32 * eval_ctx.eval(RAW_STRATEGY_DCT32X32, abs_bx, abs_by, 0.0, scratch);
 
     // Evaluate DCT32x16 costs (two transforms: at (0,0) and (0,2))
     // DCT32x16 covers 4 rows × 2 cols of 8x8 blocks
-    let entropy_32x16_0 = mul32x16
-        * estimate_entropy_with_mask(
-            RAW_STRATEGY_DCT32X16,
-            xyb,
-            stride,
-            abs_bx,
-            abs_by,
-            distance,
-            quant_field,
-            xsize_blocks,
-            masking,
-            ytox,
-            ytob,
-            mask1x1,
-            mask1x1_stride,
-            0.0,
-            scaled_constants,
-            &profile.entropy_mul_table,
-            scratch,
-        );
-    let entropy_32x16_1 = mul32x16
-        * estimate_entropy_with_mask(
-            RAW_STRATEGY_DCT32X16,
-            xyb,
-            stride,
-            abs_bx + 2,
-            abs_by,
-            distance,
-            quant_field,
-            xsize_blocks,
-            masking,
-            ytox,
-            ytob,
-            mask1x1,
-            mask1x1_stride,
-            0.0,
-            scaled_constants,
-            &profile.entropy_mul_table,
-            scratch,
-        );
+    let entropy_32x16_0 =
+        mul32x16 * eval_ctx.eval(RAW_STRATEGY_DCT32X16, abs_bx, abs_by, 0.0, scratch);
+    let entropy_32x16_1 =
+        mul32x16 * eval_ctx.eval(RAW_STRATEGY_DCT32X16, abs_bx + 2, abs_by, 0.0, scratch);
     // Evaluate DCT16x32 costs (two transforms: at (0,0) and (2,0))
     // DCT16x32 covers 2 rows × 4 cols of 8x8 blocks
-    let entropy_16x32_0 = mul32x16
-        * estimate_entropy_with_mask(
-            RAW_STRATEGY_DCT16X32,
-            xyb,
-            stride,
-            abs_bx,
-            abs_by,
-            distance,
-            quant_field,
-            xsize_blocks,
-            masking,
-            ytox,
-            ytob,
-            mask1x1,
-            mask1x1_stride,
-            0.0,
-            scaled_constants,
-            &profile.entropy_mul_table,
-            scratch,
-        );
-    let entropy_16x32_1 = mul32x16
-        * estimate_entropy_with_mask(
-            RAW_STRATEGY_DCT16X32,
-            xyb,
-            stride,
-            abs_bx,
-            abs_by + 2,
-            distance,
-            quant_field,
-            xsize_blocks,
-            masking,
-            ytox,
-            ytob,
-            mask1x1,
-            mask1x1_stride,
-            0.0,
-            scaled_constants,
-            &profile.entropy_mul_table,
-            scratch,
-        );
+    let entropy_16x32_0 =
+        mul32x16 * eval_ctx.eval(RAW_STRATEGY_DCT16X32, abs_bx, abs_by, 0.0, scratch);
+    let entropy_16x32_1 =
+        mul32x16 * eval_ctx.eval(RAW_STRATEGY_DCT16X32, abs_bx, abs_by + 2, 0.0, scratch);
     // Run four 16x16 evaluations (each covers 2×2 blocks).
     // When caching, pass sub-offsets so find_best_16x16_transform stores costs
     // in scratch.entropy_estimate for us to read back (avoiding re-evaluation).
@@ -2799,25 +1374,7 @@ fn find_best_32x32_transform_impl(
                     _ => 0.0,
                 };
 
-                let e = estimate_entropy_with_mask(
-                    sub_raw,
-                    xyb,
-                    stride,
-                    abs_bx + ix,
-                    abs_by + iy,
-                    distance,
-                    quant_field,
-                    xsize_blocks,
-                    masking,
-                    ytox,
-                    ytob,
-                    mask1x1,
-                    mask1x1_stride,
-                    adjust,
-                    scaled_constants,
-                    &profile.entropy_mul_table,
-                    scratch,
-                );
+                let e = eval_ctx.eval(sub_raw, abs_bx + ix, abs_by + iy, adjust, scratch);
                 let cost = base + mul * e;
                 sub_cell[iy][ix] = cost;
                 quadrant_cost[iy / 2][ix / 2] += cost;
@@ -2997,46 +1554,10 @@ fn find_best_32x32_transform_impl(
         let mut e_32x8 = [0.0f32; 4];
         let mut e_8x32 = [0.0f32; 4];
         for i in 0..4 {
-            e_32x8[i] = mul32x8
-                * estimate_entropy_with_mask(
-                    RAW_STRATEGY_DCT32X8,
-                    xyb,
-                    stride,
-                    abs_bx + i,
-                    abs_by,
-                    distance,
-                    quant_field,
-                    xsize_blocks,
-                    masking,
-                    ytox,
-                    ytob,
-                    mask1x1,
-                    mask1x1_stride,
-                    0.0,
-                    scaled_constants,
-                    &profile.entropy_mul_table,
-                    scratch,
-                );
-            e_8x32[i] = mul32x8
-                * estimate_entropy_with_mask(
-                    RAW_STRATEGY_DCT8X32,
-                    xyb,
-                    stride,
-                    abs_bx,
-                    abs_by + i,
-                    distance,
-                    quant_field,
-                    xsize_blocks,
-                    masking,
-                    ytox,
-                    ytob,
-                    mask1x1,
-                    mask1x1_stride,
-                    0.0,
-                    scaled_constants,
-                    &profile.entropy_mul_table,
-                    scratch,
-                );
+            e_32x8[i] =
+                mul32x8 * eval_ctx.eval(RAW_STRATEGY_DCT32X8, abs_bx + i, abs_by, 0.0, scratch);
+            e_8x32[i] =
+                mul32x8 * eval_ctx.eval(RAW_STRATEGY_DCT8X32, abs_bx, abs_by + i, 0.0, scratch);
         }
 
         // Half choices: 0=sub, 1=32x16/16x32, 2=both strips, 3=strip0+sub1, 4=sub0+strip1
@@ -3381,261 +1902,6 @@ pub(super) fn find_best_64x64_transform(
     scratch: &mut EntropyEstScratch,
     profile: &EffortProfile,
 ) {
-    #[cfg(target_arch = "x86_64")]
-    {
-        use archmage::SimdToken;
-        if let Some(token) = archmage::X64V3Token::summon() {
-            find_best_64x64_transform_avx2(
-                token,
-                xyb,
-                stride,
-                bx0,
-                by0,
-                cx,
-                cy,
-                distance,
-                quant_field,
-                xsize_blocks,
-                masking,
-                ytox,
-                ytob,
-                mask1x1,
-                mask1x1_stride,
-                ac_strategy,
-                scratch,
-                profile,
-            );
-            return;
-        }
-    }
-    #[cfg(target_arch = "aarch64")]
-    {
-        use archmage::SimdToken;
-        if let Some(token) = archmage::NeonToken::summon() {
-            find_best_64x64_transform_neon(
-                token,
-                xyb,
-                stride,
-                bx0,
-                by0,
-                cx,
-                cy,
-                distance,
-                quant_field,
-                xsize_blocks,
-                masking,
-                ytox,
-                ytob,
-                mask1x1,
-                mask1x1_stride,
-                ac_strategy,
-                scratch,
-                profile,
-            );
-            return;
-        }
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        use archmage::SimdToken;
-        if let Some(token) = archmage::Wasm128Token::summon() {
-            find_best_64x64_transform_wasm128(
-                token,
-                xyb,
-                stride,
-                bx0,
-                by0,
-                cx,
-                cy,
-                distance,
-                quant_field,
-                xsize_blocks,
-                masking,
-                ytox,
-                ytob,
-                mask1x1,
-                mask1x1_stride,
-                ac_strategy,
-                scratch,
-                profile,
-            );
-            return;
-        }
-    }
-    find_best_64x64_transform_impl(
-        xyb,
-        stride,
-        bx0,
-        by0,
-        cx,
-        cy,
-        distance,
-        quant_field,
-        xsize_blocks,
-        masking,
-        ytox,
-        ytob,
-        mask1x1,
-        mask1x1_stride,
-        ac_strategy,
-        scratch,
-        profile,
-    );
-}
-
-#[cfg(target_arch = "x86_64")]
-#[archmage::arcane]
-#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
-fn find_best_64x64_transform_avx2(
-    _token: archmage::X64V3Token,
-    xyb: [&[f32]; 3],
-    stride: usize,
-    bx0: usize,
-    by0: usize,
-    cx: usize,
-    cy: usize,
-    distance: f32,
-    quant_field: &[f32],
-    xsize_blocks: usize,
-    masking: &[f32],
-    ytox: i8,
-    ytob: i8,
-    mask1x1: Option<&[f32]>,
-    mask1x1_stride: usize,
-    ac_strategy: &mut AcStrategyMap,
-    scratch: &mut EntropyEstScratch,
-    profile: &EffortProfile,
-) {
-    find_best_64x64_transform_impl(
-        xyb,
-        stride,
-        bx0,
-        by0,
-        cx,
-        cy,
-        distance,
-        quant_field,
-        xsize_blocks,
-        masking,
-        ytox,
-        ytob,
-        mask1x1,
-        mask1x1_stride,
-        ac_strategy,
-        scratch,
-        profile,
-    );
-}
-
-#[cfg(target_arch = "aarch64")]
-#[archmage::arcane]
-#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
-fn find_best_64x64_transform_neon(
-    _token: archmage::NeonToken,
-    xyb: [&[f32]; 3],
-    stride: usize,
-    bx0: usize,
-    by0: usize,
-    cx: usize,
-    cy: usize,
-    distance: f32,
-    quant_field: &[f32],
-    xsize_blocks: usize,
-    masking: &[f32],
-    ytox: i8,
-    ytob: i8,
-    mask1x1: Option<&[f32]>,
-    mask1x1_stride: usize,
-    ac_strategy: &mut AcStrategyMap,
-    scratch: &mut EntropyEstScratch,
-    profile: &EffortProfile,
-) {
-    find_best_64x64_transform_impl(
-        xyb,
-        stride,
-        bx0,
-        by0,
-        cx,
-        cy,
-        distance,
-        quant_field,
-        xsize_blocks,
-        masking,
-        ytox,
-        ytob,
-        mask1x1,
-        mask1x1_stride,
-        ac_strategy,
-        scratch,
-        profile,
-    );
-}
-
-#[cfg(target_arch = "wasm32")]
-#[archmage::arcane]
-#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
-fn find_best_64x64_transform_wasm128(
-    _token: archmage::Wasm128Token,
-    xyb: [&[f32]; 3],
-    stride: usize,
-    bx0: usize,
-    by0: usize,
-    cx: usize,
-    cy: usize,
-    distance: f32,
-    quant_field: &[f32],
-    xsize_blocks: usize,
-    masking: &[f32],
-    ytox: i8,
-    ytob: i8,
-    mask1x1: Option<&[f32]>,
-    mask1x1_stride: usize,
-    ac_strategy: &mut AcStrategyMap,
-    scratch: &mut EntropyEstScratch,
-    profile: &EffortProfile,
-) {
-    find_best_64x64_transform_impl(
-        xyb,
-        stride,
-        bx0,
-        by0,
-        cx,
-        cy,
-        distance,
-        quant_field,
-        xsize_blocks,
-        masking,
-        ytox,
-        ytob,
-        mask1x1,
-        mask1x1_stride,
-        ac_strategy,
-        scratch,
-        profile,
-    );
-}
-
-#[inline(always)]
-#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
-fn find_best_64x64_transform_impl(
-    xyb: [&[f32]; 3],
-    stride: usize,
-    bx0: usize,
-    by0: usize,
-    cx: usize,
-    cy: usize,
-    distance: f32,
-    quant_field: &[f32],
-    xsize_blocks: usize,
-    masking: &[f32],
-    ytox: i8,
-    ytob: i8,
-    mask1x1: Option<&[f32]>,
-    mask1x1_stride: usize,
-    ac_strategy: &mut AcStrategyMap,
-    scratch: &mut EntropyEstScratch,
-    profile: &EffortProfile,
-) {
     // libjxl evaluates all strategies at all distances — no distance gates.
     // The cost model (EstimateEntropy with pixel-domain loss) naturally avoids
     // large transforms when they're not beneficial.
@@ -3656,6 +1922,21 @@ fn find_best_64x64_transform_impl(
         )
     } else {
         COEFF_DOMAIN_CONSTANTS
+    };
+    let eval_ctx = EntropyEvalCtx {
+        xyb,
+        stride,
+        distance,
+        quant_field,
+        xsize_blocks,
+        masking,
+        ytox,
+        ytob,
+        mask1x1,
+        mask1x1_stride,
+        scaled_constants,
+        channel_loss_mul: profile.entropy_mul_table.channel_loss_mul,
+        entropy_mul_table: Some(&profile.entropy_mul_table),
     };
     let (mul64x64, mul64x32) = if use_pixel_domain {
         (1.0_f32, 1.0_f32)
@@ -3681,113 +1962,23 @@ fn find_best_64x64_transform_impl(
     scratch.entropy_estimate = [0.0; 64];
 
     // Evaluate DCT64x64 cost
-    let entropy_64x64 = mul64x64
-        * estimate_entropy_with_mask(
-            RAW_STRATEGY_DCT64X64,
-            xyb,
-            stride,
-            abs_bx,
-            abs_by,
-            distance,
-            quant_field,
-            xsize_blocks,
-            masking,
-            ytox,
-            ytob,
-            mask1x1,
-            mask1x1_stride,
-            0.0,
-            scaled_constants,
-            &profile.entropy_mul_table,
-            scratch,
-        );
+    let entropy_64x64 =
+        mul64x64 * eval_ctx.eval(RAW_STRATEGY_DCT64X64, abs_bx, abs_by, 0.0, scratch);
 
     // Evaluate DCT64x32 costs (two transforms stacked vertically)
     // DCT64x32 covers 8 rows × 4 cols of 8×8 blocks
     // Split: left half (bx, by) and right half (bx+4, by)
-    let entropy_64x32_0 = mul64x32
-        * estimate_entropy_with_mask(
-            RAW_STRATEGY_DCT64X32,
-            xyb,
-            stride,
-            abs_bx,
-            abs_by,
-            distance,
-            quant_field,
-            xsize_blocks,
-            masking,
-            ytox,
-            ytob,
-            mask1x1,
-            mask1x1_stride,
-            0.0,
-            scaled_constants,
-            &profile.entropy_mul_table,
-            scratch,
-        );
-    let entropy_64x32_1 = mul64x32
-        * estimate_entropy_with_mask(
-            RAW_STRATEGY_DCT64X32,
-            xyb,
-            stride,
-            abs_bx + 4,
-            abs_by,
-            distance,
-            quant_field,
-            xsize_blocks,
-            masking,
-            ytox,
-            ytob,
-            mask1x1,
-            mask1x1_stride,
-            0.0,
-            scaled_constants,
-            &profile.entropy_mul_table,
-            scratch,
-        );
+    let entropy_64x32_0 =
+        mul64x32 * eval_ctx.eval(RAW_STRATEGY_DCT64X32, abs_bx, abs_by, 0.0, scratch);
+    let entropy_64x32_1 =
+        mul64x32 * eval_ctx.eval(RAW_STRATEGY_DCT64X32, abs_bx + 4, abs_by, 0.0, scratch);
     // Evaluate DCT32x64 costs (two transforms side by side)
     // DCT32x64 covers 4 rows × 8 cols of 8×8 blocks
     // Split: top half (bx, by) and bottom half (bx, by+4)
-    let entropy_32x64_0 = mul64x32
-        * estimate_entropy_with_mask(
-            RAW_STRATEGY_DCT32X64,
-            xyb,
-            stride,
-            abs_bx,
-            abs_by,
-            distance,
-            quant_field,
-            xsize_blocks,
-            masking,
-            ytox,
-            ytob,
-            mask1x1,
-            mask1x1_stride,
-            0.0,
-            scaled_constants,
-            &profile.entropy_mul_table,
-            scratch,
-        );
-    let entropy_32x64_1 = mul64x32
-        * estimate_entropy_with_mask(
-            RAW_STRATEGY_DCT32X64,
-            xyb,
-            stride,
-            abs_bx,
-            abs_by + 4,
-            distance,
-            quant_field,
-            xsize_blocks,
-            masking,
-            ytox,
-            ytob,
-            mask1x1,
-            mask1x1_stride,
-            0.0,
-            scaled_constants,
-            &profile.entropy_mul_table,
-            scratch,
-        );
+    let entropy_32x64_0 =
+        mul64x32 * eval_ctx.eval(RAW_STRATEGY_DCT32X64, abs_bx, abs_by, 0.0, scratch);
+    let entropy_32x64_1 =
+        mul64x32 * eval_ctx.eval(RAW_STRATEGY_DCT32X64, abs_bx, abs_by + 4, 0.0, scratch);
     // Run four 32x32 evaluations (each covers 4×4 blocks).
     // In pixel-domain mode, pass cache offsets so sub-costs are stored in
     // entropy_estimate and we can sum them below without re-evaluation.
@@ -3886,25 +2077,7 @@ fn find_best_64x64_transform_impl(
                     _ => 0.0,
                 };
 
-                let e = estimate_entropy_with_mask(
-                    sub_raw,
-                    xyb,
-                    stride,
-                    abs_bx + ix,
-                    abs_by + iy,
-                    distance,
-                    quant_field,
-                    xsize_blocks,
-                    masking,
-                    ytox,
-                    ytob,
-                    mask1x1,
-                    mask1x1_stride,
-                    adjust,
-                    scaled_constants,
-                    &profile.entropy_mul_table,
-                    scratch,
-                );
+                let e = eval_ctx.eval(sub_raw, abs_bx + ix, abs_by + iy, adjust, scratch);
                 let cost = base + mul * e;
                 quadrant_cost[iy / 4][ix / 4] += cost;
             }
@@ -4056,6 +2229,21 @@ pub(super) fn try_merge_dct64_halves(
     } else {
         COEFF_DOMAIN_CONSTANTS
     };
+    let eval_ctx = EntropyEvalCtx {
+        xyb,
+        stride,
+        distance,
+        quant_field,
+        xsize_blocks,
+        masking,
+        ytox,
+        ytob,
+        mask1x1,
+        mask1x1_stride,
+        scaled_constants,
+        channel_loss_mul: profile.entropy_mul_table.channel_loss_mul,
+        entropy_mul_table: Some(&profile.entropy_mul_table),
+    };
     // entropy_mul for DCT64X32 / DCT32X64 in pixel-domain mode comes from
     // the profile's entropy_mul_table (libjxl: 2.25). In coefficient-domain
     // we apply the distance-shaped multiplier matching `find_best_64x64`.
@@ -4090,26 +2278,8 @@ pub(super) fn try_merge_dct64_halves(
         if !(ac_strategy.is_first(abs_bx, abs_by)
             && ac_strategy.raw_strategy(abs_bx, abs_by) == RAW_STRATEGY_DCT64X32)
         {
-            let cand = mul_half
-                * estimate_entropy_with_mask(
-                    RAW_STRATEGY_DCT64X32,
-                    xyb,
-                    stride,
-                    abs_bx,
-                    abs_by,
-                    distance,
-                    quant_field,
-                    xsize_blocks,
-                    masking,
-                    ytox,
-                    ytob,
-                    mask1x1,
-                    mask1x1_stride,
-                    0.0,
-                    scaled_constants,
-                    &profile.entropy_mul_table,
-                    scratch,
-                );
+            let cand =
+                mul_half * eval_ctx.eval(RAW_STRATEGY_DCT64X32, abs_bx, abs_by, 0.0, scratch);
             if cand < cur {
                 ac_strategy.set(abs_bx, abs_by, RAW_STRATEGY_DCT64X32);
                 set_entropy_for_transform(&mut scratch.entropy_estimate, cx, cy, 4, 8, cand);
@@ -4132,26 +2302,8 @@ pub(super) fn try_merge_dct64_halves(
         if !(ac_strategy.is_first(abs_bx + 4, abs_by)
             && ac_strategy.raw_strategy(abs_bx + 4, abs_by) == RAW_STRATEGY_DCT64X32)
         {
-            let cand = mul_half
-                * estimate_entropy_with_mask(
-                    RAW_STRATEGY_DCT64X32,
-                    xyb,
-                    stride,
-                    abs_bx + 4,
-                    abs_by,
-                    distance,
-                    quant_field,
-                    xsize_blocks,
-                    masking,
-                    ytox,
-                    ytob,
-                    mask1x1,
-                    mask1x1_stride,
-                    0.0,
-                    scaled_constants,
-                    &profile.entropy_mul_table,
-                    scratch,
-                );
+            let cand =
+                mul_half * eval_ctx.eval(RAW_STRATEGY_DCT64X32, abs_bx + 4, abs_by, 0.0, scratch);
             if cand < cur {
                 ac_strategy.set(abs_bx + 4, abs_by, RAW_STRATEGY_DCT64X32);
                 set_entropy_for_transform(&mut scratch.entropy_estimate, cx + 4, cy, 4, 8, cand);
@@ -4176,26 +2328,8 @@ pub(super) fn try_merge_dct64_halves(
         if !(ac_strategy.is_first(abs_bx, abs_by)
             && ac_strategy.raw_strategy(abs_bx, abs_by) == RAW_STRATEGY_DCT32X64)
         {
-            let cand = mul_half
-                * estimate_entropy_with_mask(
-                    RAW_STRATEGY_DCT32X64,
-                    xyb,
-                    stride,
-                    abs_bx,
-                    abs_by,
-                    distance,
-                    quant_field,
-                    xsize_blocks,
-                    masking,
-                    ytox,
-                    ytob,
-                    mask1x1,
-                    mask1x1_stride,
-                    0.0,
-                    scaled_constants,
-                    &profile.entropy_mul_table,
-                    scratch,
-                );
+            let cand =
+                mul_half * eval_ctx.eval(RAW_STRATEGY_DCT32X64, abs_bx, abs_by, 0.0, scratch);
             if cand < cur {
                 ac_strategy.set(abs_bx, abs_by, RAW_STRATEGY_DCT32X64);
                 set_entropy_for_transform(&mut scratch.entropy_estimate, cx, cy, 8, 4, cand);
@@ -4216,26 +2350,8 @@ pub(super) fn try_merge_dct64_halves(
         if !(ac_strategy.is_first(abs_bx, abs_by + 4)
             && ac_strategy.raw_strategy(abs_bx, abs_by + 4) == RAW_STRATEGY_DCT32X64)
         {
-            let cand = mul_half
-                * estimate_entropy_with_mask(
-                    RAW_STRATEGY_DCT32X64,
-                    xyb,
-                    stride,
-                    abs_bx,
-                    abs_by + 4,
-                    distance,
-                    quant_field,
-                    xsize_blocks,
-                    masking,
-                    ytox,
-                    ytob,
-                    mask1x1,
-                    mask1x1_stride,
-                    0.0,
-                    scaled_constants,
-                    &profile.entropy_mul_table,
-                    scratch,
-                );
+            let cand =
+                mul_half * eval_ctx.eval(RAW_STRATEGY_DCT32X64, abs_bx, abs_by + 4, 0.0, scratch);
             if cand < cur {
                 ac_strategy.set(abs_bx, abs_by + 4, RAW_STRATEGY_DCT32X64);
                 set_entropy_for_transform(&mut scratch.entropy_estimate, cx, cy + 4, 8, 4, cand);

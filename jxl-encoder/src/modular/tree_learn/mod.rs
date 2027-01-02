@@ -4645,31 +4645,50 @@ fn dedup_samples(
 /// radix sort is NOT order-safe here: the sort is unstable and the
 /// equal-key representative choice would change.)
 #[inline(always)]
-fn cmp_packed_key_words<const W: usize>(a: &[u64; W], b: &[u64; W]) -> core::cmp::Ordering {
-    let mut i = 0;
-    while i < W {
-        if a[i] != b[i] {
-            return a[i].cmp(&b[i]);
+fn cmp_packed_key_slice(keys: &[u64], a: usize, b: usize, words: usize) -> core::cmp::Ordering {
+    let oa = a * words;
+    let ob = b * words;
+    keys[oa..oa + words].cmp(&keys[ob..ob + words])
+}
+
+/// Sort index slice `loc` by big-endian packed `words`-word keys in `keys`.
+///
+/// Keeps `packed_sort_walk` non-generic across all 8 widths while giving the
+/// two hot lossless key widths (`words == 1` and `words == 2`, covering efforts
+/// 1..=6) a branch-free, multiply-free comparator without per-word loops.
+fn sort_indices_by_keys(loc: &mut [u32], keys: &[u64], words: usize) {
+    match words {
+        1 => loc.sort_unstable_by(|&a, &b| keys[a as usize].cmp(&keys[b as usize])),
+        2 => loc.sort_unstable_by(|&a, &b| {
+            let oa = (a as usize) << 1;
+            let ob = (b as usize) << 1;
+            let ka = &keys[oa..oa + 2];
+            let kb = &keys[ob..ob + 2];
+            ka[0].cmp(&kb[0]).then_with(|| ka[1].cmp(&kb[1]))
+        }),
+        _ => {
+            loc.sort_unstable_by(|&a, &b| cmp_packed_key_slice(keys, a as usize, b as usize, words))
         }
-        i += 1;
     }
-    core::cmp::Ordering::Equal
 }
 
 /// W-word core of [`dedup_samples_packed_sort`]: build one packed key per
 /// sample, sort indices by key, walk-and-merge equal runs. Returns
 /// `(unique_indices, counts)` with representatives in sorted-key order.
 ///
-/// `W = ceil(key_len / 8)` — the key was previously a fixed `[u8; 64]`
+/// `words = ceil(key_len / 8)` — the key was previously a fixed `[u8; 64]`
 /// regardless of the real composite width (35 bytes at lossless e7:
 /// 7 property buckets + 2 x 14 predictor bytes), and at 12.44 M samples on
 /// 3840x2160 that fixed pack was 759 MiB sitting at the exact instant the
 /// encode peaks (per-site profiler, benchmarks/jxl_alloc_sites_4k_2026-08-13).
 /// Packing to the rounded word width cuts it proportionally (40 B at e7).
 ///
+/// Stored as a flat `Vec<u64>` of stride `words` so one non-generic function
+/// serves all widths `1..=8` with identical memory footprint and sort order.
+///
 /// Byte-identity is structural: the first `key_len` bytes are identical and
 /// every byte past `key_len` is zero in BOTH representations, so big-endian
-/// word compare over 8W bytes orders exactly like the old 64-byte compare;
+/// word compare over 8*words bytes orders exactly like the old 64-byte compare;
 /// same unstable sort => same permutation => same representatives.
 /// Whole-array variant: pack every key, one global sort, one walk. Used
 /// when raw property columns are RETAINED into dedup (the multipliers path
@@ -4677,8 +4696,9 @@ fn cmp_packed_key_words<const W: usize>(a: &[u64; W], b: &[u64; W]) -> core::cmp
 /// property values by run REPRESENTATIVE, raw values are NOT key
 /// constituents, and the partitioned variant may pick a different (equally
 /// valid, but different) representative — so those paths keep the exact
-/// historical sort. Costs the full n x 8W key buffer.
-fn packed_sort_walk_full<const W: usize>(
+/// historical sort. Costs the full n x 8*words key buffer.
+fn packed_sort_walk_full(
+    words: usize,
     samples: &TreeSamples,
     pq: &PreQuantizedProps,
     properties: &[usize],
@@ -4687,42 +4707,49 @@ fn packed_sort_walk_full<const W: usize>(
     stop: Option<&dyn enough::Stop>,
 ) -> crate::error::Result<(Vec<u32>, Vec<u32>)> {
     let n = samples.num_samples;
-    let keys: Vec<[u64; W]> = crate::parallel::parallel_map(n, |sample_idx| {
-        // Poll on a 64K-sample stride inside the parallel key pack.
-        if sample_idx & 0xFFFF == 0 && crate::error::check_stop(stop).is_err() {
-            return [0u64; W];
-        }
-        let mut kb = [0u8; DEDUP_KEY_BYTES];
-        let mut off = 0;
-        for &prop_idx in properties {
-            let bi = &pq.bucket_indices[prop_idx];
-            if !bi.is_empty() {
-                kb[off] = bi[sample_idx];
+    let mut keys = vec![0u64; n * words];
+    const CHUNK_SAMPLES: usize = 1024;
+    crate::parallel::parallel_chunks_mut(&mut keys, CHUNK_SAMPLES * words, |ci, chunk| {
+        let base = ci * CHUNK_SAMPLES;
+        let count = chunk.len() / words;
+        for k in 0..count {
+            let sample_idx = base + k;
+            // Poll on a 64K-sample stride inside the parallel key pack.
+            if sample_idx & 0xFFFF == 0 && crate::error::check_stop(stop).is_err() {
+                return;
             }
-            off += 1;
+            let mut kb = [0u8; DEDUP_KEY_BYTES];
+            let mut off = 0;
+            for &prop_idx in properties {
+                let bi = &pq.bucket_indices[prop_idx];
+                if !bi.is_empty() {
+                    kb[off] = bi[sample_idx];
+                }
+                off += 1;
+            }
+            for tokens in &samples.residual_tokens[..num_pred] {
+                kb[off] = tokens[sample_idx];
+                off += 1;
+            }
+            let dst = &mut chunk[k * words..(k + 1) * words];
+            for (j, w) in dst.iter_mut().enumerate() {
+                *w = u64::from_be_bytes(kb[8 * j..8 * j + 8].try_into().unwrap());
+            }
         }
-        for tokens in &samples.residual_tokens[..num_pred] {
-            kb[off] = tokens[sample_idx];
-            off += 1;
-        }
-        let mut kw = [0u64; W];
-        for (j, w) in kw.iter_mut().enumerate() {
-            *w = u64::from_be_bytes(kb[8 * j..8 * j + 8].try_into().unwrap());
-        }
-        kw
     });
+    crate::error::check_stop(stop)?;
 
     let mut order: Vec<u32> = (0..n as u32).collect();
     #[cfg(feature = "parallel")]
     {
         use rayon::slice::ParallelSliceMut;
         order.par_sort_unstable_by(|&a, &b| {
-            cmp_packed_key_words(&keys[a as usize], &keys[b as usize])
+            cmp_packed_key_slice(&keys, a as usize, b as usize, words)
         });
     }
     #[cfg(not(feature = "parallel"))]
     {
-        order.sort_unstable_by(|&a, &b| cmp_packed_key_words(&keys[a as usize], &keys[b as usize]));
+        sort_indices_by_keys(&mut order, &keys, words);
     }
 
     crate::error::check_stop(stop)?;
@@ -4740,7 +4767,7 @@ fn packed_sort_walk_full<const W: usize>(
         }
         let curr = curr_idx as usize;
         let weight = preexisting_counts.map(|c| c[curr]).unwrap_or(1);
-        if cmp_packed_key_words(&keys[curr], &keys[prev_key_idx]) == core::cmp::Ordering::Equal {
+        if cmp_packed_key_slice(&keys, curr, prev_key_idx, words) == core::cmp::Ordering::Equal {
             *counts.last_mut().unwrap() += weight;
         } else {
             unique_indices.push(curr_idx);
@@ -4867,7 +4894,8 @@ fn refine_scatter_level(
     Ok(cnt)
 }
 
-fn packed_sort_walk<const W: usize>(
+fn packed_sort_walk(
+    words: usize,
     samples: &TreeSamples,
     pq: &PreQuantizedProps,
     properties: &[usize],
@@ -5057,7 +5085,7 @@ fn packed_sort_walk<const W: usize>(
             let mut counts: Vec<u32> = Vec::with_capacity(chunk_samples);
             // Scratch reused across this chunk's partitions (each <= cap):
             // allocation count stays O(chunks), not O(partitions).
-            let mut keys: Vec<[u64; W]> = Vec::new();
+            let mut keys: Vec<u64> = Vec::new();
             let mut loc: Vec<u32> = Vec::new();
             for &(s0, s1, all_equal) in &parts_final[pi_lo..pi_hi] {
                 // Per-partition poll inside the parallel chunk work.
@@ -5088,8 +5116,8 @@ fn packed_sort_walk<const W: usize>(
                     counts.push(total);
                     continue;
                 }
-                keys.clear();
-                keys.extend(members.iter().map(|&sample_idx| {
+                keys.resize(m * words, 0);
+                for (dst, &sample_idx) in keys.chunks_exact_mut(words).zip(members.iter()) {
                     let sample_idx = sample_idx as usize;
                     let mut kb = [0u8; DEDUP_KEY_BYTES];
                     let mut off = 0;
@@ -5104,17 +5132,13 @@ fn packed_sort_walk<const W: usize>(
                         kb[off] = tokens[sample_idx];
                         off += 1;
                     }
-                    let mut kw = [0u64; W];
-                    for (j, w) in kw.iter_mut().enumerate() {
+                    for (j, w) in dst.iter_mut().enumerate() {
                         *w = u64::from_be_bytes(kb[8 * j..8 * j + 8].try_into().unwrap());
                     }
-                    kw
-                }));
+                }
                 loc.clear();
                 loc.extend(0..m as u32);
-                loc.sort_unstable_by(|&a, &b| {
-                    cmp_packed_key_words(&keys[a as usize], &keys[b as usize])
-                });
+                sort_indices_by_keys(&mut loc, &keys, words);
 
                 // Walk this partition's sorted run, merging equal keys.
                 let first_local = loc[0] as usize;
@@ -5126,7 +5150,7 @@ fn packed_sort_walk<const W: usize>(
                     let l = l as usize;
                     let idx = members[l];
                     let weight = preexisting_counts.map(|c| c[idx as usize]).unwrap_or(1);
-                    if cmp_packed_key_words(&keys[l], &keys[prev_local])
+                    if cmp_packed_key_slice(&keys, l, prev_local, words)
                         == core::cmp::Ordering::Equal
                     {
                         *counts.last_mut().unwrap() += weight;
@@ -5211,32 +5235,14 @@ fn dedup_samples_packed_sort(
     // escape hatch), the run REPRESENTATIVE is observable through the raw-
     // props compaction, so those paths take the whole-array variant whose
     // representative choice matches the historical sort exactly.
-    let words = key_len.div_ceil(8).max(1);
+    let words = key_len.div_ceil(8).clamp(1, DEDUP_KEY_BYTES / 8);
     let pc = preexisting_counts.as_deref();
     let props_retained = samples.props.iter().any(|c| !c.is_empty());
     crate::error::check_stop(stop)?;
     let (unique_indices, counts) = if props_retained {
-        match words {
-            1 => packed_sort_walk_full::<1>(samples, pq, properties, num_pred, pc, stop)?,
-            2 => packed_sort_walk_full::<2>(samples, pq, properties, num_pred, pc, stop)?,
-            3 => packed_sort_walk_full::<3>(samples, pq, properties, num_pred, pc, stop)?,
-            4 => packed_sort_walk_full::<4>(samples, pq, properties, num_pred, pc, stop)?,
-            5 => packed_sort_walk_full::<5>(samples, pq, properties, num_pred, pc, stop)?,
-            6 => packed_sort_walk_full::<6>(samples, pq, properties, num_pred, pc, stop)?,
-            7 => packed_sort_walk_full::<7>(samples, pq, properties, num_pred, pc, stop)?,
-            _ => packed_sort_walk_full::<8>(samples, pq, properties, num_pred, pc, stop)?,
-        }
+        packed_sort_walk_full(words, samples, pq, properties, num_pred, pc, stop)?
     } else {
-        match words {
-            1 => packed_sort_walk::<1>(samples, pq, properties, num_pred, pc, stop)?,
-            2 => packed_sort_walk::<2>(samples, pq, properties, num_pred, pc, stop)?,
-            3 => packed_sort_walk::<3>(samples, pq, properties, num_pred, pc, stop)?,
-            4 => packed_sort_walk::<4>(samples, pq, properties, num_pred, pc, stop)?,
-            5 => packed_sort_walk::<5>(samples, pq, properties, num_pred, pc, stop)?,
-            6 => packed_sort_walk::<6>(samples, pq, properties, num_pred, pc, stop)?,
-            7 => packed_sort_walk::<7>(samples, pq, properties, num_pred, pc, stop)?,
-            _ => packed_sort_walk::<8>(samples, pq, properties, num_pred, pc, stop)?,
-        }
+        packed_sort_walk(words, samples, pq, properties, num_pred, pc, stop)?
     };
     drop(preexisting_counts);
 
